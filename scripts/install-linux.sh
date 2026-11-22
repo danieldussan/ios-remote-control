@@ -63,13 +63,17 @@ for spec in "32x32:32x32.png" "128x128:128x128.png" "256x256:128x128@2x.png" "51
   install -m 644 "$ICONS/$file" "$ICON_DIR/$size/apps/$APP.png"
 done
 
+# Ruta absoluta: no depende de que el indice de iconos del tema este actualizado.
+ICON_FILE="$ICON_DIR/512x512/apps/$APP.png"
+[ -f "$ICON_FILE" ] || ICON_FILE="$ICON_DIR/128x128/apps/$APP.png"
+
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=iOS Remote Control
 Comment=Control remoto de iPhone
 Exec=$LIB/$APP
-Icon=$APP
+Icon=$ICON_FILE
 Terminal=false
 Categories=Development;
 StartupWMClass=$APP
