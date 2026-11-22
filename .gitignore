@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+agent/dist/
+agent/build/
+agent/*.spec
+panel/node_modules/
+panel/build/
+panel/.svelte-kit/
+desktop/src-tauri/target/
+desktop/src-tauri/binaries/
+desktop/src-tauri/gen/
