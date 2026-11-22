@@ -39,10 +39,26 @@ def test_api_connection_requires_pairing_then_saves():
         assert c.put("/api/connection", json={"mode": "usb"}).json()["mode"] == "usb"
 
 
-async def test_network_unreachable_is_reported():
+async def test_network_unreachable_is_reported(monkeypatch):
+    async def closed(host, port, timeout=5):
+        return False
+
+    # Sin red real: en Windows un puerto cerrado tarda >2 s en rechazar la conexion.
+    monkeypatch.setattr("ios_agent.supervisor._reachable", closed)
     sup = Supervisor(Script())
-    cfg = Config(mode="network", host="127.0.0.1", port=1, udid="U")  # puerto cerrado
+    cfg = Config(mode="network", host="100.64.0.1", port=49152, udid="U")
     task = asyncio.create_task(sup.run_network(cfg))
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(0.1)
     task.cancel()
-    assert sup.snapshot["stage"] == "unreachable" and "127.0.0.1:1" in sup.snapshot["detail"]
+    assert sup.snapshot["stage"] == "unreachable" and "100.64.0.1:49152" in sup.snapshot["detail"]
+
+
+async def test_reachable_helper_true_and_false():
+    from ios_agent.supervisor import _reachable
+
+    srv = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+    port = srv.sockets[0].getsockname()[1]
+    assert await _reachable("127.0.0.1", port, timeout=5)
+    srv.close()
+    await srv.wait_closed()
+    assert not await _reachable("127.0.0.1", port, timeout=8)
