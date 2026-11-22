@@ -46,6 +46,16 @@ Descarga el instalador de tu sistema desde [Releases](../../releases): `.deb` o 
 
 > Las apps no están firmadas: macOS mostrará el aviso de Gatekeeper y Windows el de SmartScreen.
 
+**Linux, instalación nativa** (recomendada fuera de Debian/Ubuntu, p. ej. Arch o Fedora): usa el WebKitGTK de tu sistema y deja lanzador, iconos y el comando `ios-remote-control` en tu usuario, sin root.
+
+```bash
+scripts/build-desktop.sh --bundles deb      # compila la app (una vez)
+scripts/install-linux.sh                    # instala en ~/.local
+scripts/install-linux.sh --uninstall        # la quita
+```
+
+Con `--system` (como root) instala en `/usr/local`. Requiere `webkit2gtk-4.1` y `gtk3`. El `.AppImage` de Releases es una alternativa portable, pero empaqueta su propio WebKit y en distros rodantes con Wayland puede fallar.
+
 Estado de las plataformas: **Linux está probado de punta a punta**. Windows y macOS tienen su pipeline de compilación en GitHub Actions, pero ni ese pipeline se ha ejecutado aún ni la app se ha probado en esos sistemas.
 
 ## Uso
