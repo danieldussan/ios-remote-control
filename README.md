@@ -80,15 +80,7 @@ Consejo: pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo contro
 
 ### Que lo controle tu IA (MCP)
 
-El agente incluye un servidor [MCP](https://modelcontextprotocol.io) por stdio con `screenshot`, `tap`, `swipe`, `type_text`, `press_key`, `press_button`, `list_apps` y `launch_app`. Por ejemplo, en Claude Code:
-
-```bash
-claude mcp add iphone -- uv run --directory /ruta/al/repo/agent python -m ios_agent mcp
-```
-
-Usa la conexión configurada en la app (USB o red). Si la app está abierta (puerto 8765), toques y teclado van por la sesión de su visor, así que ves en vivo lo que hace la IA; si no, abre una sesión propia. El modo desarrollador y la DeveloperDiskImage deben estar listos (abrir la app una vez tras reiniciar el iPhone lo resuelve).
-
-> La IA ve todo lo que hay en pantalla (mensajes, códigos, datos bancarios) y un texto malicioso podría intentar darle órdenes. No apruebes automáticamente sus acciones. `type_text` sobrescribe el portapapeles del iPhone.
+El agente incluye un servidor MCP para que una IA vea y controle el iPhone, mientras tú lo miras en la app. Instalación, herramientas y seguridad en la **[guía del MCP](docs/mcp.md)**.
 
 ## Cómo funciona
 

@@ -1,0 +1,94 @@
+# Guía del MCP: que tu IA controle el iPhone
+
+El agente incluye un servidor [MCP](https://modelcontextprotocol.io). Tu IA puede ver la pantalla del iPhone, tocar, escribir y abrir apps. No se instala nada en el teléfono.
+
+## Antes de empezar
+
+1. iPhone con iOS 27+ y modo desarrollador activo.
+2. Emparejado con este equipo. Si la app iOS Remote Control ya muestra tu pantalla, está listo.
+3. [uv](https://docs.astral.sh/uv/) instalado y este repositorio clonado.
+
+Tras reiniciar el iPhone, abre la app una vez: monta la DeveloperDiskImage que el MCP necesita.
+
+## Instalación
+
+### Claude Code
+
+Desde la raíz del repositorio:
+
+```bash
+claude mcp add --scope user iphone -- uv run --directory "$PWD/agent" python -m ios_agent mcp
+```
+
+`--scope user` lo deja disponible en todos tus proyectos. Abre una sesión nueva y comprueba con `/mcp`. Para quitarlo: `claude mcp remove --scope user iphone`.
+
+### Otros clientes (Claude Desktop, Cursor…)
+
+```json
+{
+  "mcpServers": {
+    "iphone": {
+      "command": "uv",
+      "args": ["run", "--directory", "/ruta/al/repo/agent", "python", "-m", "ios_agent", "mcp"]
+    }
+  }
+}
+```
+
+Si el cliente no encuentra `uv`, pon su ruta completa (`which uv`).
+
+## Uso
+
+Pídelo con tus palabras:
+
+- "Mira la pantalla de mi iPhone y dime qué notificaciones hay."
+- "Abre la calculadora y multiplica 48 por 17."
+- "Busca 'recibo de luz' en Mail y resúmeme el último."
+- "Abre Notas y escribe la lista de compras, pero no la compartas."
+
+Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada").
+
+| Herramienta | Qué hace |
+|---|---|
+| `screenshot` | Captura la pantalla |
+| `tap` | Toca un punto de la última captura |
+| `swipe` | Desliza (desplazar, cambiar de página, abrir el buscador) |
+| `type_text` | Escribe en el campo enfocado, con tildes y emojis |
+| `press_key` | `enter`, `backspace`, `tab`, `escape` y flechas |
+| `press_button` | `home`, `lock`, `volume-up`, `volume-down` |
+| `list_apps` | Apps instaladas y su `bundle_id` |
+| `launch_app` | Abre una app sin cerrar su estado |
+
+## Ver lo que hace la IA
+
+Deja la app iOS Remote Control abierta. El MCP envía toques y teclado por la sesión de su visor y ves cada paso en vivo; puedes tocar tú también, pero no a la vez que la IA.
+
+Con la app cerrada el MCP abre su propia sesión y funciona igual, solo que sin vista.
+
+## Conexión
+
+El MCP usa la que tengas elegida en la app: **USB** o **Red / Tailscale**. Si la cambias, reinicia el servidor MCP (en Claude Code, desde `/mcp`).
+
+## Seguridad
+
+- La IA ve todo lo que hay en pantalla: mensajes, códigos de verificación, datos bancarios. Eso se envía al proveedor del modelo.
+- Un texto en pantalla (un mensaje, una web) puede intentar darle órdenes. No apruebes automáticamente `tap`, `type_text` ni `launch_app` si hay chats o bancos abiertos.
+- El servidor le indica que pida confirmación antes de enviar, pagar o borrar, pero es una instrucción, no un bloqueo.
+- `type_text` sobrescribe el portapapeles del iPhone.
+
+## Problemas frecuentes
+
+| Síntoma | Qué hacer |
+|---|---|
+| Error al capturar tras reiniciar el iPhone | Abre la app una vez para montar la DeveloperDiskImage. |
+| "toma una screenshot antes" | Las coordenadas se miden sobre una captura; la IA debe pedirla primero. |
+| Los toques no hacen nada | El iPhone debe estar desbloqueado y con la pantalla encendida. Pon el Bloqueo automático en "Nunca". |
+| El visor se corta cuando actúa la IA | La app debe usar el puerto 8765. Con otro, define `IOSRC_AGENT_URL`. |
+| No se conecta por red | Tailscale activo en el iPhone y pantalla encendida. |
+
+## Límites
+
+- Probado solo en Linux; Windows y macOS sin probar.
+- La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
+- No puede desbloquear el iPhone ni usar Face ID.
+- Pantalla en horizontal sin probar.
