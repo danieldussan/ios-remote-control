@@ -10,23 +10,29 @@ name = "ios_viewer"
 
 [dependencies]
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 ed25519-dalek = "3"
 futures-core = "0.3"
 futures-util = "0.3.34"
 idevice = { git = "https://github.com/jkcoxson/idevice", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", features = [
-  "usbmuxd", "springboardservices", "tcp", "tunnel_tcp_stack", "core_device_proxy", "core_device", "display_stream", "remote_pairing", "rsd",
+  "usbmuxd", "springboardservices", "tcp", "tunnel_tcp_stack", "core_device_proxy", "core_device", "display_stream", "remote_pairing", "rsd", "amfi", "cryptexd", "pair",
 ] }
+gethostname = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 plist = "1.8"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "base64"] }
+rust-embed = { version = "8", features = ["debug-embed", "mime-guess"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-ureq = { version = "3", default-features = false }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 uuid = { version = "1.18", features = ["v3", "v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
 lto = true

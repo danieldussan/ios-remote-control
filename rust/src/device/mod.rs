@@ -1,6 +1,8 @@
 //! Connection to one iPhone and the three things done with it.
 
+pub mod ddi;
 pub mod input;
+pub mod lockdown;
 pub mod pairing;
 pub mod services;
 pub mod stream;
@@ -9,7 +11,10 @@ pub mod tunnel;
 use anyhow::{Context, anyhow};
 use idevice::{
     RsdService,
-    core_device::{ImageFormat, PasteboardServiceClient, ScreenCaptureServiceClient},
+    core_device::{
+        ImageFormat, OrientationServiceClient, PasteboardServiceClient, RotationDirection,
+        ScreenCaptureServiceClient,
+    },
     lockdown::LockdownClient,
 };
 
@@ -38,11 +43,9 @@ impl Device {
             Target::Usb { udid } => tunnel::usb(udid.as_deref()).await?,
             Target::Network { host, port, udid } => {
                 // pymobiledevice3 derives its identifier from the same hostname.
-                let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")
-                    .context("cannot read the hostname")?;
-                let hostname = hostname.trim();
-                let pairing = pairing::load(udid, hostname)?;
-                tunnel::network(host, *port, pairing, hostname).await?
+                let hostname = pairing::hostname()?;
+                let pairing = pairing::load(udid, &hostname)?;
+                tunnel::network(host, *port, pairing, &hostname).await?
             }
         };
         Ok(Device { tunnel })
@@ -85,6 +88,20 @@ impl Device {
             .await
             .map_err(|e| anyhow!("pasteboard: {e}"))?;
         Ok(snapshot.text())
+    }
+
+    pub async fn rotate(&mut self, direction: RotationDirection) -> anyhow::Result<()> {
+        let mut client = OrientationServiceClient::connect_rsd(
+            &mut self.tunnel.adapter,
+            &mut self.tunnel.handshake,
+        )
+        .await
+        .map_err(|e| anyhow!("orientation service: {e}"))?;
+        client
+            .rotate(direction)
+            .await
+            .map_err(|e| anyhow!("rotate: {e}"))?;
+        Ok(())
     }
 
     /// System language. The keyboard layout in use is not exposed by the iPhone.
