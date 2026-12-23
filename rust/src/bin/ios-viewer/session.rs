@@ -30,7 +30,6 @@ const KEY_DEADLINE: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(3);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
-const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Subscriber {
     queue: mpsc::Sender<Bytes>,
@@ -181,11 +180,20 @@ fn backoff(failures: u32) -> Duration {
 }
 
 pub enum Command {
-    Touch { contact: bool, x: u16, y: u16 },
-    Tap { x: u16, y: u16 },
+    Touch {
+        contact: bool,
+        x: u16,
+        y: u16,
+    },
+    Tap {
+        x: u16,
+        y: u16,
+    },
     Keys(Vec<u8>),
     Button(&'static str),
     Paste(String),
+    /// Drop the connection and open it again.
+    Restart,
 }
 
 /// `done` is dropped, not answered, when the command is discarded or fails.
@@ -213,7 +221,7 @@ impl Held {
             | Command::Tap { x, y } => self.contact = Some((*x, *y)),
             Command::Keys(usages) => self.keys |= !usages.is_empty(),
             Command::Paste(_) => self.keys = true,
-            Command::Touch { .. } | Command::Button(_) => {}
+            Command::Touch { .. } | Command::Button(_) | Command::Restart => {}
         }
     }
 
@@ -331,6 +339,8 @@ async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
         Command::Keys(usages) => input.keys(usages).await,
         Command::Button(name) => input.button(name).await,
         Command::Paste(text) => input.paste(text).await,
+        // Handled by `inputs`: it ends the connection.
+        Command::Restart => Ok(()),
     }
 }
 
@@ -361,6 +371,10 @@ async fn inputs(
         send(input, held, &Command::Keys(Vec::new())).await?;
     }
     while let Some(Request { command, done }) = commands.recv().await {
+        if matches!(command, Command::Restart) {
+            let _ = done.send(());
+            bail!("restart requested");
+        }
         send(input, held, &command).await?;
         let _ = done.send(());
     }
@@ -435,48 +449,15 @@ pub async fn replay(
                 at = (at + 1) % units.len();
             }
             Some(request) = commands.recv() => {
+                if matches!(request.command, Command::Restart) {
+                    hub.reset();
+                    at = 0;
+                }
                 let _ = request.done.send(());
             }
             _ = stop.changed() => return,
         }
     }
-}
-
-/// A PNG, or a dropped sender when it could not be taken.
-pub type ScreenshotAsk = oneshot::Sender<Vec<u8>>;
-
-async fn capture(target: &Target, slot: &mut Option<Device>) -> anyhow::Result<Vec<u8>> {
-    // Taken out so a failed or abandoned capture reconnects next time.
-    let mut device = match slot.take() {
-        Some(device) => device,
-        None => Device::connect(target).await?,
-    };
-    let png = timeout(SCREENSHOT_TIMEOUT, device.screenshot())
-        .await
-        .context("screenshot: timed out")??;
-    *slot = Some(device);
-    Ok(png)
-}
-
-/// A second connection, opened on first use, so a slow capture cannot block input.
-/// `target` is `None` in replay mode: there is nothing to capture.
-pub async fn screenshots(target: Option<Target>, mut asks: mpsc::Receiver<ScreenshotAsk>) {
-    let mut device = None;
-    while let Some(reply) = asks.recv().await {
-        let Some(target) = target.as_ref() else {
-            continue;
-        };
-        if reply.is_closed() {
-            continue;
-        }
-        match capture(target, &mut device).await {
-            Ok(png) => {
-                let _ = reply.send(png);
-            }
-            Err(error) => eprintln!("screenshot failed: {error:#}"),
-        }
-    }
-    pending().await
 }
 
 #[cfg(test)]
@@ -605,6 +586,31 @@ mod tests {
         held.begin(&none);
         held.done(&none);
         assert!(!held.keys);
+    }
+
+    #[tokio::test]
+    async fn restart_in_replay_makes_every_page_rebuild() {
+        let hub = Hub::new();
+        let mut queue = hub.subscribe();
+        let (commands, requests) = mpsc::channel(4);
+        let (stop, stopped) = watch::channel(false);
+        let page = async {
+            assert_eq!(queue.recv().await.map(|f| f[4]), Some(REBUILD));
+            let (done, answer) = oneshot::channel();
+            let command = Command::Restart;
+            assert!(commands.send(Request { command, done }).await.is_ok());
+            assert!(answer.await.is_ok());
+            while queue.recv().await.map(|f| f[4]) != Some(REBUILD) {}
+            let _ = stop.send(true);
+        };
+        let source = replay(
+            vec![unit(true), unit(false)],
+            hub.clone(),
+            requests,
+            stopped,
+        );
+        let done = timeout(Duration::from_secs(5), async { tokio::join!(source, page) });
+        assert!(done.await.is_ok());
     }
 
     #[tokio::test]

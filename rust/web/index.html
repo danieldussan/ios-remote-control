@@ -9,37 +9,145 @@
     <script type="module" src="viewer.js"></script>
   </head>
   <body data-state="connecting">
+    <header>
+      <h1>Visor de iPhone</h1>
+      <div class="connection">
+        <p id="status" role="status">Conectando…</p>
+        <p class="meta"><span id="link"></span> <span id="fps"></span></p>
+      </div>
+      <div class="view" role="group" aria-label="Vista">
+        <button type="button" id="zoom-out" aria-label="Alejar">−</button>
+        <button type="button" id="zoom-fit" aria-label="Ajustar a la ventana">
+          <output id="zoom">100 %</output>
+        </button>
+        <button type="button" id="zoom-in" aria-label="Acercar">+</button>
+        <button type="button" id="fullscreen" aria-label="Pantalla completa" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+          </svg>
+        </button>
+        <button type="button" id="restart" aria-label="Reiniciar la conexión">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M19 12a7 7 0 1 1-2.1-5M17 3v4h-4" />
+          </svg>
+        </button>
+        <button type="button" id="help-open" aria-haspopup="dialog">Atajos <kbd>F1</kbd></button>
+      </div>
+    </header>
+
     <main>
-      <p id="status" role="status">Conectando…</p>
-      <div class="screen">
-        <canvas
-          id="screen"
-          width="390"
-          height="844"
-          tabindex="0"
-          role="application"
-          aria-label="Pantalla del iPhone"
-          aria-describedby="hint"
-        ></canvas>
-      </div>
-      <p id="notice" role="alert" hidden></p>
-      <div class="bar" role="group" aria-label="Botones del iPhone">
-        <button type="button" data-button="home">Inicio</button>
-        <button type="button" data-button="lock">Bloquear</button>
-        <button type="button" data-button="volume-down" aria-label="Bajar volumen">Vol −</button>
-        <button type="button" data-button="volume-up" aria-label="Subir volumen">Vol +</button>
-        <button type="button" id="shot">Captura</button>
-      </div>
-      <form id="text-form">
-        <label for="text">Texto para el iPhone</label>
-        <div class="row">
-          <input id="text" type="text" maxlength="1000" autocomplete="off" />
-          <button type="submit">Enviar</button>
+      <section class="stage" aria-label="iPhone">
+        <div class="scroll">
+          <canvas
+            id="screen"
+            width="390"
+            height="844"
+            role="application"
+            aria-label="Pantalla del iPhone"
+          ></canvas>
+          <p id="overlay" aria-hidden="true">Conectando…</p>
         </div>
-      </form>
-      <p id="hint">
-        Con la pantalla enfocada funcionan Enter, Esc, Retroceso, Tab y las flechas. Shift+Tab sale.
-      </p>
+        <div class="dock" role="group" aria-label="Botones del iPhone">
+          <button type="button" data-button="home" data-live>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 11.5 12 5l8 6.500M6.500 10v9h11v-9" />
+            </svg>
+            <span>Inicio</span>
+          </button>
+          <button type="button" data-button="lock" data-live>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3" />
+            </svg>
+            <span>Bloquear</span>
+          </button>
+          <button type="button" data-button="volume-down" aria-label="Bajar volumen" data-live>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9h4l5-4v14l-5-4H4zM16 12h5" />
+            </svg>
+            <span>Vol −</span>
+          </button>
+          <button type="button" data-button="volume-up" aria-label="Subir volumen" data-live>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9h4l5-4v14l-5-4H4zM16 12h5M18.500 9.500v5" />
+            </svg>
+            <span>Vol +</span>
+          </button>
+          <button type="button" id="shot-save" aria-label="Guardar captura" data-live>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4v11m-4-4 4 4 4-4M5 20h14" />
+            </svg>
+            <span>Guardar</span>
+          </button>
+          <button type="button" id="shot-copy" aria-label="Copiar captura" data-live>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 9h11v11H9zM5 15H4V4h11v1" />
+            </svg>
+            <span>Copiar</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="panels">
+        <section class="panel" aria-labelledby="clipboard-title">
+          <h2 id="clipboard-title">Portapapeles</h2>
+          <form id="text-form">
+            <label for="text">Texto para el iPhone</label>
+            <textarea id="text" rows="3" maxlength="1000" autocomplete="off"></textarea>
+            <p class="note">Se pega donde está el cursor y queda copiado en el iPhone.</p>
+            <button type="submit" class="primary" data-live>Pegar en el iPhone</button>
+          </form>
+          <div class="from-iphone">
+            <button type="button" id="fetch-copied" data-live>Traer lo copiado en el iPhone</button>
+            <p id="copied-state" class="note" role="status">Aún no traes nada del iPhone.</p>
+            <div id="copied-result" hidden>
+              <textarea id="copied" rows="4" readonly aria-label="Copiado en el iPhone"></textarea>
+              <button type="button" id="copy-here">Copiar en este equipo</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="keyboard-title">
+          <h2 id="keyboard-title">Teclado</h2>
+          <p>Idioma del iPhone: <strong id="language">Consultando…</strong></p>
+          <button type="button" id="language-retry" hidden>Volver a consultar</button>
+          <button type="button" id="switch-keyboard" data-live>Cambiar teclado</button>
+          <p class="note">
+            Envía Control + Espacio. Escribe directamente con tu teclado; Ctrl+V pega lo que
+            copiaste en este equipo.
+          </p>
+        </section>
+      </div>
     </main>
+
+    <dialog id="help" aria-labelledby="help-title">
+      <h2 id="help-title">Atajos de teclado</h2>
+      <p class="note">Solo las teclas F son del visor. Todo lo demás va al iPhone.</p>
+      <dl>
+        <dt><kbd>F1</kbd></dt>
+        <dd>Abrir o cerrar esta ayuda</dd>
+        <dt><kbd>F2</kbd></dt>
+        <dd>Inicio</dd>
+        <dt><kbd>F4</kbd></dt>
+        <dd>Guardar captura</dd>
+        <dt><kbd>F8</kbd></dt>
+        <dd>Copiar captura</dd>
+        <dt><kbd>F9</kbd></dt>
+        <dd>Pantalla completa</dd>
+        <dt><kbd>Ctrl</kbd> + tecla</dt>
+        <dd>Actúa como Comando en el iPhone</dd>
+        <dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt>
+        <dd>Pega lo que copiaste en este equipo</dd>
+        <dt><kbd>Mayús</kbd> + <kbd>Tab</kbd></dt>
+        <dd>Recorre los controles del visor</dd>
+      </dl>
+      <form method="dialog">
+        <button class="primary">Cerrar</button>
+      </form>
+    </dialog>
+
+    <div class="toasts">
+      <p id="done" role="status"></p>
+      <p id="failed" role="alert"></p>
+    </div>
   </body>
 </html>
