@@ -2,6 +2,7 @@
 
 pub mod input;
 pub mod pairing;
+pub mod services;
 pub mod stream;
 pub mod tunnel;
 
@@ -14,7 +15,7 @@ use idevice::{
 pub use input::Input;
 pub use stream::{AccessUnit, Rctl, Stream};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Usb {
         udid: Option<String>,
