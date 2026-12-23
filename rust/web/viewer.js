@@ -197,7 +197,7 @@ function endPress(event, cancelled) {
 canvas.addEventListener("pointerdown", (event) => {
   if (press || !event.isPrimary || event.button !== 0) return;
   canvas.setPointerCapture(event.pointerId);
-  canvas.focus();
+  document.activeElement?.blur(); // typing goes to the iPhone again
   const start = point(event);
   press = {
     id: event.pointerId,
@@ -225,17 +225,32 @@ canvas.addEventListener("pointercancel", (event) => endPress(event, true));
 
 // ---- keyboard ----
 
-const USAGES = {
-  Enter: 0x28,
-  NumpadEnter: 0x28,
-  Escape: 0x29,
-  Backspace: 0x2a,
-  Tab: 0x2b,
-  ArrowRight: 0x4f,
-  ArrowLeft: 0x50,
-  ArrowDown: 0x51,
-  ArrowUp: 0x52,
-};
+// Physical key -> HID keyboard usage: the iPhone applies its own hardware layout.
+const range = (prefix, keys, first) => keys.split("").map((key, i) => [prefix + key, first + i]);
+const USAGES = Object.fromEntries([
+  ...range("Key", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0x04),
+  ...range("Digit", "1234567890", 0x1e),
+  ...range("Numpad", "1234567890", 0x59),
+  ...["Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal"].map((k, i) => [
+    k,
+    0x28 + i,
+  ]),
+  ...["BracketLeft", "BracketRight", "Backslash"].map((k, i) => [k, 0x2f + i]),
+  ...["Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash"].map((k, i) => [k, 0x33 + i]),
+  ...["Home", "PageUp", "Delete", "End", "PageDown"].map((k, i) => [k, 0x4a + i]),
+  ...["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].map((k, i) => [k, 0x4f + i]),
+  ["NumpadEnter", 0x28],
+  ["IntlBackslash", 0x64],
+  // Ctrl acts as Command, so Ctrl+C / Ctrl+A work on the iPhone.
+  ["ControlLeft", 0xe3],
+  ["ControlRight", 0xe7],
+  ["MetaLeft", 0xe3],
+  ["MetaRight", 0xe7],
+  ["ShiftLeft", 0xe1],
+  ["ShiftRight", 0xe5],
+  ["AltLeft", 0xe2],
+  ["AltRight", 0xe6],
+]);
 const held = new Set();
 const sendKeys = () => send("key", { usages: [...held] });
 
@@ -245,9 +260,18 @@ function releaseKeys() {
   sendKeys();
 }
 
-canvas.addEventListener("keydown", (event) => {
+// The page's own controls keep the keys they need.
+function ownsKey(event) {
+  if (event.target.closest("input, textarea")) return true;
+  if (event.code === "Tab" && event.shiftKey) return true;
+  return Boolean(event.target.closest("button")) && ["Enter", "Space", "Tab"].includes(event.code);
+}
+
+window.addEventListener("keydown", (event) => {
   const usage = USAGES[event.code];
-  if (!usage || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (!usage || ownsKey(event)) return;
+  // Left to the browser so it fires "paste" with this computer's clipboard.
+  if (event.code === "KeyV" && (event.ctrlKey || event.metaKey)) return;
   event.preventDefault();
   if (event.repeat) return;
   held.add(usage);
@@ -258,9 +282,21 @@ window.addEventListener("keyup", (event) => {
   if (held.delete(USAGES[event.code])) sendKeys();
 });
 window.addEventListener("blur", releaseKeys);
-canvas.addEventListener("blur", releaseKeys);
+
+window.addEventListener("paste", (event) => {
+  if (event.target.closest?.("input, textarea")) return;
+  const text = event.clipboardData.getData("text/plain");
+  if (!text) return;
+  event.preventDefault();
+  held.clear(); // the server's paste releases every key
+  send("clipboard", { text });
+});
 
 // ---- controls ----
+
+for (const button of document.querySelectorAll(".bar button")) {
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+}
 
 for (const button of document.querySelectorAll("[data-button]")) {
   button.addEventListener("click", () => send("button", { name: button.dataset.button }));
