@@ -5,6 +5,8 @@ description = "Agente del PC anfitrion: supervisa pymobiledevice3 y guia la acti
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.162.5",
+    "mcp>=2.3.0",
+    "pillow>=12.3.0",
     "pymobiledevice3>=11.59",
     "segno>=1.6.6",
     "uvicorn[standard]>=0.54.0",

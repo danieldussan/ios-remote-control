@@ -78,6 +78,18 @@ Tip: set the iPhone's **Auto-Lock** to "Never" while you control it; the video s
 2. On the other device, install Tailscale with the same account and open the address the app shows (like `https://<your-host>.<tailnet>.ts.net:8444`).
 3. Scan the QR code (signs in automatically) or paste the access key.
 
+### Let your AI control it (MCP)
+
+The agent ships a stdio [MCP](https://modelcontextprotocol.io) server with `screenshot`, `tap`, `swipe`, `type_text`, `press_key`, `press_button`, `list_apps` and `launch_app`. For example, in Claude Code:
+
+```bash
+claude mcp add iphone -- uv run --directory /path/to/repo/agent python -m ios_agent mcp
+```
+
+It uses the connection configured in the app (USB or network). While the app is open (port 8765), touches and keys go through its viewer session, so you watch the AI live; otherwise it opens its own session. Developer mode and the DeveloperDiskImage must be ready (opening the app once after rebooting the iPhone takes care of it).
+
+> The AI sees everything on screen (messages, codes, banking data) and malicious on-screen text could try to give it orders. Do not auto-approve its actions. `type_text` overwrites the iPhone clipboard.
+
 ## How it works
 
 ```mermaid

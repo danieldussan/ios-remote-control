@@ -1,4 +1,4 @@
-"""python -m ios_agent serve [--port N] | devmode [check|activate] | rp-serve ... | pmd3 <args>"""
+"""python -m ios_agent serve [--port N] | devmode [check|activate] | rp-serve ... | mcp | pmd3 <args>"""
 import asyncio
 import sys
 
@@ -12,6 +12,9 @@ def main() -> None:
     elif cmd == "rp-serve":
         from .rpserve import main as rp_main
         rp_main(args[1:])
+    elif cmd == "mcp":
+        from .mcp_server import main as mcp_main
+        mcp_main()
     elif cmd == "serve":
         import uvicorn
         from .api import create_app
@@ -28,7 +31,7 @@ def main() -> None:
 
         asyncio.run(go(args[1] if len(args) > 1 else "check"))
     else:
-        sys.exit("uso: python -m ios_agent serve [--port N] | devmode [check|activate] | rp-serve ... | pmd3 <args>")
+        sys.exit("uso: python -m ios_agent serve [--port N] | devmode [check|activate] | rp-serve ... | mcp | pmd3 <args>")
 
 
 if __name__ == "__main__":

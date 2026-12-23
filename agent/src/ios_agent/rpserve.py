@@ -7,19 +7,23 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from functools import partial
+
+
+async def remotepairing_provider(udid: str, host: str, port: int):
+    from pymobiledevice3.remote.tunnel_service import create_core_device_tunnel_service_using_remotepairing
+    from pymobiledevice3.remote.userspace_tunnel import TunnelProvider
+
+    svc = await create_core_device_tunnel_service_using_remotepairing(
+        udid, host, port, autopair=False, connect_timeout=15)
+    return TunnelProvider(svc)
 
 
 async def run(udid: str, host: str, port: int, http_port: int, bind: str = "127.0.0.1") -> None:
     from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer
-    from pymobiledevice3.remote.tunnel_service import create_core_device_tunnel_service_using_remotepairing
-    from pymobiledevice3.remote.userspace_tunnel import TunnelProvider, UserspaceRsdTunnel
+    from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 
-    async def provider() -> TunnelProvider:
-        svc = await create_core_device_tunnel_service_using_remotepairing(
-            udid, host, port, autopair=False, connect_timeout=15)
-        return TunnelProvider(svc)
-
-    async with UserspaceRsdTunnel(provider_factory=provider) as rsd:
+    async with UserspaceRsdTunnel(provider_factory=partial(remotepairing_provider, udid, host, port)) as rsd:
         print(f"tunnel up via {host}:{port}", flush=True)
         await ScreenStreamServer(rsd, bind=bind, http_port=http_port, audio_default_on=False).serve()
 
