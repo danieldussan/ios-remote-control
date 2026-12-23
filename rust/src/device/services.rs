@@ -1,6 +1,9 @@
 //! Apps and home screen layout.
 
+use std::pin::pin;
+
 use anyhow::anyhow;
+use futures_util::StreamExt;
 use idevice::{
     RsdService,
     core_device::{AppListEntry, AppServiceClient, ImageFormat, ScreenCaptureServiceClient},
@@ -55,10 +58,13 @@ impl Device {
             AppServiceClient::connect_rsd(&mut self.tunnel.adapter, &mut self.tunnel.handshake)
                 .await
                 .map_err(|e| anyhow!("app service: {e}"))?;
-        client
-            .list_apps(true, true, false, false, true)
-            .await
-            .map_err(|e| anyhow!("list apps: {e}"))
+        // Streamed: `list_apps` asks for one huge reply that never arrives.
+        let mut stream = pin!(client.stream_apps(true, true, false, false, true));
+        let mut apps = Vec::new();
+        while let Some(app) = stream.next().await {
+            apps.push(app.map_err(|e| anyhow!("list apps: {e}"))?);
+        }
+        Ok(apps)
     }
 
     /// Never kills a running app: the user keeps the state they had.
