@@ -3,7 +3,7 @@
 # Uso: install-mcp.sh [install|update|uninstall]
 set -euo pipefail
 
-SOURCE="${IOSRC_SOURCE:-git+https://github.com/danieldussan/ios-remote-control#subdirectory=agent}"
+SOURCE="${IOSRC_SOURCE:-ios-agent[ocr] @ git+https://github.com/danieldussan/ios-remote-control#subdirectory=agent}"
 NAME="iphone"
 
 command -v uv >/dev/null || { echo "Falta uv: https://docs.astral.sh/uv/" >&2; exit 1; }

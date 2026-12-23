@@ -30,7 +30,7 @@ Desde un clon del repo, `scripts/install-mcp.sh [install|update|uninstall]` hace
 ### Windows u otro cliente MCP
 
 ```bash
-uv tool install "git+https://github.com/danieldussan/ios-remote-control#subdirectory=agent"
+uv tool install "ios-agent[ocr] @ git+https://github.com/danieldussan/ios-remote-control#subdirectory=agent"
 ```
 
 Y registra el comando en tu cliente (Claude Desktop, Cursor…):
@@ -106,4 +106,4 @@ El MCP usa la que tengas elegida en la app: **USB** o **Red / Tailscale**. Si la
 - La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
 - No puede desbloquear el iPhone ni usar Face ID.
 - Pantalla en horizontal sin probar.
-- `move_to_folder` compacta los huecos entre iconos en todas las páginas; para recuperarlos hay que arrastrar.
+- iOS no guarda los huecos entre iconos al escribir la pantalla de inicio. `move_to_folder` los rehace arrastrando, con OCR local (extra `ocr`, sin gastar IA). Omite las páginas con widgets y avisa de lo que no pudo rehacer. Calibrado en un iPhone de 6 filas en vertical.

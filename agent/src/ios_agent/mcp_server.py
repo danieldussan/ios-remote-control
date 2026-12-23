@@ -11,7 +11,7 @@ from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from . import layout, screen
+from . import gaps, layout, restore, screen
 from .config import config_path
 from .phone import Phone
 
@@ -128,16 +128,26 @@ def create_server(phone: Phone) -> MCPServer:
     async def move_to_folder(folder: str, apps: list[str], page: int) -> str:
         """Mete apps (por nombre) en una carpeta; la crea en `page` si no existe. No hace falta arrastrar.
 
-        Compacta los huecos entre iconos en todas las paginas: si el usuario tenia iconos separados,
-        devuelvelos despues arrastrando con swipe y hold.
+        Escribir compacta los huecos entre iconos; con el extra "ocr" se anotan antes y se rehacen
+        arrastrando. Recorre las paginas, asi que tarda un rato. Lee la respuesta: dice que no pudo rehacer.
         """
         state = await phone.get_layout()
-        new = layout.move_to_folder(state, folder, apps, page)
+        new = layout.move_to_folder(state, folder, apps, page)  # falla aqui, antes de tocar la pantalla
+        cells, skipped = await restore.read_cells(phone, state) if restore.available() else ({}, [])
+        new, moves, lost = gaps.plan(state, new, cells)
         # Copia de la disposicion anterior: escribir reemplaza toda la pantalla de inicio.
         backup = config_path().with_name("home-layout-backup.plist")
         backup.write_bytes(plistlib.dumps(state))
         await phone.set_layout(new)
-        return f"ok (copia anterior en {backup})"
+        await restore.restore(phone, moves)
+        report = [f"ok (copia anterior en {backup})"]
+        if not restore.available():
+            report.append('huecos no restaurados: falta el extra "ocr"')
+        if skipped:
+            report.append(f"paginas cuyos huecos no se pudieron leer: {skipped}")
+        if lost:
+            report.append(f"iconos cuyo sitio quedo ocupado: {lost}")
+        return "; ".join(report)
 
     return server
 
