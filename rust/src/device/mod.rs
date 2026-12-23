@@ -3,6 +3,7 @@
 pub mod ddi;
 pub mod input;
 pub mod lockdown;
+mod offer;
 pub mod pairing;
 pub mod services;
 pub mod stream;
@@ -35,6 +36,8 @@ pub enum Target {
 
 pub struct Device {
     tunnel: tunnel::Tunnel,
+    /// Video bits per second for the next stream; `None` leaves the offer as is.
+    pub bitrate_cap: Option<u64>,
 }
 
 impl Device {
@@ -48,7 +51,10 @@ impl Device {
                 tunnel::network(host, *port, pairing, &hostname).await?
             }
         };
-        Ok(Device { tunnel })
+        Ok(Device {
+            tunnel,
+            bitrate_cap: None,
+        })
     }
 
     /// Number of RSD services offered by the device.
@@ -118,7 +124,12 @@ impl Device {
     }
 
     pub async fn start_stream(&mut self) -> anyhow::Result<Stream> {
-        Stream::start(&mut self.tunnel.adapter, &mut self.tunnel.handshake).await
+        Stream::start(
+            &mut self.tunnel.adapter,
+            &mut self.tunnel.handshake,
+            self.bitrate_cap,
+        )
+        .await
     }
 
     /// Events only land while a `Stream` is open.

@@ -75,6 +75,11 @@ struct Keys {
 }
 
 #[derive(Deserialize)]
+struct Quality {
+    light: bool,
+}
+
+#[derive(Deserialize)]
 struct Button {
     name: String,
 }
@@ -247,6 +252,14 @@ async fn info(State(app): Shared) -> Response {
 }
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
+async fn quality(State(app): Shared, Input(body): Input<Quality>) -> StatusCode {
+    if !app.hub.set_light(body.light) {
+        return StatusCode::NO_CONTENT;
+    }
+    // Only a new connection negotiates the stream again.
+    run(&app, Some(Command::Restart)).await
+}
+
 async fn restart(State(app): Shared, Json(_): Json<serde_json::Value>) -> StatusCode {
     run(&app, Some(Command::Restart)).await
 }
@@ -325,6 +338,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/clipboard", post(clipboard).get(copied))
         .route("/rotate", post(rotate))
         .route("/restart", post(restart))
+        .route("/quality", post(quality))
         .route("/screenshot", get(screenshot))
         .route("/language", get(language))
         .route("/info", get(info))

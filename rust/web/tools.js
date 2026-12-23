@@ -136,7 +136,29 @@ function setupRestart() {
   );
 }
 
+// ---- light mode ----
+
+const LIGHT = "iosrc-light";
+
+function setupLight() {
+  const button = $("#light");
+  const show = (on) => button.setAttribute("aria-pressed", String(on));
+  show(localStorage.getItem(LIGHT) === "1");
+  // The agent forgets the choice when it restarts; the page is what remembers it.
+  if (localStorage.getItem(LIGHT) === "1") request("quality", { light: true });
+  button.addEventListener("click", () =>
+    busy(button, async () => {
+      const on = button.getAttribute("aria-pressed") !== "true";
+      if (!(await request("quality", { light: on }))) return failed("No se pudo cambiar el modo.");
+      localStorage.setItem(LIGHT, on ? "1" : "0");
+      show(on);
+      done(on ? "Modo ligero: imagen menos nítida y más fluida." : "Calidad normal.");
+    }),
+  );
+}
+
 export function setupTools() {
+  setupLight();
   screenshot("#shot-save", save, "No se pudo tomar la captura.");
   screenshot("#shot-copy", copy, "No se pudo copiar la captura.");
   $("#shot-copy").hidden = !window.ClipboardItem;

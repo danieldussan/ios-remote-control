@@ -30,6 +30,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 uuid = { version = "1.18", features = ["v3", "v4"] }
+flate2 = "1.1.11"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

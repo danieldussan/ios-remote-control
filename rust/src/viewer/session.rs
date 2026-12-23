@@ -3,7 +3,10 @@
 use std::{
     future::{Future, pending},
     pin::pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -46,6 +49,13 @@ pub struct Hub {
     codec: Arc<watch::Sender<Option<String>>>,
 }
 
+/// Lower ceilings did not make pictures any smaller over mobile data.
+const LIGHT_BITRATE: u64 = 600_000;
+
+/// Smaller pictures for a slow link. Outside the `Hub`, which is rebuilt after every dropped
+/// link, exactly when this matters.
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
 fn frame(kind: u8, payload: &[u8]) -> Bytes {
     let mut out = Vec::with_capacity(payload.len() + 5);
     out.extend((payload.len() as u32 + 1).to_be_bytes());
@@ -72,6 +82,15 @@ impl Hub {
         self.subscribers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn light(&self) -> bool {
+        LIGHT.load(Ordering::Relaxed)
+    }
+
+    /// True if this changed the mode, so the stream has to be opened again.
+    pub fn set_light(&self, light: bool) -> bool {
+        LIGHT.swap(light, Ordering::Relaxed) != light
     }
 
     pub fn codec(&self) -> Option<String> {
@@ -406,6 +425,7 @@ pub async fn live(
     stop: &mut watch::Receiver<bool>,
 ) -> anyhow::Result<Ended> {
     hub.reset();
+    device.bitrate_cap = hub.light().then_some(LIGHT_BITRATE);
     let (stream, mut input) = tokio::select! {
         opened = discarding(commands, open(device)) => opened?,
         _ = stop.wait_for(|stop| *stop) => return Ok(Ended::Stopped),

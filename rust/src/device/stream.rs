@@ -20,6 +20,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use super::offer;
+
 /// What the controller supports (Device Hub value), not the device's mask.
 const CLIENT_SUPPORTED_FEATURES: u64 = 140;
 const MAIN_DISPLAY: i64 = 1;
@@ -210,6 +212,7 @@ impl Stream {
     pub(super) async fn start(
         adapter: &mut AdapterHandle,
         handshake: &mut RsdHandshake,
+        bitrate_cap: Option<u64>,
     ) -> anyhow::Result<Stream> {
         let mut client = DisplayServiceClient::connect_rsd(adapter, handshake)
             .await
@@ -250,9 +253,12 @@ impl Stream {
         // From here on the device holds a session: stop it on any failure.
         let started = async {
             let audio_peer = audio_peer?;
-            let offer =
+            let mut offer =
                 build_screen_video_offer(&call_id(), &info, Uuid::new_v4().as_u128() as u32)
                     .map_err(|e| anyhow!("video offer: {e}"))?;
+            if let Some(cap) = bitrate_cap {
+                offer = offer::cap(&offer, cap)?;
+            }
             let params = build_start_video_parameters(
                 &host_ip,
                 video.local_port(),
