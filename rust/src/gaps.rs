@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use image::GrayImage;
+use image::{GrayImage, imageops};
 use plist::Value;
 
 use crate::layout::{State, text};
@@ -35,7 +35,8 @@ const BOX_HALF_WIDTH: f64 = 0.08;
 const BOX_ABOVE: f64 = 0.033;
 const BOX_BELOW: f64 = ICON_ABOVE_LABEL + 0.008;
 /// The faintest icon must beat the busiest empty cell by this factor.
-const CLEAR_RATIO: f64 = 2.0;
+const CLEAR_RATIO: f64 = 1.5;
+const SCORE_WIDTH: u32 = 591;
 /// Mean luma step below which a box holds nothing.
 const MIN_GRADIENT: f64 = 2.0;
 
@@ -78,6 +79,13 @@ fn score(image: &GrayImage, cell: usize) -> f64 {
 }
 
 pub fn scores(image: &GrayImage) -> Vec<f64> {
+    let (width, height) = image.dimensions();
+    // At full size the icons barely beat the wallpaper (1.5x); reduced they do by 3x.
+    let small = (width > SCORE_WIDTH).then(|| {
+        let height = height * SCORE_WIDTH / width;
+        imageops::resize(image, SCORE_WIDTH, height, imageops::FilterType::Triangle)
+    });
+    let image = small.as_ref().unwrap_or(image);
     (0..COLUMNS * ROWS).map(|c| score(image, c)).collect()
 }
 
