@@ -16,10 +16,9 @@ def main() -> None:
         from .mcp_server import main as mcp_main
         mcp_main()
     elif cmd == "serve":
-        import uvicorn
-        from .api import create_app
+        from .serve import run
         port = int(args[args.index("--port") + 1]) if "--port" in args else 8765
-        uvicorn.run(create_app(port=port), host="127.0.0.1", port=port, log_level="info")
+        run(port)
     elif cmd == "devmode":
         from .devmode import DevModeWizard
         from .pmd3_backend import Pmd3Backend
