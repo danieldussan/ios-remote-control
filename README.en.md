@@ -20,6 +20,7 @@ There is no app on the iPhone: video and input come from iOS's own developer ser
 
 - **Full viewer and control**: video, taps, swipes, keyboard, clipboard and hardware buttons.
 - **Two ways to connect**
+  - **Automatic**: USB when the cable is plugged in, otherwise Tailscale; switches on its own.
   - **USB**: the iPhone plugged into this computer.
   - **Network / Tailscale (no cable)**: after pairing once over USB, the agent reaches the iPhone through its Tailscale IP. The agent can run on any machine in the tailnet.
 - **Developer Mode assistant**: detects when it is off and walks you through it (Settings, restart, unlock, confirm). A Python port of [ios-dev-mode](https://github.com/danieldussan/ios-dev-mode).

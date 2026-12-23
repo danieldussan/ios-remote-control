@@ -72,7 +72,8 @@ async def _guard(coro):
 
 class Pmd3Backend:
     async def present(self) -> bool:
-        return bool(await _guard(list_devices()))
+        # Solo cable: usbmuxd tambien puede listar equipos por Wi-Fi.
+        return any(d.is_usb for d in await _guard(list_devices()))
 
     async def detect(self) -> DeviceInfo:
         async def go():

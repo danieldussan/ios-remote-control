@@ -43,7 +43,8 @@ fn sidecar() -> Option<std::path::PathBuf> {
 fn spawn_agent() -> std::io::Result<Child> {
     if let Some(bin) = sidecar() {
         let mut cmd = Command::new(bin);
-        cmd.arg("serve").stdin(Stdio::null());
+        // El pipe de stdin es la correa: si la app muere, el agente ve EOF y termina.
+        cmd.arg("serve").stdin(Stdio::piped()).env("IOSRC_EXIT_ON_STDIN_EOF", "1");
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -57,22 +58,23 @@ fn spawn_agent() -> std::io::Result<Child> {
     Command::new("uv")
         .args(["run", "python", "-m", "ios_agent", "serve"])
         .current_dir(dir)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
+        .env("IOSRC_EXIT_ON_STDIN_EOF", "1")
         .spawn()
 }
 
 /// SIGTERM primero para que el agente cierre serve-web; kill si no responde.
 fn stop_child(child: &mut Child) {
+    // En Windows no hay SIGTERM y kill() solo alcanza al lanzador: cerrar el pipe llega al agente.
+    drop(child.stdin.take());
     #[cfg(unix)]
-    {
-        let _ = Command::new("kill").arg(child.id().to_string()).status();
-        let end = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < end {
-            if let Ok(Some(_)) = child.try_wait() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+    let _ = Command::new("kill").arg(child.id().to_string()).status();
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
     let _ = child.kill();
     let _ = child.wait();

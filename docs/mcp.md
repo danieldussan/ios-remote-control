@@ -81,7 +81,7 @@ Con la app cerrada el MCP abre su propia sesión y funciona igual, solo que sin 
 
 ## Conexión
 
-El MCP usa la que tengas elegida en la app: **USB** o **Red / Tailscale**. Si la cambias, reinicia el servidor MCP (en Claude Code, desde `/mcp`).
+El MCP usa la que tengas elegida en la app: **Automático**, **USB** o **Red / Tailscale** (en Automático cambia solo al conectar o quitar el cable). Si la cambias, reinicia el servidor MCP (en Claude Code, desde `/mcp`).
 
 ## Seguridad
 

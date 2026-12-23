@@ -20,6 +20,7 @@ No hay aplicación en el iPhone: el vídeo y el control los ofrece el propio iOS
 
 - **Visor y control completo**: vídeo, toques, deslizamientos, teclado, portapapeles y botones físicos.
 - **Dos formas de conectar**
+  - **Automático**: USB si hay cable, si no Tailscale; cambia solo al conectar o desconectar.
   - **USB**: el iPhone conectado a este equipo.
   - **Red / Tailscale (sin cable)**: tras emparejar una vez por USB, el agente alcanza el iPhone por su IP de Tailscale. El agente puede correr en cualquier equipo de la tailnet.
 - **Asistente de modo desarrollador**: detecta si está apagado y guía paso a paso (Ajustes, reinicio, desbloqueo, confirmación). Es un puerto a Python de [ios-dev-mode](https://github.com/danieldussan/ios-dev-mode).

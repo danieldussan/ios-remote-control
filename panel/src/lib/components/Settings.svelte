@@ -7,7 +7,7 @@
 
   let conn = $state<Connection | null>(null);
   let peers = $state<Peer[]>([]);
-  let mode = $state<'usb' | 'network'>('usb');
+  let mode = $state<Connection['mode']>('usb');
   let host = $state('');
   let port = $state(49152);
   let msg = $state('');
@@ -45,10 +45,11 @@
     <button class="ghost" onclick={onclose}>{t(lang, 'close')}</button>
   </header>
 
+  <label class="opt"><input type="radio" bind:group={mode} value="auto" /> {t(lang, 'mode_auto')}</label>
   <label class="opt"><input type="radio" bind:group={mode} value="usb" /> {t(lang, 'mode_usb')}</label>
   <label class="opt"><input type="radio" bind:group={mode} value="network" /> {t(lang, 'mode_network')}</label>
 
-  {#if mode === 'network'}
+  {#if mode !== 'usb'}
     <section>
       <p class="status">
         <span class="dot" class:on={!!conn?.udid}></span>

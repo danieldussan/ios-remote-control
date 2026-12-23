@@ -14,6 +14,7 @@ from .config import Config
 from .devmode import Backend, DevModeWizard, DeviceInfo, PollConfig, State
 
 MIN_IOS = 27  # serve-web solo existe en iOS 27+
+USB_POLL = 3.0  # s entre comprobaciones del cable en modo auto
 
 
 def free_port() -> int:
@@ -80,17 +81,48 @@ class Supervisor:
         while True:
             try:
                 cfg = Config.load()
-                if cfg.mode == "network":
+                if cfg.mode == "auto":
+                    await self.run_auto(cfg)
+                elif cfg.mode == "network":
                     await self.run_network(cfg)
                 else:
-                    dev = await self.ensure_ready()
-                    await self.mount(dev)
-                    await self.stream(dev, pmd3.argv(*self._usb_args()))
+                    await self.run_usb()
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
                 self.publish(stage="error", detail=str(e))
                 await asyncio.sleep(3)
+
+    async def run_usb(self) -> None:
+        dev = await self.ensure_ready()
+        await self.mount(dev)
+        await self.stream(dev, pmd3.argv(*self._usb_args()))
+
+    async def run_auto(self, cfg: Config) -> None:
+        """USB si hay cable, si no red; al enchufar o desenchufar se cambia de ruta."""
+        usb = await self._usb_present()
+        route = asyncio.create_task(self.run_usb() if usb else self.run_network(cfg))
+        flip = asyncio.create_task(self._wait_usb_change(usb))
+        try:
+            done, _ = await asyncio.wait({route, flip}, return_when=asyncio.FIRST_COMPLETED)
+            if route in done:
+                route.result()
+        finally:
+            route.cancel()
+            flip.cancel()
+            await asyncio.gather(route, flip, return_exceptions=True)
+
+    async def _usb_present(self) -> bool:
+        try:
+            return await self.backend.present()
+        except Exception:  # noqa: BLE001  (sin usbmuxd: se usa la red)
+            return False
+
+    async def _wait_usb_change(self, usb: bool) -> None:
+        changes = 0
+        while changes < 2:  # dos lecturas seguidas: un fallo suelto no tira el visor
+            await asyncio.sleep(USB_POLL)
+            changes = changes + 1 if await self._usb_present() != usb else 0
 
     async def ensure_ready(self) -> DeviceInfo:
         while True:
