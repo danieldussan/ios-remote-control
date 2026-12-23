@@ -6,36 +6,48 @@ El agente incluye un servidor [MCP](https://modelcontextprotocol.io). Tu IA pued
 
 1. iPhone con iOS 27+ y modo desarrollador activo.
 2. Emparejado con este equipo. Si la app iOS Remote Control ya muestra tu pantalla, está listo.
-3. [uv](https://docs.astral.sh/uv/) instalado y este repositorio clonado.
+3. [uv](https://docs.astral.sh/uv/) instalado.
 
 Tras reiniciar el iPhone, abre la app una vez: monta la DeveloperDiskImage que el MCP necesita.
 
 ## Instalación
 
-### Claude Code
-
-Desde la raíz del repositorio:
+No hace falta clonar el repositorio. En Linux y macOS:
 
 ```bash
-claude mcp add --scope user iphone -- uv run --directory "$PWD/agent" python -m ios_agent mcp
+curl -fsSL https://raw.githubusercontent.com/danieldussan/ios-remote-control/main/scripts/install-mcp.sh | bash
 ```
 
-`--scope user` lo deja disponible en todos tus proyectos. Abre una sesión nueva y comprueba con `/mcp`. Para quitarlo: `claude mcp remove --scope user iphone`.
+Instala el comando `ios-agent` con `uv` y lo registra en Claude Code como `iphone`, para todos tus proyectos. Abre una sesión nueva y comprueba con `/mcp`.
 
-### Otros clientes (Claude Desktop, Cursor…)
+| Acción | Comando |
+|---|---|
+| Actualizar | `uv tool upgrade ios-agent` |
+| Desinstalar | `claude mcp remove --scope user iphone && uv tool uninstall ios-agent` |
+
+Desde un clon del repo, `scripts/install-mcp.sh [install|update|uninstall]` hace lo mismo.
+
+### Windows u otro cliente MCP
+
+```bash
+uv tool install "git+https://github.com/danieldussan/ios-remote-control#subdirectory=agent"
+```
+
+Y registra el comando en tu cliente (Claude Desktop, Cursor…):
 
 ```json
-{
-  "mcpServers": {
-    "iphone": {
-      "command": "uv",
-      "args": ["run", "--directory", "/ruta/al/repo/agent", "python", "-m", "ios_agent", "mcp"]
-    }
-  }
-}
+{ "mcpServers": { "iphone": { "command": "ios-agent", "args": ["mcp"] } } }
 ```
 
-Si el cliente no encuentra `uv`, pon su ruta completa (`which uv`).
+Si el cliente no encuentra `ios-agent`, usa la ruta completa: la carpeta que muestra `uv tool dir --bin`. En Claude Code: `claude mcp add --scope user iphone -- ios-agent mcp`.
+
+### Para desarrollar
+
+Para probar cambios locales sin instalar:
+
+```bash
+claude mcp add iphone -- uv run --directory "$PWD/agent" python -m ios_agent mcp
+```
 
 ## Uso
 
