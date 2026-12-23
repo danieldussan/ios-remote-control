@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>P1: HEVC WebCodecs probe</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+    }
+    body {
+      font:
+        14px/1.4 system-ui,
+        sans-serif;
+      margin: 16px;
+    }
+    canvas {
+      width: 180px;
+      height: auto;
+      border: 1px solid;
+    }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+  <h1>HEVC WebCodecs probe</h1>
+  <canvas width="390" height="844" aria-label="last decoded frame"></canvas>
+  <pre id="out" role="status">running...</pre>
+  <script type="module">
+    const nalType = (n) => (n[0] >> 1) & 0x3f;
+
+    function nals(buf) {
+      const starts = [];
+      for (let i = 0; i + 2 < buf.length; i++) {
+        if (buf[i] === 0 && buf[i + 1] === 0 && buf[i + 2] === 1) {
+          starts.push(i + 3);
+          i += 2;
+        }
+      }
+      return starts.map((s, k) => {
+        let e = k + 1 < starts.length ? starts[k + 1] - 3 : buf.length;
+        while (e > s && buf[e - 1] === 0) e--;
+        return buf.subarray(s, e);
+      });
+    }
+
+    // One picture per group: parameter sets and SEI travel with the slice that follows them.
+    function pictures(all) {
+      const out = [];
+      let prefix = [],
+        cur = null;
+      for (const n of all) {
+        const t = nalType(n);
+        if (t === 35) continue;
+        if (t < 32) {
+          const first = n[2] & 0x80;
+          if (first || !cur) {
+            cur = [...prefix, n];
+            out.push(cur);
+          } else cur.push(...prefix, n);
+          prefix = [];
+        } else prefix.push(n);
+      }
+      return out;
+    }
+
+    function frame(list, annexb) {
+      const out = new Uint8Array(list.reduce((a, n) => a + n.length + 4, 0));
+      const view = new DataView(out.buffer);
+      let o = 0;
+      for (const n of list) {
+        view.setUint32(o, annexb ? 1 : n.length);
+        out.set(n, o + 4);
+        o += n.length + 4;
+      }
+      return out;
+    }
+
+    const rbsp = (n) =>
+      n.filter((b, i) => !(b === 3 && i >= 2 && n[i - 1] === 0 && n[i - 2] === 0));
+
+    function codecInfo(all) {
+      const [vps, sps, pps] = [32, 33, 34].map((t) => all.find((n) => nalType(n) === t));
+      const ptl = rbsp(sps).subarray(3, 15);
+      let compat = new DataView(ptl.buffer, ptl.byteOffset + 1, 4).getUint32(0),
+        rev = 0;
+      for (let i = 0; i < 32; i++) {
+        rev = (rev << 1) | (compat & 1);
+        compat >>>= 1;
+      }
+      const cons = [...ptl.subarray(5, 11)];
+      while (cons.length && !cons.at(-1)) cons.pop();
+      const codec = [
+        "hev1",
+        `${["", "A", "B", "C"][ptl[0] >> 6]}${ptl[0] & 31}`,
+        (rev >>> 0).toString(16),
+        `${ptl[0] & 32 ? "H" : "L"}${ptl[11]}`,
+        ...cons.map((b) => b.toString(16)),
+      ].join(".");
+      const arrays = [vps, sps, pps].flatMap((n) => [
+        0x80 | nalType(n),
+        0,
+        1,
+        n.length >> 8,
+        n.length & 255,
+        ...n,
+      ]);
+      // chroma 4:2:0, 8 bit: the only profile the iPhone stream and the test clip use.
+      const description = new Uint8Array([
+        1,
+        ...ptl,
+        0xf0,
+        0,
+        0xfc,
+        0xfd,
+        0xf8,
+        0xf8,
+        0,
+        0,
+        0x0f,
+        3,
+        ...arrays,
+      ]);
+      return { codec, description };
+    }
+
+    const pct = (a, p) =>
+      a.length
+        ? +a.toSorted((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))].toFixed(1)
+        : null;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function run(name, pics, config, annexb) {
+      const res = {
+        format: name,
+        codec: config.codec,
+        supported: false,
+        fed: 0,
+        decoded: 0,
+        errors: [],
+      };
+      try {
+        res.supported = (await VideoDecoder.isConfigSupported(config)).supported;
+        const canvas = document.querySelector("canvas"),
+          ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const sent = new Map(),
+          lat = [];
+        const decoder = new VideoDecoder({
+          output(f) {
+            lat.push(performance.now() - sent.get(f.timestamp));
+            res.decoded++;
+            res.size = `${f.displayWidth}x${f.displayHeight}`;
+            ctx.drawImage(f, 0, 0, canvas.width, canvas.height);
+            f.close();
+          },
+          error: (e) => res.errors.push(String(e)),
+        });
+        decoder.configure(config);
+        const start = performance.now();
+        for (let i = 0; i < pics.length && decoder.state === "configured"; i++) {
+          const key = pics[i].some((n) => [19, 20, 21].includes(nalType(n)));
+          // Parameter sets live in the description for the length-prefixed format.
+          const list = annexb ? pics[i] : pics[i].filter((n) => ![32, 33, 34].includes(nalType(n)));
+          await sleep(Math.max(0, start + (i * 1000) / 60 - performance.now()));
+          sent.set(i, performance.now());
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: key ? "key" : "delta",
+              timestamp: i,
+              data: frame(list, annexb),
+            }),
+          );
+          res.fed++;
+        }
+        if (decoder.state === "configured") {
+          await Promise.race([
+            decoder.flush(),
+            sleep(5000).then(() => {
+              throw new Error("flush timeout");
+            }),
+          ]);
+          decoder.close();
+        }
+        res.wallMs = Math.round(performance.now() - start);
+        res.latencyMs = { p50: pct(lat, 0.5), p95: pct(lat, 0.95) };
+        res.nonBlank = new Set(ctx.getImageData(0, 0, canvas.width, canvas.height).data).size > 8;
+      } catch (e) {
+        res.errors.push(String(e));
+      }
+      res.errors = res.errors.slice(0, 3);
+      return res;
+    }
+
+    const report = { agent: navigator.userAgent, secure: isSecureContext, runs: [] };
+    try {
+      if (!("VideoDecoder" in window)) throw new Error("no VideoDecoder");
+      const all = nals(new Uint8Array(await (await fetch("clip.h265")).arrayBuffer()));
+      const pics = pictures(all);
+      report.pictures = pics.length;
+      const { codec, description } = codecInfo(all);
+      const base = { codec, optimizeForLatency: true };
+      report.runs.push(await run("annexb", pics, base, true));
+      report.runs.push(await run("hvcc", pics, { ...base, description }, false));
+    } catch (e) {
+      report.error = String(e);
+    }
+    document.querySelector("#out").textContent = JSON.stringify(report, null, 2);
+    await fetch("result", { method: "POST", body: JSON.stringify(report) });
+  </script>
+</html>
