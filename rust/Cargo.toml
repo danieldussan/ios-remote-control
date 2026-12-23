@@ -9,13 +9,14 @@ publish = false
 anyhow = "1"
 axum = "0.8"
 ed25519-dalek = "3"
+futures-core = "0.3"
 idevice = { git = "https://github.com/jkcoxson/idevice", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", features = [
   "usbmuxd", "tcp", "tunnel_tcp_stack", "core_device_proxy", "core_device", "display_stream", "remote_pairing", "rsd",
 ] }
 plist = "1.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 uuid = { version = "1.18", features = ["v3", "v4"] }
 
 [profile.release]

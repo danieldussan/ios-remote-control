@@ -824,6 +824,7 @@ dependencies = [
  "anyhow",
  "axum",
  "ed25519-dalek",
+ "futures-core",
  "idevice",
  "plist",
  "serde",
