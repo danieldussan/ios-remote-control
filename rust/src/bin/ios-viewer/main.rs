@@ -3,6 +3,7 @@
 mod codec;
 mod http;
 mod session;
+mod side;
 
 use std::{io::Read, path::PathBuf, pin::pin, sync::Arc, time::Duration};
 
@@ -154,12 +155,18 @@ async fn main() -> anyhow::Result<()> {
         println!("ready");
     });
 
-    let (screenshots, asks) = mpsc::channel(2);
+    let (asks, requests) = mpsc::channel(4);
+    let link = match &options.source {
+        Source::Usb => "usb",
+        Source::Network => "network",
+        Source::Replay(_) => "replay",
+    };
     let app = Arc::new(http::App {
         token,
+        link,
         hub: hub.clone(),
         commands,
-        screenshots,
+        asks,
     });
 
     // Not spawned: the futures of `idevice` are not `Send`.
@@ -178,7 +185,7 @@ async fn main() -> anyhow::Result<()> {
     let served = tokio::select! {
         served = axum::serve(listener, http::router(app)) => served.context("HTTP server"),
         done = interrupted() => done,
-        () = session::screenshots(target, asks) => Ok(()),
+        () = side::run(target, requests) => Ok(()),
         () = &mut source => bail!("the video source stopped"),
     };
     // Stop the media stream so the app can take the iPhone back.

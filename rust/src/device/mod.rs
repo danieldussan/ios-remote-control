@@ -8,7 +8,8 @@ pub mod tunnel;
 use anyhow::{Context, anyhow};
 use idevice::{
     RsdService,
-    core_device::{ImageFormat, ScreenCaptureServiceClient},
+    core_device::{ImageFormat, PasteboardServiceClient, ScreenCaptureServiceClient},
+    lockdown::LockdownClient,
 };
 
 pub use input::Input;
@@ -68,6 +69,34 @@ impl Device {
             .take_screenshot(None, ImageFormat::Png)
             .await
             .map_err(|e| anyhow!("screenshot: {e}"))
+    }
+
+    /// Text on the general pasteboard; `None` when it holds none.
+    pub async fn copied_text(&mut self) -> anyhow::Result<Option<String>> {
+        let mut client = PasteboardServiceClient::connect_rsd(
+            &mut self.tunnel.adapter,
+            &mut self.tunnel.handshake,
+        )
+        .await
+        .map_err(|e| anyhow!("pasteboard service: {e}"))?;
+        let snapshot = client
+            .get("general")
+            .await
+            .map_err(|e| anyhow!("pasteboard: {e}"))?;
+        Ok(snapshot.text())
+    }
+
+    /// System language. The keyboard layout in use is not exposed by the iPhone.
+    pub async fn language(&mut self) -> anyhow::Result<String> {
+        let mut client =
+            LockdownClient::connect_rsd(&mut self.tunnel.adapter, &mut self.tunnel.handshake)
+                .await
+                .map_err(|e| anyhow!("lockdown service: {e}"))?;
+        let value = client
+            .get_value(Some("Language"), Some("com.apple.international"))
+            .await
+            .map_err(|e| anyhow!("language: {e}"))?;
+        value.into_string().context("language: not a string")
     }
 
     pub async fn start_stream(&mut self) -> anyhow::Result<Stream> {

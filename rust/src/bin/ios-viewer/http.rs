@@ -20,7 +20,10 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::session::{self, Command, Hub, ScreenshotAsk};
+use crate::{
+    session::{self, Command, Hub},
+    side::Ask,
+};
 
 const COOKIE: &str = "iosrc";
 const BODY_LIMIT: usize = 16 * 1024;
@@ -29,9 +32,11 @@ const KEYS_LIMIT: usize = 16;
 
 pub struct App {
     pub token: String,
+    /// How the iPhone is reached: `usb`, `network` or `replay`.
+    pub link: &'static str,
     pub hub: Hub,
     pub commands: mpsc::Sender<session::Request>,
-    pub screenshots: mpsc::Sender<ScreenshotAsk>,
+    pub asks: mpsc::Sender<Ask>,
 }
 
 type Shared = State<Arc<App>>;
@@ -158,15 +163,53 @@ async fn stream(State(app): Shared) -> Response {
     ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
 }
 
+/// `None` when the iPhone could not answer.
+async fn ask<T>(app: &App, request: impl FnOnce(oneshot::Sender<T>) -> Ask) -> Option<T> {
+    let (reply, answer) = oneshot::channel();
+    app.asks.try_send(request(reply)).ok()?;
+    answer.await.ok()
+}
+
+fn answered(response: Option<impl IntoResponse>) -> Response {
+    match response {
+        Some(response) => response.into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
 async fn screenshot(State(app): Shared) -> Response {
-    let (reply, png) = oneshot::channel();
-    if app.screenshots.try_send(reply).is_err() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    match png.await {
-        Ok(png) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
+    let png = ask(&app, Ask::Screenshot).await;
+    answered(png.map(|png| ([(header::CONTENT_TYPE, "image/png")], png)))
+}
+
+async fn copied(State(app): Shared) -> Response {
+    let text = ask(&app, Ask::Copied).await;
+    answered(text.map(|text| Json(json!({ "text": text }))))
+}
+
+async fn language(State(app): Shared) -> Response {
+    let language = ask(&app, Ask::Language).await;
+    answered(language.map(|language| Json(json!({ "language": language }))))
+}
+
+async fn info(State(app): Shared) -> Response {
+    Json(json!({ "link": app.link })).into_response()
+}
+
+/// The JSON body forces a preflight, so another local page cannot trigger it.
+async fn restart(State(app): Shared, Json(_): Json<serde_json::Value>) -> StatusCode {
+    run(&app, Some(Command::Restart)).await
+}
+
+const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+
+/// The page, built into the binary.
+macro_rules! assets {
+    ($($path:literal $name:literal $kind:ident),+) => {
+        [$(($path, $kind, include_str!(concat!("../../../web/", $name)))),+]
+    };
 }
 
 fn file(kind: &'static str, content: &'static str) -> impl IntoResponse {
@@ -209,41 +252,32 @@ async fn auth(State(app): Shared, request: Request, next: Next) -> Response {
 }
 
 pub fn router(app: Arc<App>) -> Router {
-    Router::new()
-        .route(
-            "/",
-            get(|| async {
-                file(
-                    "text/html; charset=utf-8",
-                    include_str!("../../../web/index.html"),
-                )
-            }),
-        )
-        .route(
-            "/viewer.js",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../../web/viewer.js"),
-                )
-            }),
-        )
-        .route(
-            "/viewer.css",
-            get(|| async {
-                file(
-                    "text/css; charset=utf-8",
-                    include_str!("../../../web/viewer.css"),
-                )
-            }),
-        )
+    let pages = assets![
+        "/" "index.html" HTML,
+        "/viewer.css" "viewer.css" CSS,
+        "/viewer.js" "viewer.js" JS,
+        "/video.js" "video.js" JS,
+        "/remote.js" "remote.js" JS,
+        "/input.js" "input.js" JS,
+        "/tools.js" "tools.js" JS,
+        "/ui.js" "ui.js" JS
+    ];
+    pages
+        .into_iter()
+        .fold(Router::new(), |router, (path, kind, content)| {
+            router.route(path, get(move || async move { file(kind, content) }))
+        })
         .route("/codec", get(codec))
         .route("/stream.bin", get(stream))
         .route("/touch", post(touch))
         .route("/key", post(key))
         .route("/button", post(button))
         .route("/clipboard", post(clipboard))
+        .route("/restart", post(restart))
         .route("/screenshot", get(screenshot))
+        .route("/copied", get(copied))
+        .route("/language", get(language))
+        .route("/info", get(info))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(app.clone(), auth))
         .with_state(app)
@@ -284,6 +318,48 @@ mod tests {
         assert!(paste_command("canción".into()).is_some());
         assert!(paste_command(String::new()).is_none());
         assert!(paste_command("a".repeat(TEXT_LIMIT + 1)).is_none());
+    }
+
+    fn app(asks: mpsc::Sender<Ask>) -> Shared {
+        State(Arc::new(App {
+            token: String::new(),
+            link: "usb",
+            hub: Hub::new(),
+            commands: mpsc::channel(1).0,
+            asks,
+        }))
+    }
+
+    async fn text_of(response: Response) -> (StatusCode, String) {
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), BODY_LIMIT)
+            .await
+            .unwrap_or_default();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn the_iphone_clipboard_and_language_are_answered_as_json() {
+        let (asks, mut queue) = mpsc::channel(2);
+        tokio::spawn(async move {
+            while let Some(ask) = queue.recv().await {
+                match ask {
+                    Ask::Copied(reply) => drop(reply.send(None)),
+                    Ask::Language(reply) => drop(reply.send("es-CO".into())),
+                    Ask::Screenshot(_) => {}
+                }
+            }
+        });
+        let (status, body) = text_of(copied(app(asks.clone())).await).await;
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::OK, r#"{"text":null}"#)
+        );
+        let (_, body) = text_of(language(app(asks.clone())).await).await;
+        assert_eq!(body, r#"{"language":"es-CO"}"#);
+        // A dropped reply is a failure, not an empty answer.
+        let (status, _) = text_of(screenshot(app(asks)).await).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
