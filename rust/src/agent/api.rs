@@ -1,0 +1,328 @@
+//! The HTTP API of the panel: the contract the Python agent serves.
+
+use std::{path::PathBuf, sync::Arc};
+
+use axum::{
+    Json, Router,
+    extract::{
+        DefaultBodyLimit, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode, header},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use qrcode::{EcLevel, QrCode, render::svg};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{auth, panel, remote, state::Shared};
+use crate::{
+    config::{Config, Mode},
+    device::{lockdown, pairing},
+    viewer::http::same,
+};
+
+const BODY_LIMIT: usize = 16 * 1024;
+
+pub struct Api {
+    pub shared: Arc<Shared>,
+    pub config_path: PathBuf,
+    pub key: String,
+    pub port: u16,
+    /// No iPhone behind this agent.
+    pub replay: bool,
+}
+
+type Ctx = State<Arc<Api>>;
+
+pub fn error(status: StatusCode, detail: impl std::fmt::Display) -> Response {
+    (status, Json(json!({ "detail": detail.to_string() }))).into_response()
+}
+
+fn ok() -> Response {
+    Json(json!({ "ok": true })).into_response()
+}
+
+#[derive(Deserialize)]
+struct Login {
+    key: String,
+}
+
+async fn login(State(api): Ctx, headers: HeaderMap, Json(body): Json<Login>) -> Response {
+    if !same(&body.key, &api.key) {
+        return error(StatusCode::UNAUTHORIZED, "clave incorrecta");
+    }
+    let cookie = auth::set_cookie(&api.key, &headers);
+    ([(header::SET_COOKIE, cookie)], ok()).into_response()
+}
+
+async fn status(State(api): Ctx) -> Response {
+    Json(api.shared.snapshot()).into_response()
+}
+
+async fn logs(State(api): Ctx) -> Response {
+    Json(api.shared.logs()).into_response()
+}
+
+async fn activate(State(api): Ctx) -> Response {
+    api.shared.activate.notify_one();
+    ok()
+}
+
+async fn restart(State(api): Ctx) -> Response {
+    api.shared.restart.notify_waiters();
+    ok()
+}
+
+async fn follow(mut socket: WebSocket, shared: Arc<Shared>) {
+    let mut snapshots = shared.subscribe();
+    loop {
+        let text = serde_json::to_string(&*snapshots.borrow_and_update());
+        let Ok(text) = text else { return };
+        if socket.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+        loop {
+            tokio::select! {
+                changed = snapshots.changed() => match changed {
+                    Ok(()) => break,
+                    Err(_) => return,
+                },
+                // The panel sends nothing: this notices that it went away.
+                received = socket.recv() => if !matches!(received, Some(Ok(_))) {
+                    return;
+                },
+            }
+        }
+    }
+}
+
+async fn socket(State(api): Ctx, upgrade: WebSocketUpgrade) -> Response {
+    let shared = api.shared.clone();
+    upgrade.on_upgrade(move |socket| follow(socket, shared))
+}
+
+async fn connection(State(api): Ctx) -> Response {
+    Json(Config::load(&api.config_path)).into_response()
+}
+
+#[derive(Deserialize)]
+struct Connection {
+    mode: String,
+    host: Option<String>,
+    port: Option<i64>,
+}
+
+/// The new settings, or why they cannot be used.
+fn change(mut config: Config, asked: Connection) -> Result<Config, String> {
+    config.mode = match asked.mode.as_str() {
+        "usb" => Mode::Usb,
+        "network" => Mode::Network,
+        "auto" => Mode::Auto,
+        _ => return Err("mode debe ser 'usb', 'network' o 'auto'".into()),
+    };
+    if let Some(host) = asked.host.filter(|h| !h.is_empty()) {
+        config.host = Some(host);
+    }
+    if config.mode != Mode::Usb && (config.host.is_none() || config.udid.is_none()) {
+        return Err(format!(
+            "modo {} requiere host y udid (empareja primero por USB)",
+            asked.mode
+        ));
+    }
+    let port = asked.port.unwrap_or(i64::from(Config::default().port));
+    config.port = u16::try_from(port)
+        .ok()
+        .filter(|port| *port > 0)
+        .ok_or("puerto invalido")?;
+    Ok(config)
+}
+
+async fn set_connection(State(api): Ctx, Json(asked): Json<Connection>) -> Response {
+    let config = match change(Config::load(&api.config_path), asked) {
+        Ok(config) => config,
+        Err(detail) => return error(StatusCode::BAD_REQUEST, detail),
+    };
+    if let Err(e) = config.save(&api.config_path) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    api.shared.reconfigure.notify_one();
+    Json(config).into_response()
+}
+
+async fn peers() -> Response {
+    Json(remote::ios_peers().await).into_response()
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    host: Option<String>,
+    port: Option<u16>,
+}
+
+/// The futures of `idevice` are not `Send`, so they run on their own thread.
+async fn isolated<T: Send + 'static>(
+    work: impl FnOnce() -> Box<dyn Future<Output = T>> + Send + 'static,
+) -> Option<T> {
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || runtime.block_on(Box::into_pin(work())))
+        .await
+        .ok()
+}
+
+/// Pairs over USB (no prompt) so that the network can be used afterwards.
+async fn pair_network(State(api): Ctx, Json(asked): Json<Pair>) -> Response {
+    const NEEDS_USB: &str = "conecta el iPhone por USB";
+    if api.replay {
+        return error(StatusCode::CONFLICT, NEEDS_USB);
+    }
+    let paired = isolated(|| {
+        Box::new(async {
+            let device = lockdown::detect()
+                .await
+                .map_err(|e| (StatusCode::CONFLICT, format!("{NEEDS_USB}: {e}")))?;
+            pairing::pair_usb(&device.udid)
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+            Ok::<_, (StatusCode, String)>(device)
+        })
+    })
+    .await;
+    let device = match paired {
+        Some(Ok(device)) => device,
+        Some(Err((status, detail))) => return error(status, detail),
+        None => return error(StatusCode::INTERNAL_SERVER_ERROR, "pairing failed"),
+    };
+    let mut config = Config::load(&api.config_path);
+    config.udid = Some(device.udid);
+    config.name = Some(device.name);
+    if let Some(host) = asked.host.filter(|h| !h.is_empty()) {
+        config.host = Some(host);
+    }
+    config.port = asked.port.unwrap_or(Config::default().port);
+    if let Err(e) = config.save(&api.config_path) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    Json(config).into_response()
+}
+
+async fn remote_info(api: &Api) -> Value {
+    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let me = remote::tailscale_self().await;
+    let mut info = json!({
+        "tailscale": me,
+        "viewer_port": viewer_port,
+        "viewer_https_port": remote::VIEWER_HTTPS,
+        "operator_hint": remote::OPERATOR_HINT,
+        "enabled": false,
+        "key": api.key,
+    });
+    if let Some(me) = me {
+        info["enabled"] = remote::is_enabled(api.port, viewer_port).await.into();
+        info["panel_url"] = remote::panel_url(&me.dns_name).into();
+    }
+    info
+}
+
+async fn remote_status(State(api): Ctx) -> Response {
+    Json(remote_info(&api).await).into_response()
+}
+
+async fn remote_enable(State(api): Ctx) -> Response {
+    let viewer_port = Config::load(&api.config_path).viewer_port;
+    match remote::enable(api.port, viewer_port).await {
+        Ok(()) => Json(remote_info(&api).await).into_response(),
+        Err(detail) => error(StatusCode::INTERNAL_SERVER_ERROR, detail),
+    }
+}
+
+async fn remote_disable(State(api): Ctx) -> Response {
+    let viewer_port = Config::load(&api.config_path).viewer_port;
+    match remote::disable(api.port, viewer_port).await {
+        Ok(()) => Json(remote_info(&api).await).into_response(),
+        Err(detail) => error(StatusCode::INTERNAL_SERVER_ERROR, detail),
+    }
+}
+
+fn qr_svg(text: &str) -> Option<String> {
+    let code = QrCode::with_error_correction_level(text, EcLevel::M).ok()?;
+    Some(
+        code.render::<svg::Color>()
+            .module_dimensions(6, 6)
+            .dark_color(svg::Color("#0d1017"))
+            .light_color(svg::Color("#ffffff"))
+            .build(),
+    )
+}
+
+async fn remote_qr(State(api): Ctx) -> Response {
+    let Some(me) = remote::tailscale_self().await else {
+        return error(StatusCode::CONFLICT, "tailscale no disponible");
+    };
+    let url = format!("{}/?key={}", remote::panel_url(&me.dns_name), api.key);
+    match qr_svg(&url) {
+        Some(svg) => ([(header::CONTENT_TYPE, "image/svg+xml")], svg).into_response(),
+        None => error(StatusCode::INTERNAL_SERVER_ERROR, "qr"),
+    }
+}
+
+pub fn router(api: Arc<Api>) -> Router {
+    Router::new()
+        .route("/api/auth/login", post(login))
+        .route("/api/auth/check", get(async || ok()))
+        .route("/api/status", get(status))
+        .route("/api/logs", get(logs))
+        .route("/api/activate", post(activate))
+        .route("/api/restart", post(restart))
+        .route("/api/connection", get(connection).put(set_connection))
+        .route("/api/tailscale/peers", get(peers))
+        .route("/api/pair-network", post(pair_network))
+        .route("/api/remote", get(remote_status))
+        .route("/api/remote/enable", post(remote_enable))
+        .route("/api/remote/disable", post(remote_disable))
+        .route("/api/remote/qr", get(remote_qr))
+        .route("/ws", get(socket))
+        .fallback(panel::file)
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn_with_state(api.clone(), auth::guard))
+        .with_state(api)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(mode: &str, host: Option<&str>, port: Option<i64>) -> Connection {
+        Connection {
+            mode: mode.into(),
+            host: host.map(Into::into),
+            port,
+        }
+    }
+
+    #[test]
+    fn network_needs_a_pairing_and_keeps_what_was_not_sent() {
+        let fresh = Config::default();
+        assert!(change(fresh.clone(), asked("network", Some("h"), None)).is_err());
+        assert!(change(fresh.clone(), asked("wifi", None, None)).is_err());
+        assert!(change(fresh.clone(), asked("usb", None, Some(70_000))).is_err());
+        assert!(change(fresh.clone(), asked("usb", None, Some(0))).is_err());
+
+        let paired = Config {
+            udid: Some("U".into()),
+            viewer_port: 9000,
+            ..fresh
+        };
+        let network = change(paired, asked("auto", Some("100.1.1.1"), None)).unwrap();
+        assert_eq!((network.port, network.viewer_port), (49152, 9000));
+        let usb = change(network, asked("usb", None, None)).unwrap();
+        assert_eq!(usb.host.as_deref(), Some("100.1.1.1"));
+    }
+
+    #[test]
+    fn the_qr_is_an_svg() {
+        assert!(qr_svg("https://host:8444/?key=k").unwrap().contains("<svg"));
+    }
+}

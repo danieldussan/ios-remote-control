@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod config;
 pub mod device;
 pub mod gaps;
