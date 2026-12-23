@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Visor de iPhone</title>
+    <link rel="stylesheet" href="viewer.css" />
+    <script type="module" src="viewer.js"></script>
+  </head>
+  <body data-state="connecting">
+    <main>
+      <p id="status" role="status">Conectando…</p>
+      <div class="screen">
+        <canvas
+          id="screen"
+          width="390"
+          height="844"
+          tabindex="0"
+          role="application"
+          aria-label="Pantalla del iPhone"
+          aria-describedby="hint"
+        ></canvas>
+      </div>
+      <p id="notice" role="alert" hidden></p>
+      <div class="bar" role="group" aria-label="Botones del iPhone">
+        <button type="button" data-button="home">Inicio</button>
+        <button type="button" data-button="lock">Bloquear</button>
+        <button type="button" data-button="volume-down" aria-label="Bajar volumen">Vol −</button>
+        <button type="button" data-button="volume-up" aria-label="Subir volumen">Vol +</button>
+        <button type="button" id="shot">Captura</button>
+      </div>
+      <form id="text-form">
+        <label for="text">Texto para el iPhone</label>
+        <div class="row">
+          <input id="text" type="text" maxlength="1000" autocomplete="off" />
+          <button type="submit">Enviar</button>
+        </div>
+      </form>
+      <p id="hint">
+        Con la pantalla enfocada funcionan Enter, Esc, Retroceso, Tab y las flechas. Shift+Tab sale.
+      </p>
+    </main>
+  </body>
+</html>

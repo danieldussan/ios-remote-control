@@ -1,0 +1,620 @@
+//! Owns the iPhone: pictures fan out to subscribers, input comes in through a channel.
+
+use std::{
+    future::{Future, pending},
+    pin::pin,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use anyhow::{Context, bail};
+use axum::body::Bytes;
+use ios_viewer::device::{AccessUnit, Device, Input, Stream, Target};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
+};
+
+use crate::codec;
+
+/// Pictures waiting for a slow page before its deltas are dropped.
+pub const QUEUE: usize = 64;
+const KEY: u8 = 0;
+const DELTA: u8 = 1;
+/// Key picture, and the decoder must be rebuilt first.
+const REBUILD: u8 = 2;
+
+const KEY_RETRY: Duration = Duration::from_secs(1);
+const KEY_DEADLINE: Duration = Duration::from_secs(10);
+/// A healthy stream keeps sending, so this much silence is worth a key frame request.
+const SILENCE: Duration = Duration::from_secs(3);
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct Subscriber {
+    queue: mpsc::Sender<Bytes>,
+    need_key: bool,
+}
+
+#[derive(Clone)]
+pub struct Hub {
+    subscribers: Arc<Mutex<Vec<Subscriber>>>,
+    codec: Arc<watch::Sender<Option<String>>>,
+}
+
+fn frame(kind: u8, payload: &[u8]) -> Bytes {
+    let mut out = Vec::with_capacity(payload.len() + 5);
+    out.extend((payload.len() as u32 + 1).to_be_bytes());
+    out.push(kind);
+    out.extend(payload);
+    out.into()
+}
+
+impl Hub {
+    pub fn new() -> Hub {
+        Hub {
+            subscribers: Arc::default(),
+            codec: Arc::new(watch::channel(None).0),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Subscriber>> {
+        self.subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn codec(&self) -> Option<String> {
+        self.codec.borrow().clone()
+    }
+
+    /// Resolves once the first key picture has been seen.
+    pub async fn ready(&self) {
+        let _ = self.codec.subscribe().wait_for(Option::is_some).await;
+    }
+
+    pub fn subscribe(&self) -> mpsc::Receiver<Bytes> {
+        let (queue, pictures) = mpsc::channel(QUEUE);
+        self.lock().push(Subscriber {
+            queue,
+            need_key: true,
+        });
+        pictures
+    }
+
+    pub fn publish(&self, unit: &AccessUnit) {
+        if unit.key
+            && let Some(codec) = codec::codec_string(&unit.annexb)
+        {
+            self.codec.send_if_modified(|current| {
+                let changed = current.as_ref() != Some(&codec);
+                if changed {
+                    *current = Some(codec);
+                }
+                changed
+            });
+        }
+        self.lock().retain_mut(|sub| {
+            if sub.need_key && !unit.key {
+                return !sub.queue.is_closed();
+            }
+            let kind = match (sub.need_key, unit.key) {
+                (true, _) => REBUILD,
+                (false, true) => KEY,
+                (false, false) => DELTA,
+            };
+            match sub.queue.try_send(frame(kind, &unit.annexb)) {
+                Ok(()) => sub.need_key = false,
+                Err(mpsc::error::TrySendError::Full(_)) => sub.need_key = true,
+                Err(mpsc::error::TrySendError::Closed(_)) => return false,
+            }
+            true
+        });
+    }
+
+    /// True while a page that can take pictures is waiting for a key one.
+    pub fn wants_key(&self) -> bool {
+        let mut subscribers = self.lock();
+        subscribers.retain(|sub| !sub.queue.is_closed());
+        subscribers
+            .iter()
+            .any(|sub| sub.need_key && sub.queue.capacity() > 0)
+    }
+
+    /// The stream is being replaced: everyone restarts from the next key picture.
+    pub fn reset(&self) {
+        for sub in self.lock().iter_mut() {
+            sub.need_key = true;
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Idle,
+    Request,
+    Restart,
+    Rebuild,
+}
+
+/// What to do while a key picture is wanted and has not arrived.
+#[derive(Default)]
+struct KeyWait {
+    since: Option<Instant>,
+    requested: Option<Instant>,
+    requests: u32,
+    restarted: bool,
+}
+
+impl KeyWait {
+    fn poll(&mut self, wanted: bool, now: Instant) -> Step {
+        if !wanted {
+            *self = KeyWait::default();
+            return Step::Idle;
+        }
+        let since = *self.since.get_or_insert(now);
+        if now - since >= KEY_DEADLINE {
+            *self = KeyWait::default();
+            return Step::Rebuild;
+        }
+        if self.requested.is_some_and(|at| now - at < KEY_RETRY) {
+            return Step::Idle;
+        }
+        if self.requests == 2 && !self.restarted {
+            self.restarted = true;
+            self.requested = None;
+            return Step::Restart;
+        }
+        self.requests += 1;
+        self.requested = Some(now);
+        Step::Request
+    }
+}
+
+fn backoff(failures: u32) -> Duration {
+    Duration::from_secs(match failures {
+        0 | 1 => 1,
+        2 => 2,
+        _ => 5,
+    })
+}
+
+pub enum Command {
+    Touch { contact: bool, x: u16, y: u16 },
+    Tap { x: u16, y: u16 },
+    Keys(Vec<u8>),
+    Button(&'static str),
+    Paste(String),
+}
+
+/// `done` is dropped, not answered, when the command is discarded or fails.
+pub struct Request {
+    pub command: Command,
+    pub done: oneshot::Sender<()>,
+}
+
+/// What may still be pressed on the iPhone if the link drops now.
+#[derive(Default)]
+struct Held {
+    contact: Option<(u16, u16)>,
+    keys: bool,
+}
+
+impl Held {
+    /// Before sending: assume the press lands.
+    fn begin(&mut self, command: &Command) {
+        match command {
+            Command::Touch {
+                contact: true,
+                x,
+                y,
+            }
+            | Command::Tap { x, y } => self.contact = Some((*x, *y)),
+            Command::Keys(usages) => self.keys |= !usages.is_empty(),
+            Command::Paste(_) => self.keys = true,
+            Command::Touch { .. } | Command::Button(_) => {}
+        }
+    }
+
+    /// After a successful send: forget what it released.
+    fn done(&mut self, command: &Command) {
+        match command {
+            Command::Touch { contact: false, .. } | Command::Tap { .. } => self.contact = None,
+            Command::Keys(usages) if usages.is_empty() => self.keys = false,
+            Command::Paste(_) => self.keys = false,
+            _ => {}
+        }
+    }
+}
+
+/// Runs `work` while discarding input, so nothing queued during an outage is replayed.
+async fn discarding<T>(commands: &mut mpsc::Receiver<Request>, work: impl Future<Output = T>) -> T {
+    let discard = async {
+        while commands.recv().await.is_some() {}
+        pending::<()>().await
+    };
+    tokio::select! {
+        biased;
+        () = discard => unreachable!("discard never ends"),
+        done = work => done,
+    }
+}
+
+async fn start_stream(device: &mut Device) -> anyhow::Result<Stream> {
+    timeout(START_TIMEOUT, device.start_stream())
+        .await
+        .context("start stream: timed out")?
+}
+
+async fn open(target: &Target) -> anyhow::Result<(Device, Stream, Input)> {
+    let mut device = Device::connect(target).await?;
+    let stream = start_stream(&mut device).await?;
+    let input = timeout(START_TIMEOUT, device.input())
+        .await
+        .context("input services: timed out")
+        .and_then(|input| input);
+    match input {
+        Ok(input) => Ok((device, stream, input)),
+        Err(error) => {
+            stream.stop().await;
+            Err(error)
+        }
+    }
+}
+
+enum Event {
+    Picture(anyhow::Result<AccessUnit>),
+    Act(Step),
+}
+
+/// Returns only on failure. `healthy` is set once a key picture arrives.
+async fn video(
+    device: &mut Device,
+    slot: &mut Option<Stream>,
+    hub: &Hub,
+    healthy: &mut bool,
+) -> anyhow::Result<()> {
+    let mut wait = KeyWait::default();
+    let mut have_key = false;
+    let mut last = Instant::now();
+    let mut tick = interval(Duration::from_millis(100));
+    loop {
+        let stream = slot.as_mut().context("no stream")?;
+        let event = {
+            // Kept across ticks: dropping it could lose the picture being acknowledged.
+            let mut next = pin!(stream.next());
+            loop {
+                tokio::select! {
+                    unit = &mut next => break Event::Picture(unit),
+                    _ = tick.tick() => {
+                        let wanted = !have_key || last.elapsed() >= SILENCE || hub.wants_key();
+                        let step = wait.poll(wanted, Instant::now());
+                        if step != Step::Idle {
+                            break Event::Act(step);
+                        }
+                    }
+                }
+            }
+        };
+        match event {
+            Event::Picture(unit) => {
+                let unit = unit?;
+                last = Instant::now();
+                if unit.key {
+                    have_key = true;
+                    *healthy = true;
+                    wait = KeyWait::default();
+                }
+                hub.publish(&unit);
+            }
+            Event::Act(Step::Request) => stream.request_keyframe(),
+            Event::Act(Step::Restart) => {
+                if let Some(old) = slot.take() {
+                    old.stop().await;
+                }
+                hub.reset();
+                have_key = false;
+                *slot = Some(start_stream(device).await?);
+                last = Instant::now();
+            }
+            Event::Act(Step::Rebuild) => bail!("no key picture in {KEY_DEADLINE:?}"),
+            Event::Act(Step::Idle) => {}
+        }
+    }
+}
+
+async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
+    match command {
+        Command::Touch { contact, x, y } => input.touch(*contact, *x, *y).await,
+        Command::Tap { x, y } => input.tap(*x, *y).await,
+        Command::Keys(usages) => input.keys(usages).await,
+        Command::Button(name) => input.button(name).await,
+        Command::Paste(text) => input.paste(text).await,
+    }
+}
+
+async fn send(input: &mut Input, held: &mut Held, command: &Command) -> anyhow::Result<()> {
+    held.begin(command);
+    timeout(INPUT_TIMEOUT, apply(input, command))
+        .await
+        .context("input: timed out")??;
+    held.done(command);
+    Ok(())
+}
+
+/// Returns only on failure.
+async fn inputs(
+    input: &mut Input,
+    commands: &mut mpsc::Receiver<Request>,
+    held: &mut Held,
+) -> anyhow::Result<()> {
+    if let Some((x, y)) = held.contact {
+        let release = Command::Touch {
+            contact: false,
+            x,
+            y,
+        };
+        send(input, held, &release).await?;
+    }
+    if held.keys {
+        send(input, held, &Command::Keys(Vec::new())).await?;
+    }
+    while let Some(Request { command, done }) = commands.recv().await {
+        send(input, held, &command).await?;
+        let _ = done.send(());
+    }
+    pending().await
+}
+
+/// Connects, serves and reconnects until `stop` changes.
+pub async fn run(
+    target: Target,
+    hub: Hub,
+    mut commands: mpsc::Receiver<Request>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut held = Held::default();
+    let mut failures = 0;
+    loop {
+        hub.reset();
+        let connect = async {
+            if failures > 0 {
+                sleep(backoff(failures)).await;
+            }
+            open(&target).await
+        };
+        let opened = tokio::select! {
+            opened = discarding(&mut commands, connect) => opened,
+            _ = stop.changed() => return,
+        };
+        let (mut device, stream, mut input) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                eprintln!("connect failed: {error:#}");
+                failures += 1;
+                continue;
+            }
+        };
+        let mut stream = Some(stream);
+        let mut healthy = false;
+        let ended = tokio::select! {
+            ended = video(&mut device, &mut stream, &hub, &mut healthy) => Some(ended),
+            ended = inputs(&mut input, &mut commands, &mut held) => Some(ended),
+            _ = stop.changed() => None,
+        };
+        if let Some(stream) = stream {
+            stream.stop().await;
+        }
+        let Some(ended) = ended else { return };
+        if let Err(error) = ended {
+            eprintln!("connection lost: {error:#}");
+        }
+        failures = if healthy { 1 } else { failures + 1 };
+    }
+}
+
+/// Loops a recorded stream at 60 fps in place of the iPhone; input is accepted and ignored.
+pub async fn replay(
+    units: Vec<AccessUnit>,
+    hub: Hub,
+    mut commands: mpsc::Receiver<Request>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut tick = interval(Duration::from_secs(1) / 60);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut at = 0;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                // Like a key frame request: the file starts on one.
+                if hub.wants_key() {
+                    at = 0;
+                }
+                hub.publish(&units[at]);
+                at = (at + 1) % units.len();
+            }
+            Some(request) = commands.recv() => {
+                let _ = request.done.send(());
+            }
+            _ = stop.changed() => return,
+        }
+    }
+}
+
+/// A PNG, or a dropped sender when it could not be taken.
+pub type ScreenshotAsk = oneshot::Sender<Vec<u8>>;
+
+async fn capture(target: &Target, slot: &mut Option<Device>) -> anyhow::Result<Vec<u8>> {
+    // Taken out so a failed or abandoned capture reconnects next time.
+    let mut device = match slot.take() {
+        Some(device) => device,
+        None => Device::connect(target).await?,
+    };
+    let png = timeout(SCREENSHOT_TIMEOUT, device.screenshot())
+        .await
+        .context("screenshot: timed out")??;
+    *slot = Some(device);
+    Ok(png)
+}
+
+/// A second connection, opened on first use, so a slow capture cannot block input.
+/// `target` is `None` in replay mode: there is nothing to capture.
+pub async fn screenshots(target: Option<Target>, mut asks: mpsc::Receiver<ScreenshotAsk>) {
+    let mut device = None;
+    while let Some(reply) = asks.recv().await {
+        let Some(target) = target.as_ref() else {
+            continue;
+        };
+        if reply.is_closed() {
+            continue;
+        }
+        match capture(target, &mut device).await {
+            Ok(png) => {
+                let _ = reply.send(png);
+            }
+            Err(error) => eprintln!("screenshot failed: {error:#}"),
+        }
+    }
+    pending().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(key: bool) -> AccessUnit {
+        AccessUnit {
+            key,
+            annexb: vec![u8::from(key)],
+        }
+    }
+
+    fn kinds(queue: &mut mpsc::Receiver<Bytes>) -> Vec<u8> {
+        std::iter::from_fn(|| queue.try_recv().ok().map(|f| f[4])).collect()
+    }
+
+    #[test]
+    fn frames_are_length_prefixed() {
+        assert_eq!(&frame(1, b"ab")[..], [0, 0, 0, 3, 1, b'a', b'b']);
+    }
+
+    #[test]
+    fn a_new_subscriber_gets_nothing_until_a_key_picture() {
+        let hub = Hub::new();
+        let mut queue = hub.subscribe();
+        assert!(hub.wants_key());
+        hub.publish(&unit(false));
+        hub.publish(&unit(true));
+        hub.publish(&unit(false));
+        hub.publish(&unit(true));
+        assert_eq!(kinds(&mut queue), [REBUILD, DELTA, KEY]);
+        assert!(!hub.wants_key());
+    }
+
+    #[test]
+    fn overflow_drops_deltas_until_a_key_picture() {
+        let hub = Hub::new();
+        let mut queue = hub.subscribe();
+        hub.publish(&unit(true));
+        for _ in 0..QUEUE {
+            hub.publish(&unit(false));
+        }
+        // Full: asking the iPhone for a key picture would be useless.
+        assert!(!hub.wants_key());
+        assert_eq!(kinds(&mut queue).len(), QUEUE);
+        assert!(hub.wants_key());
+        hub.publish(&unit(false));
+        hub.publish(&unit(true));
+        assert_eq!(kinds(&mut queue), [REBUILD]);
+    }
+
+    #[test]
+    fn closed_subscribers_are_forgotten() {
+        let hub = Hub::new();
+        drop(hub.subscribe());
+        assert!(!hub.wants_key());
+        assert!(hub.lock().is_empty());
+    }
+
+    #[test]
+    fn reset_makes_everyone_rebuild() {
+        let hub = Hub::new();
+        let mut queue = hub.subscribe();
+        hub.publish(&unit(true));
+        hub.reset();
+        hub.publish(&unit(false));
+        hub.publish(&unit(true));
+        assert_eq!(kinds(&mut queue), [REBUILD, REBUILD]);
+    }
+
+    #[test]
+    fn key_wait_requests_twice_then_restarts_then_rebuilds() {
+        let start = Instant::now();
+        let mut wait = KeyWait::default();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(wait.poll(true, at(0)), Step::Request);
+        assert_eq!(wait.poll(true, at(500)), Step::Idle);
+        assert_eq!(wait.poll(true, at(1000)), Step::Request);
+        assert_eq!(wait.poll(true, at(2000)), Step::Restart);
+        assert_eq!(wait.poll(true, at(2100)), Step::Request);
+        assert_eq!(wait.poll(true, at(3100)), Step::Request);
+        assert_eq!(wait.poll(true, at(4100)), Step::Request);
+        assert_eq!(wait.poll(true, at(10_000)), Step::Rebuild);
+    }
+
+    #[test]
+    fn key_wait_starts_over_once_nothing_is_wanted() {
+        let start = Instant::now();
+        let mut wait = KeyWait::default();
+        assert_eq!(wait.poll(true, start), Step::Request);
+        assert_eq!(wait.poll(false, start), Step::Idle);
+        let later = start + Duration::from_secs(60);
+        assert_eq!(wait.poll(true, later), Step::Request);
+    }
+
+    #[test]
+    fn backoff_is_1_2_then_5() {
+        let secs: Vec<u64> = (1..=5).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(secs, [1, 2, 5, 5, 5]);
+    }
+
+    #[test]
+    fn held_presses_survive_a_failed_send_only() {
+        let mut held = Held::default();
+        let tap = Command::Tap { x: 1, y: 2 };
+        held.begin(&tap);
+        assert_eq!(held.contact, Some((1, 2)));
+        held.done(&tap);
+        assert_eq!(held.contact, None);
+
+        let down = Command::Touch {
+            contact: true,
+            x: 3,
+            y: 4,
+        };
+        held.begin(&down);
+        held.done(&down);
+        assert_eq!(held.contact, Some((3, 4)));
+
+        let keys = Command::Keys(vec![0x28]);
+        held.begin(&keys);
+        held.done(&keys);
+        assert!(held.keys);
+        let none = Command::Keys(Vec::new());
+        held.begin(&none);
+        held.done(&none);
+        assert!(!held.keys);
+    }
+
+    #[tokio::test]
+    async fn input_queued_during_an_outage_is_discarded() {
+        let (commands, mut queue) = mpsc::channel(4);
+        let (done, answer) = oneshot::channel();
+        let command = Command::Tap { x: 0, y: 0 };
+        assert!(commands.send(Request { command, done }).await.is_ok());
+        discarding(&mut queue, sleep(Duration::from_millis(10))).await;
+        assert!(answer.await.is_err());
+        assert!(queue.try_recv().is_err());
+    }
+}
