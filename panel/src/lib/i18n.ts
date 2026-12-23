@@ -50,6 +50,7 @@ const T = {
   retry: { es: 'Reintentar', en: 'Retry', pt: 'Tentar novamente' },
   restart_viewer: { es: 'Reiniciar visor', en: 'Restart viewer', pt: 'Reiniciar visualizador' },
   settings: { es: 'Conexión', en: 'Connection', pt: 'Conexão' },
+  mode_auto: { es: 'Automático (USB si hay cable, si no Tailscale)', en: 'Automatic (USB when plugged in, otherwise Tailscale)', pt: 'Automático (USB com cabo, senão Tailscale)' },
   mode_usb: { es: 'USB (iPhone conectado a este equipo)', en: 'USB (iPhone plugged into this computer)', pt: 'USB (iPhone conectado a este computador)' },
   mode_network: { es: 'Red / Tailscale (sin cable)', en: 'Network / Tailscale (no cable)', pt: 'Rede / Tailscale (sem cabo)' },
   host: { es: 'IP o nombre del iPhone', en: 'iPhone IP or name', pt: 'IP ou nome do iPhone' },

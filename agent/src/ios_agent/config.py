@@ -40,7 +40,7 @@ def ensure_access_key() -> str:
 
 @dataclass
 class Config:
-    mode: str = "usb"  # "usb" | "network"
+    mode: str = "usb"  # "usb" | "network" | "auto" (USB si hay cable, si no red)
     host: Optional[str] = None  # IP/nombre del iPhone en la tailnet (modo network)
     port: int = DEFAULT_RP_PORT
     udid: Optional[str] = None
@@ -48,10 +48,10 @@ class Config:
     viewer_port: int = 8766  # puerto fijo del visor: lo publica tailscale serve
 
     def validate(self) -> None:
-        if self.mode not in ("usb", "network"):
-            raise ValueError("mode debe ser 'usb' o 'network'")
-        if self.mode == "network" and not (self.host and self.udid):
-            raise ValueError("modo network requiere host y udid (empareja primero por USB)")
+        if self.mode not in ("usb", "network", "auto"):
+            raise ValueError("mode debe ser 'usb', 'network' o 'auto'")
+        if self.mode != "usb" and not (self.host and self.udid):
+            raise ValueError(f"modo {self.mode} requiere host y udid (empareja primero por USB)")
         if not 0 < int(self.port) < 65536:
             raise ValueError("puerto invalido")
 

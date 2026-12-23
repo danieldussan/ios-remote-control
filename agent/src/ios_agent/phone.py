@@ -7,6 +7,8 @@ from functools import partial
 from typing import Any, AsyncIterator
 
 from .config import Config
+from .devmode import BackendError
+from .pmd3_backend import Pmd3Backend
 from .rpserve import remotepairing_provider
 from .viewer import Viewer, find_viewer
 
@@ -32,6 +34,10 @@ class DirectInput:
         from pymobiledevice3.remote.core_device.hid_service import (
             TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE)
 
+        if kind == "tap":
+            await self.touch("contact", x, y)
+            await asyncio.sleep(0.05)
+            kind = "release"
         if self._touchscreen is None:
             self._touchscreen = await self._hid.active_touchscreen_service_id()
         state = TOUCHSCREEN_STATE_CONTACT if kind == "contact" else TOUCHSCREEN_STATE_RELEASE
@@ -60,9 +66,19 @@ class DirectInput:
             await pasteboard.set_text(text)
 
 
+async def _use_network(cfg: Config) -> bool:
+    if cfg.mode != "auto":
+        return cfg.mode == "network"
+    try:
+        return not await Pmd3Backend().present()
+    except BackendError:
+        return True
+
+
 class Phone:
     def __init__(self) -> None:
         self._tunnel: Any = None
+        self._network = False
         self._lock = asyncio.Lock()
         self._gesture = asyncio.Lock()  # dos gestos a la vez se mezclarian
 
@@ -77,10 +93,14 @@ class Phone:
 
         async with self._lock:
             try:
+                cfg = Config.load()
+                network = await _use_network(cfg)
+                if self._tunnel is not None and network != self._network:
+                    await self.close()  # cambio de cable o de modo
                 if self._tunnel is None:
-                    cfg = Config.load()
                     factory = (partial(remotepairing_provider, cfg.udid, cfg.host, cfg.port)
-                               if cfg.mode == "network" else None)
+                               if network else None)
+                    self._network = network
                     self._tunnel = UserspaceRsdTunnel(autopair=False, provider_factory=factory)
                 yield await self._tunnel.aopen()
             except Exception:
@@ -109,7 +129,9 @@ class Phone:
                 await asyncio.sleep(0.1)  # el envio es asincrono: cerrar ya puede perder el ultimo
 
     async def tap(self, point: Point) -> None:
-        await self._touch(point, point, duration=0.05)
+        # Una sola peticion: si el "soltar" viaja aparte y se retrasa, iOS ve una pulsacion larga.
+        async with self._input() as device:
+            await device.touch("tap", *point)
 
     async def swipe(self, start: Point, end: Point, duration: float,
                     hold: float = 0, hold_end: float = 0) -> None:

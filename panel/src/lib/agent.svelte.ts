@@ -18,7 +18,7 @@ export type RemoteInfo = {
   key: string;
   operator_hint: string;
 };
-export type Connection = { mode: 'usb' | 'network'; host: string | null; port: number; udid: string | null; name: string | null };
+export type Connection = { mode: 'usb' | 'network' | 'auto'; host: string | null; port: number; udid: string | null; name: string | null };
 export type Peer = { name: string; ip: string; online: boolean };
 
 class Agent {

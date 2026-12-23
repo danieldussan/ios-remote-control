@@ -50,6 +50,11 @@ async def test_input_goes_through_the_running_app_without_opening_a_tunnel(app):
     assert phone._tunnel is None
 
 
+async def test_tap_is_a_single_request_so_a_slow_link_cannot_stretch_it(app):
+    await Phone().tap((10, 20))
+    assert app == [("/touch", {"type": "tap", "x": 10, "y": 20})]
+
+
 async def test_drag_holds_at_both_ends_before_releasing(app):
     await Phone().swipe((0, 0), (100, 200), 0.02, hold=0.01, hold_end=0.01)
     assert [b["type"] for _, b in app] == ["contact"] * (len(app) - 1) + ["release"]
