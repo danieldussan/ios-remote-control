@@ -1,6 +1,6 @@
 //! Just enough Annex-B HEVC parsing: the WebCodecs codec string and the pictures of a replay file.
 
-use ios_viewer::device::AccessUnit;
+use crate::device::AccessUnit;
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 const SPS: u8 = 33;

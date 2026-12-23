@@ -9,13 +9,16 @@ use std::{
 
 use anyhow::{Context, bail};
 use axum::body::Bytes;
-use ios_viewer::device::{AccessUnit, Device, Input, Stream, Target};
+
 use tokio::{
     sync::{mpsc, oneshot, watch},
-    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
+    time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
-use crate::codec;
+use crate::{
+    device::{AccessUnit, Device, Input, Stream},
+    viewer::codec,
+};
 
 /// Pictures waiting for a slow page before its deltas are dropped.
 pub const QUEUE: usize = 64;
@@ -30,6 +33,7 @@ const KEY_DEADLINE: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(3);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 struct Subscriber {
     queue: mpsc::Sender<Bytes>,
@@ -48,6 +52,12 @@ fn frame(kind: u8, payload: &[u8]) -> Bytes {
     out.push(kind);
     out.extend(payload);
     out.into()
+}
+
+impl Default for Hub {
+    fn default() -> Hub {
+        Hub::new()
+    }
 }
 
 impl Hub {
@@ -121,6 +131,11 @@ impl Hub {
             .any(|sub| sub.need_key && sub.queue.capacity() > 0)
     }
 
+    /// Ends every video response.
+    pub fn close(&self) {
+        self.lock().clear();
+    }
+
     /// The stream is being replaced: everyone restarts from the next key picture.
     pub fn reset(&self) {
         for sub in self.lock().iter_mut() {
@@ -171,14 +186,6 @@ impl KeyWait {
     }
 }
 
-fn backoff(failures: u32) -> Duration {
-    Duration::from_secs(match failures {
-        0 | 1 => 1,
-        2 => 2,
-        _ => 5,
-    })
-}
-
 pub enum Command {
     Touch {
         contact: bool,
@@ -204,7 +211,7 @@ pub struct Request {
 
 /// What may still be pressed on the iPhone if the link drops now.
 #[derive(Default)]
-struct Held {
+pub struct Held {
     contact: Option<(u16, u16)>,
     keys: bool,
 }
@@ -237,7 +244,10 @@ impl Held {
 }
 
 /// Runs `work` while discarding input, so nothing queued during an outage is replayed.
-async fn discarding<T>(commands: &mut mpsc::Receiver<Request>, work: impl Future<Output = T>) -> T {
+pub async fn discarding<T>(
+    commands: &mut mpsc::Receiver<Request>,
+    work: impl Future<Output = T>,
+) -> T {
     let discard = async {
         while commands.recv().await.is_some() {}
         pending::<()>().await
@@ -255,20 +265,24 @@ async fn start_stream(device: &mut Device) -> anyhow::Result<Stream> {
         .context("start stream: timed out")?
 }
 
-async fn open(target: &Target) -> anyhow::Result<(Device, Stream, Input)> {
-    let mut device = Device::connect(target).await?;
-    let stream = start_stream(&mut device).await?;
+async fn open(device: &mut Device) -> anyhow::Result<(Stream, Input)> {
+    let stream = start_stream(device).await?;
     let input = timeout(START_TIMEOUT, device.input())
         .await
         .context("input services: timed out")
         .and_then(|input| input);
     match input {
-        Ok(input) => Ok((device, stream, input)),
+        Ok(input) => Ok((stream, input)),
         Err(error) => {
-            stream.stop().await;
+            stop_stream(stream).await;
             Err(error)
         }
     }
+}
+
+/// Bounded: shutting down must not wait on a dead link.
+async fn stop_stream(stream: Stream) {
+    let _ = timeout(STOP_TIMEOUT, stream.stop()).await;
 }
 
 enum Event {
@@ -277,12 +291,7 @@ enum Event {
 }
 
 /// Returns only on failure. `healthy` is set once a key picture arrives.
-async fn video(
-    device: &mut Device,
-    slot: &mut Option<Stream>,
-    hub: &Hub,
-    healthy: &mut bool,
-) -> anyhow::Result<()> {
+async fn video(device: &mut Device, slot: &mut Option<Stream>, hub: &Hub) -> anyhow::Result<()> {
     let mut wait = KeyWait::default();
     let mut have_key = false;
     let mut last = Instant::now();
@@ -311,7 +320,6 @@ async fn video(
                 last = Instant::now();
                 if unit.key {
                     have_key = true;
-                    *healthy = true;
                     wait = KeyWait::default();
                 }
                 hub.publish(&unit);
@@ -319,7 +327,7 @@ async fn video(
             Event::Act(Step::Request) => stream.request_keyframe(),
             Event::Act(Step::Restart) => {
                 if let Some(old) = slot.take() {
-                    old.stop().await;
+                    stop_stream(old).await;
                 }
                 hub.reset();
                 have_key = false;
@@ -353,7 +361,7 @@ async fn send(input: &mut Input, held: &mut Held, command: &Command) -> anyhow::
     Ok(())
 }
 
-/// Returns only on failure.
+/// Returns when the page asks for a restart, or on failure.
 async fn inputs(
     input: &mut Input,
     commands: &mut mpsc::Receiver<Request>,
@@ -373,7 +381,7 @@ async fn inputs(
     while let Some(Request { command, done }) = commands.recv().await {
         if matches!(command, Command::Restart) {
             let _ = done.send(());
-            bail!("restart requested");
+            return Ok(());
         }
         send(input, held, &command).await?;
         let _ = done.send(());
@@ -381,59 +389,45 @@ async fn inputs(
     pending().await
 }
 
-/// Connects, serves and reconnects until `stop` changes.
-pub async fn run(
-    target: Target,
-    hub: Hub,
-    mut commands: mpsc::Receiver<Request>,
-    mut stop: watch::Receiver<bool>,
-) {
-    let mut held = Held::default();
-    let mut failures = 0;
-    loop {
-        hub.reset();
-        let connect = async {
-            if failures > 0 {
-                sleep(backoff(failures)).await;
-            }
-            open(&target).await
-        };
-        let opened = tokio::select! {
-            opened = discarding(&mut commands, connect) => opened,
-            _ = stop.changed() => return,
-        };
-        let (mut device, stream, mut input) = match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                eprintln!("connect failed: {error:#}");
-                failures += 1;
-                continue;
-            }
-        };
-        let mut stream = Some(stream);
-        let mut healthy = false;
-        let ended = tokio::select! {
-            ended = video(&mut device, &mut stream, &hub, &mut healthy) => Some(ended),
-            ended = inputs(&mut input, &mut commands, &mut held) => Some(ended),
-            _ = stop.changed() => None,
-        };
-        if let Some(stream) = stream {
-            stream.stop().await;
-        }
-        let Some(ended) = ended else { return };
-        if let Err(error) = ended {
-            eprintln!("connection lost: {error:#}");
-        }
-        failures = if healthy { 1 } else { failures + 1 };
+/// Why a session ended without failing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The page asked to reconnect.
+    Restart,
+    Stopped,
+}
+
+/// Streams and takes input over one connection. Reconnecting is the caller's job.
+pub async fn live(
+    device: &mut Device,
+    hub: &Hub,
+    commands: &mut mpsc::Receiver<Request>,
+    held: &mut Held,
+    stop: &mut watch::Receiver<bool>,
+) -> anyhow::Result<Ended> {
+    hub.reset();
+    let (stream, mut input) = tokio::select! {
+        opened = discarding(commands, open(device)) => opened?,
+        _ = stop.wait_for(|stop| *stop) => return Ok(Ended::Stopped),
+    };
+    let mut stream = Some(stream);
+    let ended = tokio::select! {
+        ended = video(device, &mut stream, hub) => ended.map(|()| Ended::Restart),
+        ended = inputs(&mut input, commands, held) => ended.map(|()| Ended::Restart),
+        _ = stop.wait_for(|stop| *stop) => Ok(Ended::Stopped),
+    };
+    if let Some(stream) = stream {
+        stop_stream(stream).await;
     }
+    ended
 }
 
 /// Loops a recorded stream at 60 fps in place of the iPhone; input is accepted and ignored.
 pub async fn replay(
-    units: Vec<AccessUnit>,
+    units: &[AccessUnit],
     hub: Hub,
-    mut commands: mpsc::Receiver<Request>,
-    mut stop: watch::Receiver<bool>,
+    commands: &mut mpsc::Receiver<Request>,
+    stop: &mut watch::Receiver<bool>,
 ) {
     let mut tick = interval(Duration::from_secs(1) / 60);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -455,7 +449,7 @@ pub async fn replay(
                 }
                 let _ = request.done.send(());
             }
-            _ = stop.changed() => return,
+            _ = stop.wait_for(|stop| *stop) => return,
         }
     }
 }
@@ -555,12 +549,6 @@ mod tests {
     }
 
     #[test]
-    fn backoff_is_1_2_then_5() {
-        let secs: Vec<u64> = (1..=5).map(|n| backoff(n).as_secs()).collect();
-        assert_eq!(secs, [1, 2, 5, 5, 5]);
-    }
-
-    #[test]
     fn held_presses_survive_a_failed_send_only() {
         let mut held = Held::default();
         let tap = Command::Tap { x: 1, y: 2 };
@@ -592,8 +580,8 @@ mod tests {
     async fn restart_in_replay_makes_every_page_rebuild() {
         let hub = Hub::new();
         let mut queue = hub.subscribe();
-        let (commands, requests) = mpsc::channel(4);
-        let (stop, stopped) = watch::channel(false);
+        let (commands, mut requests) = mpsc::channel(4);
+        let (stop, mut stopped) = watch::channel(false);
         let page = async {
             assert_eq!(queue.recv().await.map(|f| f[4]), Some(REBUILD));
             let (done, answer) = oneshot::channel();
@@ -603,12 +591,8 @@ mod tests {
             while queue.recv().await.map(|f| f[4]) != Some(REBUILD) {}
             let _ = stop.send(true);
         };
-        let source = replay(
-            vec![unit(true), unit(false)],
-            hub.clone(),
-            requests,
-            stopped,
-        );
+        let units = [unit(true), unit(false)];
+        let source = replay(&units, hub.clone(), &mut requests, &mut stopped);
         let done = timeout(Duration::from_secs(5), async { tokio::join!(source, page) });
         assert!(done.await.is_ok());
     }
@@ -619,7 +603,7 @@ mod tests {
         let (done, answer) = oneshot::channel();
         let command = Command::Tap { x: 0, y: 0 };
         assert!(commands.send(Request { command, done }).await.is_ok());
-        discarding(&mut queue, sleep(Duration::from_millis(10))).await;
+        discarding(&mut queue, tokio::time::sleep(Duration::from_millis(10))).await;
         assert!(answer.await.is_err());
         assert!(queue.try_recv().is_err());
     }

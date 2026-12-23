@@ -263,6 +263,7 @@ body[data-state="live"] #overlay {
 
 .dock {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 4px;
   padding: 6px;
@@ -431,14 +432,16 @@ dialog form {
     --fit: max(320px, calc(100dvh - 224px));
   }
 
+  /* Two even rows of four. */
   .dock {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
     position: sticky;
     bottom: 8px;
     width: 100%;
   }
 
   .dock button {
-    flex: 1;
     min-width: 44px;
   }
 }

@@ -10,17 +10,19 @@ use std::{
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{
+use idevice::core_device::RotationDirection;
+
+use super::{
     session::{self, Command, Hub},
     side::Ask,
 };
@@ -42,7 +44,7 @@ pub struct App {
 type Shared = State<Arc<App>>;
 
 /// Constant time for equal lengths; the length of the token is not a secret.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())
@@ -112,7 +114,32 @@ async fn run(app: &App, command: Option<Command>) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-async fn touch(State(app): Shared, Json(touch): Json<Touch>) -> StatusCode {
+/// The body of an input route. The Python MCP sends JSON without saying so;
+/// a browser always sends `Origin`, and then the JSON type is required, which
+/// makes another local page ask first (and be refused).
+struct Input<T>(T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Input<T> {
+    type Rejection = StatusCode;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let headers = request.headers();
+        let json = headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
+        if !json && headers.contains_key(header::ORIGIN) {
+            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+        let body = Bytes::from_request(request, state)
+            .await
+            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+        serde_json::from_slice(&body)
+            .map(Input)
+            .map_err(|_| StatusCode::BAD_REQUEST)
+    }
+}
+
+async fn touch(State(app): Shared, Input(touch): Input<Touch>) -> StatusCode {
     let command = match touch {
         Touch::Contact { x, y } => Command::Touch {
             contact: true,
@@ -129,15 +156,15 @@ async fn touch(State(app): Shared, Json(touch): Json<Touch>) -> StatusCode {
     run(&app, Some(command)).await
 }
 
-async fn key(State(app): Shared, Json(body): Json<Keys>) -> StatusCode {
+async fn key(State(app): Shared, Input(body): Input<Keys>) -> StatusCode {
     run(&app, keys_command(body.usages)).await
 }
 
-async fn button(State(app): Shared, Json(body): Json<Button>) -> StatusCode {
+async fn button(State(app): Shared, Input(body): Input<Button>) -> StatusCode {
     run(&app, button_command(&body.name)).await
 }
 
-async fn clipboard(State(app): Shared, Json(body): Json<Clipboard>) -> StatusCode {
+async fn clipboard(State(app): Shared, Input(body): Input<Clipboard>) -> StatusCode {
     run(&app, paste_command(body.text)).await
 }
 
@@ -192,6 +219,29 @@ async fn language(State(app): Shared) -> Response {
     answered(language.map(|language| Json(json!({ "language": language }))))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    Left,
+    Right,
+}
+
+#[derive(Deserialize)]
+struct Rotate {
+    direction: Direction,
+}
+
+async fn rotate(State(app): Shared, Json(body): Json<Rotate>) -> StatusCode {
+    let direction = match body.direction {
+        Direction::Left => RotationDirection::Left,
+        Direction::Right => RotationDirection::Right,
+    };
+    match ask(&app, |reply| Ask::Rotate(direction, reply)).await {
+        Some(()) => StatusCode::NO_CONTENT,
+        None => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
 async fn info(State(app): Shared) -> Response {
     Json(json!({ "link": app.link })).into_response()
 }
@@ -208,7 +258,7 @@ const JS: &str = "text/javascript; charset=utf-8";
 /// The page, built into the binary.
 macro_rules! assets {
     ($($path:literal $name:literal $kind:ident),+) => {
-        [$(($path, $kind, include_str!(concat!("../../../web/", $name)))),+]
+        [$(($path, $kind, include_str!(concat!("../../web/", $name)))),+]
     };
 }
 
@@ -272,10 +322,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/touch", post(touch))
         .route("/key", post(key))
         .route("/button", post(button))
-        .route("/clipboard", post(clipboard))
+        .route("/clipboard", post(clipboard).get(copied))
+        .route("/rotate", post(rotate))
         .route("/restart", post(restart))
         .route("/screenshot", get(screenshot))
-        .route("/copied", get(copied))
         .route("/language", get(language))
         .route("/info", get(info))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -346,7 +396,7 @@ mod tests {
                 match ask {
                     Ask::Copied(reply) => drop(reply.send(None)),
                     Ask::Language(reply) => drop(reply.send("es-CO".into())),
-                    Ask::Screenshot(_) => {}
+                    Ask::Screenshot(_) | Ask::Rotate(..) => {}
                 }
             }
         });
