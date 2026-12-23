@@ -50,6 +50,13 @@ async def test_input_goes_through_the_running_app_without_opening_a_tunnel(app):
     assert phone._tunnel is None
 
 
+async def test_drag_holds_at_both_ends_before_releasing(app):
+    await Phone().swipe((0, 0), (100, 200), 0.02, hold=0.01, hold_end=0.01)
+    assert [b["type"] for _, b in app] == ["contact"] * (len(app) - 1) + ["release"]
+    assert app[0][1] == app[1][1] == {"type": "contact", "x": 0, "y": 0}
+    assert app[-2][1] == {"type": "contact", "x": 100, "y": 200}
+
+
 async def test_text_is_pasted_after_setting_the_clipboard(app):
     await Phone().type_text("ñandú")
     assert app == [

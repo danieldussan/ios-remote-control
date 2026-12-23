@@ -64,12 +64,14 @@ Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada
 |---|---|
 | `screenshot` | Captura la pantalla |
 | `tap` | Toca un punto de la última captura |
-| `swipe` | Desliza (desplazar, cambiar de página, abrir el buscador) |
+| `swipe` | Desliza (desplazar, cambiar de página); con `hold` y `hold_end` arrastra iconos |
 | `type_text` | Escribe en el campo enfocado, con tildes y emojis |
 | `press_key` | `enter`, `backspace`, `tab`, `escape` y flechas |
 | `press_button` | `home`, `lock`, `volume-up`, `volume-down` |
 | `list_apps` | Apps instaladas y su `bundle_id` |
 | `launch_app` | Abre una app sin cerrar su estado |
+| `home_layout` | Lee las páginas y carpetas de la pantalla de inicio |
+| `move_to_folder` | Mete varias apps en una carpeta (la crea si no existe) sin arrastrar; guarda copia en `~/.config/ios-remote-control/` |
 
 ## Ver lo que hace la IA
 
@@ -104,3 +106,4 @@ El MCP usa la que tengas elegida en la app: **USB** o **Red / Tailscale**. Si la
 - La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
 - No puede desbloquear el iPhone ni usar Face ID.
 - Pantalla en horizontal sin probar.
+- `move_to_folder` compacta los huecos entre iconos en todas las páginas; para recuperarlos hay que arrastrar.

@@ -1,6 +1,7 @@
 """Servidor MCP (stdio): deja que una IA vea y controle el iPhone."""
 from __future__ import annotations
 
+import plistlib
 from contextlib import asynccontextmanager
 from functools import wraps
 from typing import Any, AsyncIterator, Literal
@@ -10,7 +11,8 @@ from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from . import screen
+from . import layout, screen
+from .config import config_path
 from .phone import Phone
 
 INSTRUCTIONS = """Controla el iPhone real del usuario.
@@ -67,9 +69,15 @@ def create_server(phone: Phone) -> MCPServer:
 
     @server.tool()
     @explain_errors
-    async def swipe(x1: int, y1: int, x2: int, y2: int, duration: float = 0.3) -> str:
-        """Desliza de (x1, y1) a (x2, y2). Para desplazar contenido hacia abajo, desliza hacia arriba."""
-        await phone.swipe(hid(x1, y1), hid(x2, y2), min(max(duration, 0.05), 3.0))
+    async def swipe(x1: int, y1: int, x2: int, y2: int, duration: float = 0.3,
+                    hold: float = 0, hold_end: float = 0) -> str:
+        """Desliza de (x1, y1) a (x2, y2). Para desplazar contenido hacia abajo, desliza hacia arriba.
+
+        Para arrastrar un icono o elemento usa hold (segundos quieto antes de mover, p. ej. 0.8);
+        hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla para cambiar de pagina).
+        """
+        await phone.swipe(hid(x1, y1), hid(x2, y2), min(max(duration, 0.05), 3.0),
+                          min(max(hold, 0), 3.0), min(max(hold_end, 0), 3.0))
         return "ok"
 
     @server.tool()
@@ -108,6 +116,28 @@ def create_server(phone: Phone) -> MCPServer:
         """Abre una app por bundle_id (ver list_apps)."""
         await phone.launch_app(bundle_id)
         return "ok"
+
+    @server.tool(annotations=READ_ONLY)
+    @explain_errors
+    async def home_layout() -> list[dict[str, Any]]:
+        """Pantalla de inicio por paginas (la 0 es el dock), con el contenido de cada carpeta."""
+        return layout.summarize(await phone.get_layout())
+
+    @server.tool()
+    @explain_errors
+    async def move_to_folder(folder: str, apps: list[str], page: int) -> str:
+        """Mete apps (por nombre) en una carpeta; la crea en `page` si no existe. No hace falta arrastrar.
+
+        Compacta los huecos entre iconos en todas las paginas: si el usuario tenia iconos separados,
+        devuelvelos despues arrastrando con swipe y hold.
+        """
+        state = await phone.get_layout()
+        new = layout.move_to_folder(state, folder, apps, page)
+        # Copia de la disposicion anterior: escribir reemplaza toda la pantalla de inicio.
+        backup = config_path().with_name("home-layout-backup.plist")
+        backup.write_bytes(plistlib.dumps(state))
+        await phone.set_layout(new)
+        return f"ok (copia anterior en {backup})"
 
     return server
 

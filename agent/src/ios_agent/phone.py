@@ -111,17 +111,26 @@ class Phone:
     async def tap(self, point: Point) -> None:
         await self._touch(point, point, duration=0.05)
 
-    async def swipe(self, start: Point, end: Point, duration: float) -> None:
-        await self._touch(start, end, duration)
+    async def swipe(self, start: Point, end: Point, duration: float,
+                    hold: float = 0, hold_end: float = 0) -> None:
+        await self._touch(start, end, duration, hold, hold_end)
 
-    async def _touch(self, start: Point, end: Point, duration: float) -> None:
+    async def _touch(self, start: Point, end: Point, duration: float,
+                     hold: float = 0, hold_end: float = 0) -> None:
         (x1, y1), (x2, y2) = start, end
         steps = max(1, round(duration * 50))
         async with self._input() as device:
+            # iOS solo agarra un icono si el dedo se queda quieto antes de moverse.
+            if hold:
+                await device.touch("contact", x1, y1)
+                await asyncio.sleep(hold)
             for i in range(steps + 1):
                 t = i / steps
                 await device.touch("contact", round(x1 + (x2 - x1) * t), round(y1 + (y2 - y1) * t))
                 await asyncio.sleep(duration / steps)
+            if hold_end:
+                await asyncio.sleep(hold_end)
+                await device.touch("contact", x2, y2)
             await device.touch("release", x2, y2)
 
     async def type_text(self, text: str) -> None:
@@ -155,6 +164,18 @@ class Phone:
         async with self._rsd() as rsd, AppServiceService(rsd) as service:
             apps = await service.list_apps(include_hidden_apps=False, include_internal_apps=False)
         return [{"name": a.get("name", ""), "bundle_id": a["bundleIdentifier"]} for a in apps]
+
+    async def get_layout(self) -> list[Any]:
+        from pymobiledevice3.services.springboard import SpringBoardServicesService
+
+        async with self._rsd() as rsd, SpringBoardServicesService(rsd) as service:
+            return await service.get_icon_state()
+
+    async def set_layout(self, state: list[Any]) -> None:
+        from pymobiledevice3.services.springboard import SpringBoardServicesService
+
+        async with self._rsd() as rsd, SpringBoardServicesService(rsd) as service:
+            await service.set_icon_state(state)
 
     async def launch_app(self, bundle_id: str) -> None:
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
