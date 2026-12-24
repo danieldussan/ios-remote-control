@@ -108,18 +108,13 @@ fn drag_holds_at_both_ends_before_releasing() {
     );
 }
 
+// The viewer pastes what it receives: keys sent on top would write the text twice.
 #[test]
-fn text_is_pasted_after_setting_the_clipboard() {
+fn text_is_sent_to_the_app_once_and_it_pastes_it() {
     let (phone, posts) = fake_app("text");
     runtime().block_on(phone.type_text("ñandú")).unwrap();
-    let key = |usages: Value| ("/key".to_owned(), json!({ "usages": usages }));
     assert_eq!(
         *posts.lock().unwrap(),
-        [
-            ("/clipboard".into(), json!({"text": "ñandú"})),
-            key(json!([0xe3])),
-            key(json!([0xe3, 0x19])),
-            key(json!([])),
-        ]
+        [("/clipboard".into(), json!({"text": "ñandú"}))]
     );
 }

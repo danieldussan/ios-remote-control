@@ -15,8 +15,6 @@ use crate::{
     viewer_client::Viewer,
 };
 
-const KEY_V: u8 = 0x19;
-const KEY_COMMAND: u8 = 0xe3;
 /// Touch samples per second of a swipe.
 const SAMPLE_RATE: f64 = 50.0;
 const FIRST_PICTURE: Duration = Duration::from_secs(10);
@@ -221,10 +219,8 @@ impl Phone {
         let mut gesture = self.gesture().await?;
         let result = async {
             match &mut gesture.route {
-                Route::Viewer(viewer) => {
-                    viewer.clipboard(text).await?;
-                    gesture.press(&[KEY_COMMAND, KEY_V], 1).await
-                }
+                // The app's viewer already presses paste: another one writes the text twice.
+                Route::Viewer(viewer) => viewer.clipboard(text).await,
                 Route::Own { input, .. } => bounded(input.paste(text)).await,
             }
         }
