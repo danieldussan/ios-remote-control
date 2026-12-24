@@ -96,8 +96,11 @@ fn migrate_unless(custom_settings: bool, base: &Path) -> anyhow::Result<()> {
 /// Copies, never moves: processes and skills from before the rename still read the old folder.
 fn migrate_in(base: &Path) -> anyhow::Result<()> {
     let (old, new) = (base.join(OLD_FOLDER), base.join(FOLDER));
-    if new.exists() || !old.exists() {
+    if !old.exists() {
         return Ok(());
+    }
+    if new.exists() {
+        return fill_in(&old, &new);
     }
     // A sibling, renamed once complete: nobody sees half a folder.
     let temporary = base.join(format!("{FOLDER}.tmp-{}", uuid::Uuid::new_v4()));
@@ -116,6 +119,25 @@ fn migrate_in(base: &Path) -> anyhow::Result<()> {
             new.display()
         )
     })
+}
+
+/// The folder can exist before any settings do (someone keeps other files there).
+fn fill_in(old: &Path, new: &Path) -> anyhow::Result<()> {
+    if new.join("agent.json").exists() || new.join("account.json").exists() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(old)? {
+        let source = entry?.path();
+        let Some(name) = source.file_name().filter(|_| source.is_file()) else {
+            continue;
+        };
+        let target = new.join(name);
+        // agent.json and account.json are only absent here, so nothing newer is replaced by them.
+        if !target.exists() {
+            write_new(&target, &std::fs::read(&source)?)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -195,6 +217,18 @@ mod tests {
             names(&base.join("ios-remote-control")),
             ["access.key", "agent.json", "sub"]
         );
+    }
+
+    #[test]
+    fn migrate_fills_a_folder_that_has_no_settings_yet() {
+        let base = old_install("fill");
+        let new = base.join("ares-connect");
+        std::fs::create_dir(&new).unwrap();
+        std::fs::write(new.join("access.key"), "newer").unwrap();
+        migrate_in(&base).unwrap();
+        assert_eq!(names(&new), ["access.key", "agent.json"]);
+        assert_eq!(std::fs::read(new.join("access.key")).unwrap(), b"newer");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
