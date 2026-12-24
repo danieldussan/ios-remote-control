@@ -10,6 +10,7 @@ export const TEXTS = {
   restart: { es: "Reiniciar la conexión", en: "Restart the connection", pt: "Reiniciar a conexão" },
   shortcuts: { es: "Atajos", en: "Shortcuts", pt: "Atalhos" },
   more: { es: "Más", en: "More", pt: "Mais" },
+  ai: { es: "Conectar tu IA", en: "Connect your AI", pt: "Conectar sua IA" },
   settings: { es: "Conexión", en: "Connection", pt: "Conexão" },
   screen: { es: "Pantalla del iPhone", en: "iPhone screen", pt: "Tela do iPhone" },
   buttons: { es: "Botones del iPhone", en: "iPhone buttons", pt: "Botões do iPhone" },

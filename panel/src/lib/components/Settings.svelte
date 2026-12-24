@@ -1,11 +1,12 @@
 <script lang="ts">
   import { agent } from '$lib/agent.svelte';
   import { t, type Lang } from '$lib/i18n';
+  import Assistant from './Assistant.svelte';
   import AccountSection from './AccountSection.svelte';
   import ConnectionForm from './ConnectionForm.svelte';
   import Remote from './Remote.svelte';
 
-  let { lang, onclose }: { lang: Lang; onclose: () => void } = $props();
+  let { lang, ai = false, onclose }: { lang: Lang; ai?: boolean; onclose: () => void } = $props();
 
   let dialog: HTMLDialogElement;
   $effect(() => dialog.showModal());
@@ -15,12 +16,17 @@
 <dialog bind:this={dialog} aria-labelledby="connection-title" {onclose} onclick={(e) => e.target === dialog && dialog.close()}>
   <div class="sheet">
     <header>
-      <h2 id="connection-title">{t(lang, 'settings')}</h2>
+      <h2 id="connection-title">{t(lang, ai ? 'ai' : 'settings')}</h2>
       <button onclick={() => dialog.close()}>{t(lang, 'close')}</button>
     </header>
-    <ConnectionForm {lang} onsaved={() => dialog.close()} />
-    {#if agent.isLocal}<Remote {lang} />{/if}
-    {#if agent.snap.account}<AccountSection {lang} account={agent.snap.account} />{/if}
+    {#if ai}
+      <!-- The commands hold paths of the computer that runs the app. -->
+      {#if agent.isLocal}<Assistant {lang} />{:else}<p class="hint">{t(lang, 'local_only')}</p>{/if}
+    {:else}
+      <ConnectionForm {lang} onsaved={() => dialog.close()} />
+      {#if agent.isLocal}<Remote {lang} />{/if}
+      {#if agent.snap.account}<AccountSection {lang} account={agent.snap.account} />{/if}
+    {/if}
   </div>
 </dialog>
 

@@ -9,7 +9,8 @@
     device,
     busy,
     onrestart,
-    onsettings
+    onsettings,
+    onai
   }: {
     lang: Lang;
     /** False on the sign-in screens: only the brand. */
@@ -19,6 +20,7 @@
     busy: boolean;
     onrestart: () => void;
     onsettings: () => void;
+    onai: () => void;
   } = $props();
 </script>
 
@@ -39,6 +41,7 @@
         <span class="label">{t(lang, 'restart_viewer')}</span>
       </button>
     {/if}
+    <button onclick={onai}>{t(lang, 'ai')}</button>
     <button onclick={onsettings}>{t(lang, 'settings')}</button>
   {/if}
 </header>

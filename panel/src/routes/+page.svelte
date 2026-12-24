@@ -17,7 +17,7 @@
   const lang: Lang = detectLang();
   document.documentElement.lang = lang;
 
-  let showSettings = $state(false);
+  let showSettings = $state<'connection' | 'ai' | null>(null);
   let frame = $state<HTMLIFrameElement>();
   // True once the viewer says it can stand in for this header.
   let embedded = $state(false);
@@ -33,12 +33,13 @@
     if (s.stage) control.error = null;
   });
   $effect(() => {
-    if (signedOut) showSettings = false;
+    if (signedOut) showSettings = null;
   });
 
   function fromViewer({ source, data }: MessageEvent) {
     if (!frame || source !== frame.contentWindow) return;
-    if (data?.iosrc === 'settings') showSettings = true;
+    if (data?.iosrc === 'settings') showSettings = 'connection';
+    if (data?.iosrc === 'ai') showSettings = 'ai';
     if (data?.iosrc === 'ready') {
       embedded = true;
       frame.contentWindow?.postMessage({ iosrc: 'device', name: agent.snap.device?.name ?? t(lang, 'app') }, '*');
@@ -63,7 +64,8 @@
       device={s.device}
       busy={control.busy}
       onrestart={() => control.run(api.restart)}
-      onsettings={() => (showSettings = true)}
+      onsettings={() => (showSettings = 'connection')}
+      onai={() => (showSettings = 'ai')}
     />
   {/if}
   <UpdateBanner {lang} />
@@ -86,7 +88,7 @@
     {/if}
   </main>
 
-  {#if showSettings}<Settings {lang} onclose={() => (showSettings = false)} />{/if}
+  {#if showSettings}<Settings {lang} ai={showSettings === 'ai'} onclose={() => (showSettings = null)} />{/if}
 </div>
 
 <style>
