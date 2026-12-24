@@ -1,23 +1,59 @@
 name: release
 
-# Compila el instalador y el agente suelto de cada sistema, cada uno en su propio runner.
+# Compila aqui y publica en el repo publico danieldussan/ares-connect-releases, como borrador.
+# Que plataformas salen lo dice ENABLED en scripts/release.ts.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  # Todo lo que puede fallar sin compilar, antes de gastar minutos.
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Versiones y clave publica del actualizador
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: bun scripts/release.ts check ${TAG:+"$TAG"}
+
+      - name: Secretos del repo
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+        run: |
+          [ "$HAS_SIGNING_KEY" = true ] || { echo "Falta el secreto TAURI_SIGNING_PRIVATE_KEY" >&2; exit 1; }
+          [ "$HAS_RELEASES_TOKEN" = true ] || { echo "Falta el secreto RELEASES_TOKEN" >&2; exit 1; }
+
+      - id: matrix
+        run: bun scripts/release.ts matrix
+
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Licencias de terceros (falla con GPL o AGPL)
+        run: |
+          cargo install cargo-about --version 0.9.3 --features cli --locked
+          (cd panel && bun install --frozen-lockfile)
+          bun scripts/notices.ts THIRD-PARTY-NOTICES.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notices
+          retention-days: 1
+          path: THIRD-PARTY-NOTICES.txt
+
   build:
+    needs: check
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            bundles: deb,appimage
-          - os: windows-latest
-            bundles: nsis
-          - os: macos-latest        # Apple Silicon
-            bundles: dmg
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -43,7 +79,11 @@ jobs:
       - name: Instalar tauri-cli
         run: cargo install tauri-cli --version "^2" --locked
 
+      # Las variables de firma solo existen en este paso.
       - name: Compilar (panel + agente + Tauri)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: scripts/build-desktop.sh --bundles ${{ matrix.bundles }}
 
       # Despues de compilar: el agente lleva el panel dentro.
@@ -51,18 +91,15 @@ jobs:
         working-directory: rust
         run: cargo test
 
-      # Todo en una carpeta plana: asi la release no recibe subcarpetas.
+      # Todo en una carpeta plana y con los nombres publicos.
       - name: Reunir archivos
-        run: |
-          mkdir out
-          cp desktop/src-tauri/binaries/ios-agent-* out/
-          shopt -s nullglob
-          cd desktop/src-tauri/target/release/bundle
-          cp deb/*.deb appimage/*.AppImage nsis/*.exe dmg/*.dmg "$GITHUB_WORKSPACE/out/"
+        run: bun scripts/release.ts collect ${{ matrix.name }} out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ matrix.os }}
+          name: release-${{ matrix.name }}
+          # El repo es privado: 500 MB de artefactos.
+          retention-days: 1
           if-no-files-found: error
           path: out/*
 
@@ -70,15 +107,21 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
-      # La lista que comprueba scripts/install-mcp.sh.
-      - name: SHA-256 de los agentes
-        run: cd dist && sha256sum ios-agent-* > SHA256SUMS
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+        with: { path: dist, pattern: release-*, merge-multiple: true }
+
+      - name: latest.json y SHA256SUMS
+        run: |
+          cp scripts/install-mcp.sh scripts/install-linux.sh dist/
+          bun scripts/release.ts manifest dist "${GITHUB_REF_NAME#v}" scripts/release-notes.md
+
+      # Borrador: lo publica el dueño a mano. Sin notas generadas, que enlazan commits privados.
+      - name: Release en el repo publico
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo danieldussan/ares-connect-releases \
+            --draft --title "Ares Connect ${GITHUB_REF_NAME#v}" --notes-file scripts/release-notes.md

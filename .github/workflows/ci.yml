@@ -2,8 +2,14 @@ name: ci
 
 on:
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -22,6 +28,8 @@ jobs:
       - name: Agente (fmt, clippy, test)
         working-directory: rust
         run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: Scripts de la release
+        run: bun test ./scripts
       - name: Instalador de Linux
         run: scripts/test-install-linux.sh
       - name: Instalador del MCP
