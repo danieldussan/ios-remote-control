@@ -1,4 +1,5 @@
 // The live picture: reads the stream, decodes it and draws it.
+import { fit } from "./fit.js";
 import { sleep } from "./remote.js";
 import { $, setState, showFps, state } from "./ui.js";
 
@@ -14,6 +15,20 @@ class Stop extends Error {
 
 let lastFrame = 0;
 let frames = 0;
+let screen = null;
+
+// Only a screenshot tells the real screen size. Until it arrives the whole frame is drawn.
+async function measure() {
+  try {
+    const response = await fetch("screenshot");
+    if (!response.ok) return;
+    const image = await createImageBitmap(await response.blob());
+    screen = [image.width, image.height];
+    image.close();
+  } catch {
+    // The picture works without it, padding included.
+  }
+}
 
 async function codec(signal) {
   for (;;) {
@@ -26,12 +41,16 @@ async function codec(signal) {
 
 function draw(frame) {
   frames++;
-  if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-    canvas.width = frame.displayWidth;
-    canvas.height = frame.displayHeight;
-    canvas.style.setProperty("--ratio", frame.displayWidth / frame.displayHeight);
+  const size = [frame.displayWidth, frame.displayHeight];
+  const { source, target } = fit(size, screen, canvas.clientWidth, devicePixelRatio);
+  if (canvas.width !== target[0] || canvas.height !== target[1]) {
+    canvas.width = target[0];
+    canvas.height = target[1];
+    canvas.style.setProperty("--ratio", source[0] / source[1]);
   }
-  context.drawImage(frame, 0, 0);
+  // Resizing a canvas resets this.
+  context.imageSmoothingQuality = "high";
+  context.drawImage(frame, 0, 0, ...source, 0, 0, ...target);
   frame.close();
   lastFrame = performance.now();
   setState("live");
@@ -49,6 +68,8 @@ async function createDecoder(abort, h264) {
   // A new subscription starts on a key frame, so reconnecting is the recovery.
   const decoder = new VideoDecoder({ output: draw, error: () => abort.abort() });
   decoder.configure(config);
+  // Again on every stream: the next one may come from another iPhone.
+  measure();
   return decoder;
 }
 
