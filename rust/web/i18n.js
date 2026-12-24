@@ -29,6 +29,7 @@ export const TEXTS = {
   nothing_fetched: { es: "Aún no traes nada del iPhone.", en: "Nothing fetched from the iPhone yet.", pt: "Nada trazido do iPhone ainda." },
   copied_label: { es: "Copiado en el iPhone", en: "Copied on the iPhone", pt: "Copiado no iPhone" },
   copy_here: { es: "Copiar en este equipo", en: "Copy on this computer", pt: "Copiar neste computador" },
+  type: { es: "Escribir", en: "Type", pt: "Digitar" },
   keyboard: { es: "Teclado", en: "Keyboard", pt: "Teclado" },
   phone_language: { es: "Idioma del iPhone:", en: "iPhone language:", pt: "Idioma do iPhone:" },
   asking: { es: "Consultando…", en: "Checking…", pt: "Consultando…" },

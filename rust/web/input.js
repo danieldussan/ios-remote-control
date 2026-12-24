@@ -37,7 +37,9 @@ function endPress(event, cancelled) {
 canvas.addEventListener("pointerdown", (event) => {
   if (press || !event.isPrimary || event.button !== 0) return;
   canvas.setPointerCapture(event.pointerId);
-  document.activeElement?.blur(); // typing goes to the iPhone again
+  // The on-screen keyboard stays up while you tap around the iPhone.
+  if (document.activeElement?.id === "soft-keys") event.preventDefault();
+  else document.activeElement?.blur(); // typing goes to the iPhone again
   const start = point(event);
   press = {
     id: event.pointerId,
