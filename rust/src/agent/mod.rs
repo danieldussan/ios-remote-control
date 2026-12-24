@@ -22,6 +22,7 @@ use crate::{
     account::{Account, Settings},
     config,
     device::AccessUnit,
+    registry::Registry,
     vault::{SystemStore, Vault},
     viewer::codec,
 };
@@ -124,11 +125,14 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         });
     }
     tokio::spawn(forget_when_closed(shared.clone(), approvals.clone()));
+    // After the port is ours: a second `serve` must not write the settings.
+    let registry = Arc::new(Registry::open(config_path.clone())?);
+    let first = registry.list().swap_remove(0).id;
     let router = api::router(Arc::new(api::Api {
         account,
         open_browser: gate::open_browser,
         shared: shared.clone(),
-        config_path: config_path.clone(),
+        registry: registry.clone(),
         vault: vault.clone(),
         approvals: approvals.clone(),
         key,
@@ -141,7 +145,8 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     );
 
     let (stop, stopped) = watch::channel(false);
-    let supervisor = supervisor::Supervisor::new(devmode::Usb, shared, config_path);
+    let supervisor =
+        supervisor::Supervisor::new(devmode::Usb::new(registry, first), shared, config_path);
     // Not spawned: the futures of `idevice` are not `Send`.
     let flow = async {
         match units {

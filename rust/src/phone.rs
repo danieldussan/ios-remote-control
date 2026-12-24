@@ -10,7 +10,7 @@ use anyhow::{Context, anyhow, bail};
 use tokio::{sync::Mutex, time::sleep};
 
 use crate::{
-    config::{self, Config, Mode},
+    config::{self, Config, Entry, Mode},
     device::{Device, Target},
     layout::{self, State},
 };
@@ -57,7 +57,7 @@ fn usb_present() -> impl Future<Output = bool> {
     }
 }
 
-async fn target(config: &Config) -> anyhow::Result<Target> {
+async fn target(config: &Entry) -> anyhow::Result<Target> {
     let network = match config.mode {
         Mode::Usb => false,
         Mode::Network => true,
@@ -111,7 +111,7 @@ impl Phone {
 
     /// The tunnel for the current config, reused while the route stays the same.
     async fn open<'a>(&self, link: &'a mut Option<Link>) -> anyhow::Result<&'a mut Device> {
-        let target = target(&Config::load(&self.config_path)).await?;
+        let target = target(Config::load(&self.config_path).first()).await?;
         if link.as_ref().is_some_and(|l| l.target != target) {
             link.take(); // The cable or the mode changed.
         }

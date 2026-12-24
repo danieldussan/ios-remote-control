@@ -12,7 +12,7 @@ use idevice::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::lockdown;
+use super::lockdown::{self, Which};
 use crate::config;
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -103,8 +103,9 @@ pub enum Paired {
 /// is left alone.
 pub async fn pair_usb(udid: &str) -> anyhow::Result<Paired> {
     let hostname = hostname()?;
+    let which = Which::Udid(udid.to_owned());
     let connect = async || {
-        let provider = lockdown::provider().await?;
+        let provider = lockdown::provider(&which).await?;
         let service = RemotePairingLockdownService::connect(&provider)
             .await
             .map_err(|e| anyhow!("remote pairing service: {e}"))?;

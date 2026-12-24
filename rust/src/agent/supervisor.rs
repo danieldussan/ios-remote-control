@@ -15,7 +15,7 @@ use super::{
     state::{Shared, Snapshot},
 };
 use crate::{
-    config::{Config, Mode},
+    config::{Config, Entry, Mode},
     device::{AccessUnit, Device, Target, ddi, lockdown::DeviceInfo},
     viewer::{
         Viewer,
@@ -144,6 +144,7 @@ impl<B: Backend> Supervisor<B> {
     }
 
     async fn flow(&self, config: &Config, stop: &watch::Sender<bool>, held: &mut Held) {
+        let config = config.first();
         let done = match config.mode {
             Mode::Usb => self.usb(true, stop, held).await,
             Mode::Network => self.network(config, stop, held).await,
@@ -234,7 +235,7 @@ impl<B: Backend> Supervisor<B> {
 
     async fn network(
         &self,
-        config: &Config,
+        config: &Entry,
         stop: &watch::Sender<bool>,
         held: &mut Held,
     ) -> anyhow::Result<()> {
@@ -426,7 +427,11 @@ mod tests {
     /// This one reached 519 KB and overflowed there: box the large operation where it is called.
     #[test]
     fn the_connection_flow_stays_small() {
-        let supervisor = Supervisor::new(super::super::devmode::Usb, Arc::default(), "x".into());
+        let supervisor = Supervisor::new(
+            super::super::devmode::Usb::default(),
+            Arc::default(),
+            "x".into(),
+        );
         let (stop, _) = watch::channel(false);
         let (target, info) = (Target::Usb { udid: None }, DeviceInfo::default());
         let mut held = Held::default();
@@ -595,11 +600,11 @@ mod tests {
     #[tokio::test]
     async fn an_unreachable_iphone_is_reported_with_its_address() {
         let supervisor = supervisor(Script::default());
-        let config = Config {
+        let config = Entry {
             host: Some("127.0.0.1".into()),
             port: 1,
             udid: Some("U".into()),
-            ..Config::default()
+            ..Entry::default()
         };
         let (stop, _) = watch::channel(false);
         let mut held = Held::default();

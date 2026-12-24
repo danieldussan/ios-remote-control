@@ -1,11 +1,14 @@
 //! Developer Mode wizard. The iPhone never reboots by itself and asks for the
 //! passcode afterwards, so this watches it and tells the panel what to do.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use tokio::time::{Instant, sleep};
 
-use crate::device::lockdown::{self, DeviceError, DeviceInfo};
+use crate::{
+    device::lockdown::{self, DeviceError, DeviceInfo, Which},
+    registry::Registry,
+};
 
 /// What the wizard needs from the iPhone, so tests can script one.
 #[allow(async_fn_in_trait)]
@@ -18,26 +21,43 @@ pub trait Backend {
     async fn accept(&self) -> Result<(), DeviceError>;
 }
 
-pub struct Usb;
+/// The iPhone on the cable that belongs to one entry of the registry.
+#[derive(Default)]
+pub struct Usb(Option<(Arc<Registry>, String)>);
+
+impl Usb {
+    pub fn new(registry: Arc<Registry>, id: String) -> Usb {
+        Usb(Some((registry, id)))
+    }
+
+    /// Read on every call: the entry may get its iPhone meanwhile. Without an
+    /// entry (the command line), the first one on the cable.
+    fn which(&self) -> Which {
+        match &self.0 {
+            Some((registry, id)) => registry.which(id),
+            None => Which::Unclaimed(Vec::new()),
+        }
+    }
+}
 
 impl Backend for Usb {
     async fn present(&self) -> Result<bool, DeviceError> {
-        lockdown::present().await
+        lockdown::present(&self.which()).await
     }
     async fn detect(&self) -> Result<DeviceInfo, DeviceError> {
-        lockdown::detect().await
+        lockdown::detect(&self.which()).await
     }
     async fn status(&self) -> Result<bool, DeviceError> {
-        lockdown::developer_mode().await
+        lockdown::developer_mode(&self.which()).await
     }
     async fn reveal(&self) -> Result<(), DeviceError> {
-        lockdown::reveal().await
+        lockdown::reveal(&self.which()).await
     }
     async fn enable(&self) -> Result<(), DeviceError> {
-        lockdown::enable().await
+        lockdown::enable(&self.which()).await
     }
     async fn accept(&self) -> Result<(), DeviceError> {
-        lockdown::accept().await
+        lockdown::accept(&self.which()).await
     }
 }
 

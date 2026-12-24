@@ -91,7 +91,9 @@ async fn run() -> anyhow::Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // Before anything reads the settings folder.
     ios_viewer::config::migrate()?;
-    let wizard = Wizard { backend: Usb };
+    let wizard = Wizard {
+        backend: Usb::default(),
+    };
     match args[..] {
         ["serve", ref rest @ ..] => {
             let served = agent::serve(serve_options(rest)?).await;

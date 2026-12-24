@@ -168,7 +168,7 @@ impl Server {
             Ok(content) => CallToolResult::success(content),
             Err(error) => {
                 let mut message = format!("{error:#}");
-                let udid = Config::load(self.phone.config_path()).udid;
+                let udid = Config::load(self.phone.config_path()).first().udid.clone();
                 if let Some(udid) = udid.filter(|u| !u.is_empty()) {
                     message = message.replace(&udid, "<udid>");
                 }

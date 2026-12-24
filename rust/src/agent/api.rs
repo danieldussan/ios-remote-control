@@ -1,6 +1,6 @@
 //! The HTTP API of the panel: the contract the Python agent serves.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -21,8 +21,9 @@ use serde_json::{Value, json};
 use super::{account_api, approvals::Approvals, auth, panel, remote, secret_api, state::Shared};
 use crate::{
     account::Account,
-    config::{Config, Mode},
+    config::{DEFAULT_PORT, Entry, Mode},
     device::{lockdown, pairing},
+    registry::{self, Registry},
     vault::Vault,
     viewer::http::same,
 };
@@ -34,7 +35,7 @@ pub struct Api {
     pub account: Account,
     /// Shows the sign-in page; a test puts its own.
     pub open_browser: fn(&str),
-    pub config_path: PathBuf,
+    pub registry: Arc<Registry>,
     pub vault: Arc<Vault>,
     pub approvals: Arc<Approvals>,
     pub key: String,
@@ -128,7 +129,7 @@ async fn socket(State(api): Ctx, upgrade: WebSocketUpgrade) -> Response {
 }
 
 async fn connection(State(api): Ctx) -> Response {
-    Json(Config::load(&api.config_path)).into_response()
+    Json(api.registry.config()).into_response()
 }
 
 #[derive(Deserialize)]
@@ -139,7 +140,7 @@ struct Connection {
 }
 
 /// The new settings, or why they cannot be used.
-fn change(mut config: Config, asked: Connection) -> Result<Config, String> {
+fn change(mut config: Entry, asked: Connection) -> Result<Entry, String> {
     config.mode = match asked.mode.as_str() {
         "usb" => Mode::Usb,
         "network" => Mode::Network,
@@ -155,7 +156,7 @@ fn change(mut config: Config, asked: Connection) -> Result<Config, String> {
             asked.mode
         ));
     }
-    let port = asked.port.unwrap_or(i64::from(Config::default().port));
+    let port = asked.port.unwrap_or(i64::from(DEFAULT_PORT));
     config.port = u16::try_from(port)
         .ok()
         .filter(|port| *port > 0)
@@ -163,16 +164,33 @@ fn change(mut config: Config, asked: Connection) -> Result<Config, String> {
     Ok(config)
 }
 
+fn registry_error(e: registry::Error) -> Response {
+    let status = match e {
+        registry::Error::Unknown => StatusCode::NOT_FOUND,
+        registry::Error::Limit | registry::Error::Duplicate => StatusCode::CONFLICT,
+        registry::Error::Write(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    error(status, e)
+}
+
+/// The one iPhone these routes act on, until there are routes per iPhone.
+fn first(api: &Api) -> Entry {
+    api.registry.list().swap_remove(0)
+}
+
 async fn set_connection(State(api): Ctx, Json(asked): Json<Connection>) -> Response {
-    let config = match change(Config::load(&api.config_path), asked) {
-        Ok(config) => config,
+    let entry = match change(first(&api), asked) {
+        Ok(entry) => entry,
         Err(detail) => return error(StatusCode::BAD_REQUEST, detail),
     };
-    if let Err(e) = config.save(&api.config_path) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let saved = api
+        .registry
+        .set_connection(&entry.id, entry.mode, entry.host, entry.port);
+    if let Err(e) = saved {
+        return registry_error(e);
     }
     api.shared.reconfigure.notify_one();
-    Json(config).into_response()
+    Json(api.registry.config()).into_response()
 }
 
 async fn peers() -> Response {
@@ -201,9 +219,11 @@ async fn pair_network(State(api): Ctx, Json(asked): Json<Pair>) -> Response {
     if api.replay {
         return error(StatusCode::CONFLICT, NEEDS_USB);
     }
+    let entry = first(&api);
+    let which = api.registry.which(&entry.id);
     let paired = isolated(|| {
-        Box::new(async {
-            let device = lockdown::detect()
+        Box::new(async move {
+            let device = lockdown::detect(&which)
                 .await
                 .map_err(|e| (StatusCode::CONFLICT, format!("{NEEDS_USB}: {e}")))?;
             pairing::pair_usb(&device.udid)
@@ -218,21 +238,23 @@ async fn pair_network(State(api): Ctx, Json(asked): Json<Pair>) -> Response {
         Some(Err((status, detail))) => return error(status, detail),
         None => return error(StatusCode::INTERNAL_SERVER_ERROR, "pairing failed"),
     };
-    let mut config = Config::load(&api.config_path);
-    config.udid = Some(device.udid);
-    config.name = Some(device.name);
-    if let Some(host) = asked.host.filter(|h| !h.is_empty()) {
-        config.host = Some(host);
+    let host = asked.host.filter(|h| !h.is_empty()).or(entry.host);
+    let port = asked.port.unwrap_or(DEFAULT_PORT);
+    let saved = api
+        .registry
+        .claim(&entry.id, device.udid, device.name)
+        .and_then(|claimed| {
+            api.registry
+                .set_connection(&claimed.id, claimed.mode, host, port)
+        });
+    if let Err(e) = saved {
+        return registry_error(e);
     }
-    config.port = asked.port.unwrap_or(Config::default().port);
-    if let Err(e) = config.save(&api.config_path) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
-    }
-    Json(config).into_response()
+    Json(api.registry.config()).into_response()
 }
 
 async fn remote_info(api: &Api) -> Value {
-    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let viewer_port = api.registry.config().viewer_port;
     let me = remote::tailscale_self().await;
     let mut info = json!({
         "tailscale": me,
@@ -254,7 +276,7 @@ async fn remote_status(State(api): Ctx) -> Response {
 }
 
 async fn remote_enable(State(api): Ctx) -> Response {
-    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let viewer_port = api.registry.config().viewer_port;
     match remote::enable(api.port, viewer_port).await {
         Ok(()) => Json(remote_info(&api).await).into_response(),
         Err(detail) => error(StatusCode::INTERNAL_SERVER_ERROR, detail),
@@ -262,7 +284,7 @@ async fn remote_enable(State(api): Ctx) -> Response {
 }
 
 async fn remote_disable(State(api): Ctx) -> Response {
-    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let viewer_port = api.registry.config().viewer_port;
     match remote::disable(api.port, viewer_port).await {
         Ok(()) => Json(remote_info(&api).await).into_response(),
         Err(detail) => error(StatusCode::INTERNAL_SERVER_ERROR, detail),
@@ -373,19 +395,18 @@ mod tests {
 
     #[test]
     fn network_needs_a_pairing_and_keeps_what_was_not_sent() {
-        let fresh = Config::default();
+        let fresh = Entry::default();
         assert!(change(fresh.clone(), asked("network", Some("h"), None)).is_err());
         assert!(change(fresh.clone(), asked("wifi", None, None)).is_err());
         assert!(change(fresh.clone(), asked("usb", None, Some(70_000))).is_err());
         assert!(change(fresh.clone(), asked("usb", None, Some(0))).is_err());
 
-        let paired = Config {
+        let paired = Entry {
             udid: Some("U".into()),
-            viewer_port: 9000,
             ..fresh
         };
         let network = change(paired, asked("auto", Some("100.1.1.1"), None)).unwrap();
-        assert_eq!((network.port, network.viewer_port), (49152, 9000));
+        assert_eq!(network.port, 49152);
         let usb = change(network, asked("usb", None, None)).unwrap();
         assert_eq!(usb.host.as_deref(), Some("100.1.1.1"));
     }
