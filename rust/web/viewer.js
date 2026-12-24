@@ -1,15 +1,13 @@
 // Entry point: wires the page.
 import { t } from "./i18n.js";
-import { request } from "./remote.js";
 import { setupTools } from "./tools.js";
 import "./typing.js";
-import { $, failed, setupView, showLink, syncControls } from "./ui.js";
+import { $, failed, setupView, syncControls } from "./ui.js";
 import { watch } from "./video.js";
 
 setupView();
 setupTools();
 syncControls();
-request("info").then(async (response) => response && showLink((await response.json()).link));
 watch();
 
 $("#reconnect").addEventListener("click", async () => {

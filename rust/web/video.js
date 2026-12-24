@@ -131,7 +131,8 @@ export async function watch() {
     } catch (error) {
       if (error instanceof Stop) return setState(error.state);
     }
-    setState("reconnecting");
+    // An iPhone nobody was viewing takes a moment to send its first picture.
+    if (state() !== "connecting") setState("reconnecting");
     await sleep(1000);
   }
 }
