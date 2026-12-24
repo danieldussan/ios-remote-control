@@ -257,6 +257,8 @@ const PAGES: &[(&str, &str, &str)] = assets![
     "/video.js" "video.js" JS,
     "/remote.js" "remote.js" JS,
     "/input.js" "input.js" JS,
+    "/keys.js" "keys.js" JS,
+    "/typing.js" "typing.js" JS,
     "/tools.js" "tools.js" JS,
     "/ui.js" "ui.js" JS,
     "/i18n.js" "i18n.js" JS,

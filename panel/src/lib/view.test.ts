@@ -59,3 +59,8 @@ test('unknown or missing account data waits instead of breaking', () => {
   deepEqual(at({ stage: 'account' }), { kind: 'account', state: 'checking' });
   equal(at({ stage: 'something_new' }).kind, 'status');
 });
+
+test('a cut link is explained instead of showing the raw error', () => {
+  const view = at({ stage: 'error', detail: 'button service: device socket io failed' });
+  deepEqual(view, { kind: 'status', title: 'link_cut_t', detail: 'link_cut_d', action: 'restart' });
+});
