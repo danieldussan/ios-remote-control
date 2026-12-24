@@ -36,7 +36,9 @@ jobs:
           [ "$HAS_RELEASES_TOKEN" = true ] || { echo "Falta el secreto RELEASES_TOKEN" >&2; exit 1; }
 
       - id: matrix
-        run: bun scripts/release.ts matrix
+        env:
+          TEST: ${{ startsWith(github.ref, 'refs/tags/') && '' || '--test' }}
+        run: bun scripts/release.ts matrix $TEST
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
@@ -103,8 +105,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.name }}
-          # El repo es privado: 500 MB de artefactos.
-          retention-days: 1
+          # Con el repo privado solo hay 500 MB de artefactos. Una prueba manual dura mas, para que alguien la baje.
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 1 || 5 }}
           if-no-files-found: error
           path: out/*
 
