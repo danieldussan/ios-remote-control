@@ -22,5 +22,7 @@ jobs:
       - name: Agente (fmt, clippy, test)
         working-directory: rust
         run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: Instalador de Linux
+        run: scripts/test-install-linux.sh
       - name: Instalador del MCP
         run: bash -n scripts/*.sh && scripts/test-install-mcp.sh
