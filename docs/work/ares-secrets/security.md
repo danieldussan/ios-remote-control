@@ -52,3 +52,5 @@ Blind review: give only the sha, `spec.md`, `contracts.md` and this file.
 7. **Fail closed**: no key store, locked keyring, wrong features compiled in for a platform.
    Saving must never report success without a read-back.
 8. **Remote access**: every secret route except the list is refused through Tailscale.
+
+The bypass is remembered in the key store (owner decision): code running as the same user could write it there.

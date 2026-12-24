@@ -1,6 +1,6 @@
 # Status: ares-secrets
 
-- [ ] Owner answers Q1 to Q3 in plan.md (defaults apply otherwise)
+- [x] Owner answers Q1 to Q3 in plan.md (defaults apply otherwise)
 - [ ] 01 phone typing
 - [ ] 02 key store and approvals
 - [ ] 02b API and MCP tools

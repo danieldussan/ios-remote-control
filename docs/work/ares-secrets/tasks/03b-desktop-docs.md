@@ -4,6 +4,16 @@ After [03-app.md](03-app.md), same implementer and owned paths.
 
 **Goal.** The app window is the only thing that can tell the agent to approve or to enable the bypass.
 
+## Owner decisions (2026-12-24, override anything below that says otherwise)
+> Si a 1 y 3, el 2 sigue el bypass activa hasta que lo deshabilite el usuario, los riesgos se seguridad son de los usuarios no de nosotros, asi que no ya depende de ellos cuidarse, asi que no nos metemos en eso
+
+- Q1 limits accepted, shown in the app and docs. Q3 only the app window approves.
+- Q2 changed: the bypass **stays on until the user turns it off**, across app restarts and account sign-out.
+  It is still switched only by the user in the app window (no HTTP, MCP or CLI path). `serve` keeps it in the
+  system key store (not a settings file), reads it at start, and writes it only from the owner stdin line.
+  `reset` (account closed) still drops approvals and the pending request, not the bypass.
+- Do not add further hardening against same-user code.
+
 ## Why it is built this way
 
 An agent with a shell can read `access.key`, so HTTP cannot carry a decision. The app starts `serve` as a child and holds its stdin.

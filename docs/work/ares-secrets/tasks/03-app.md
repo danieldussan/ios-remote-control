@@ -8,6 +8,16 @@ Same implementer and branch as [03b-desktop-docs.md](03b-desktop-docs.md). Can r
 
 **Out of scope.** `rust/`. Do not add a route or change the contract. Do not name any folder `secrets/`.
 
+## Owner decisions (2026-12-24, override anything below that says otherwise)
+> Si a 1 y 3, el 2 sigue el bypass activa hasta que lo deshabilite el usuario, los riesgos se seguridad son de los usuarios no de nosotros, asi que no ya depende de ellos cuidarse, asi que no nos metemos en eso
+
+- Q1 limits accepted, shown in the app and docs. Q3 only the app window approves.
+- Q2 changed: the bypass **stays on until the user turns it off**, across app restarts and account sign-out.
+  It is still switched only by the user in the app window (no HTTP, MCP or CLI path). `serve` keeps it in the
+  system key store (not a settings file), reads it at start, and writes it only from the owner stdin line.
+  `reset` (account closed) still drops approvals and the pending request, not the bypass.
+- Do not add further hardening against same-user code.
+
 ## Contract
 
 Snapshot (WS), absent on an older agent:
