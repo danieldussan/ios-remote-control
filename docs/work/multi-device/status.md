@@ -1,0 +1,28 @@
+# Status: multi-device
+
+- [ ] Owner: OK for the spike's live steps (`tasks/01-spike.md`)
+- [x] Contract commit (`rust/tests/golden/status.json`)
+- [ ] 01 spike, decision written in `spike.md`
+- [ ] 02a core: config, USB by UDID, lock
+- [ ] 02b sessions: thread per iPhone, video on demand, one viewer server
+- [ ] 02c API and secrets
+- [ ] 02d MCP
+- [ ] 03a panel
+- [ ] 03b viewer page and docs
+- [ ] Merge, QA with `serve --replay FILE --devices 3` (wide, 390 px, light, dark)
+- [ ] Blind review (lenses in `plan.md`)
+- [ ] Live check (below)
+- [ ] Version 2.0.0 (`rust/`, `panel/`, `desktop/src-tauri/`), release notes: update a standalone MCP
+
+## Live check: 2 iPhones, owner present and OK given first
+1. Update over a real 1.0.2 `agent.json` (keep a copy): same iPhone, same mode, no questions asked.
+2. Add the second over USB: both connected, switch 10 times, only the viewed one has `video: true`.
+3. AI acts on the iPhone not viewed; then two AI sessions, one on each.
+4. Two AI sessions on the same one: the second is refused. "Take control" from the viewer works.
+5. Unplug one: the other keeps its picture. Plug it back.
+6. One on USB and one over Tailscale; panel from a phone.
+7. Secret on B while viewing A: the request names B, and the text lands on B.
+8. Reboot one: it comes back alone.
+
+## Log
+- 2026-12-24: plan written. Baseline gates pass on 2d6cfa4.
