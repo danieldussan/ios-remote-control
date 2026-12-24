@@ -551,6 +551,20 @@ async fn denied_or_replaced_sign_in_is_a_cancel() {
     assert!(!fake.settings.path.exists());
 }
 
+// Each `Account` opens the lock file itself, as another process would. This one
+// runs in release too.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_accounts_at_once_make_exactly_one_renewal() {
+    let fake = fake().await;
+    fake.seed("access-1", 0, None);
+    let (a, b) = (fake.account(), fake.account());
+    let (a, b) = tokio::join!(a.check(), b.check());
+    assert_eq!((a.state, b.state), (active(), active()));
+    assert_eq!(fake.renewals(), 1);
+}
+
+// A release build ignores the `IOSRC_*` overrides: it would call the real servers.
+#[cfg_attr(not(debug_assertions), ignore)]
 #[tokio::test(flavor = "multi_thread")]
 async fn two_processes_make_exactly_one_renewal() {
     let fake = fake().await;
