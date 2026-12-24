@@ -19,7 +19,8 @@ use store::{Data, Refusal, Tokens};
 
 /// A lease this young is trusted without asking.
 const FRESH: u64 = 15 * 60;
-const BACKGROUND_EVERY: Duration = Duration::from_secs(60);
+/// After no clear answer, when to ask again.
+pub(crate) const RETRY_EVERY: Duration = Duration::from_secs(30);
 /// Renew a little before the access token runs out.
 const RENEW_BEFORE: u64 = 60;
 
@@ -54,13 +55,13 @@ enum Heard {
     Nothing,
     /// Believed for a while even if the local clock disagrees with the lease.
     Entitled(Instant),
-    Unreachable,
+    /// No clear answer, and since when.
+    Unreachable(Instant),
 }
 
 #[derive(Default)]
 struct Memory {
     heard: Heard,
-    background: Option<Instant>,
     /// The sign-in waiting for the browser.
     pending: Option<u64>,
 }
@@ -69,6 +70,8 @@ struct Inner {
     settings: Settings,
     memory: Mutex<Memory>,
     sign_ins: watch::Sender<u64>,
+    /// One question at a time from the gates.
+    asking: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -86,6 +89,7 @@ impl Account {
             settings,
             memory: Mutex::default(),
             sign_ins: watch::Sender::new(0),
+            asking: Default::default(),
         }))
     }
 
@@ -129,12 +133,12 @@ impl Account {
         let confirmed = matches!(heard, Heard::Entitled(at) if at.elapsed().as_secs() < FRESH)
             && data.lease.is_some();
         match (lease, heard) {
-            (Some(lease), Heard::Unreachable) => State::Active {
+            (Some(lease), Heard::Unreachable(_)) => State::Active {
                 grace_until: Some(lease.exp),
             },
             (Some(_), _) => State::Active { grace_until: None },
             (None, _) if confirmed => State::Active { grace_until: None },
-            (None, Heard::Unreachable) => State::Offline,
+            (None, Heard::Unreachable(_)) => State::Offline,
             (None, _) => State::Checking,
         }
     }
@@ -143,30 +147,28 @@ impl Account {
         lease::verify(data.lease.as_deref()?, &self.settings().keys, now())
     }
 
-    /// What a gate calls: answers from the lease when it can.
+    /// What a gate calls: answers from a young lease, and asks before trusting an
+    /// old one.
     pub async fn ensure(&self) -> Status {
+        let _turn = self.0.asking.lock().await;
         let data = store::load(&self.settings().path);
         let usable = data.tokens.is_some() && data.refusal.is_none();
-        let Some(lease) = self.lease(&data).filter(|_| usable) else {
-            return self.check().await;
-        };
-        if now().saturating_sub(lease.iat) >= FRESH {
-            let due = {
-                let mut memory = self.memory();
-                let due = memory
-                    .background
-                    .is_none_or(|at| at.elapsed() >= BACKGROUND_EVERY);
-                if due {
-                    memory.background = Some(Instant::now());
-                }
-                due
+        if let Some(lease) = self.lease(&data).filter(|_| usable) {
+            let answered = match self.memory().heard {
+                Heard::Entitled(at) => at.elapsed().as_secs() < FRESH,
+                Heard::Unreachable(at) => at.elapsed() < RETRY_EVERY,
+                Heard::Nothing => false,
             };
-            if due {
-                let account = self.clone();
-                tokio::spawn(async move { account.check().await });
+            if answered || now().saturating_sub(lease.iat) < FRESH {
+                return self.status();
             }
         }
-        self.status()
+        self.check().await
+    }
+
+    /// Whether the last question got no clear answer.
+    pub(crate) fn unanswered(&self) -> bool {
+        matches!(self.memory().heard, Heard::Unreachable(_))
     }
 
     /// Asks the service and stores the answer.
@@ -175,7 +177,7 @@ impl Account {
         // An error here is a disk or lock failure: like no answer, it changes nothing.
         let asked = tokio::task::spawn_blocking(move || account.ask()).await;
         if !matches!(asked, Ok(Ok(()))) {
-            self.memory().heard = Heard::Unreachable;
+            self.memory().heard = Heard::Unreachable(Instant::now());
         }
         self.status()
     }

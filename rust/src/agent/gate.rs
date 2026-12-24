@@ -5,7 +5,7 @@ use std::{process::Stdio, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep};
 
 use super::state::Shared;
-use crate::account::{Account, State, Status};
+use crate::account::{Account, RETRY_EVERY, State, Status};
 
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 /// The file is shared: a `login` or `logout` in a terminal shows up this soon.
@@ -49,10 +49,19 @@ pub fn refusal(status: &Status) -> Option<String> {
 /// Keeps `shared` up to date. Never returns.
 pub async fn watch(account: Account, shared: Arc<Shared>) {
     loop {
+        let asked = Instant::now();
         account.check().await;
-        let next = Instant::now() + CHECK_EVERY;
-        while Instant::now() < next {
+        loop {
             shared.set_account(account.status());
+            // Read every round: a gate in this process may have asked meanwhile.
+            let every = if account.unanswered() {
+                RETRY_EVERY
+            } else {
+                CHECK_EVERY
+            };
+            if asked.elapsed() >= every {
+                break;
+            }
             sleep(REREAD_EVERY).await;
         }
     }

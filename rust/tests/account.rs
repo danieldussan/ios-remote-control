@@ -15,7 +15,10 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ed25519_dalek::{Signer, SigningKey};
-use ios_viewer::account::{Account, Settings, State, lease};
+use ios_viewer::{
+    account::{Account, Settings, State, lease},
+    agent::{gate, state::Shared},
+};
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
@@ -73,10 +76,10 @@ struct Service {
     sessions: usize,
 }
 
-type Shared = Arc<Mutex<Service>>;
+type Fakes = Arc<Mutex<Service>>;
 
 struct Fake {
-    service: Shared,
+    service: Fakes,
     settings: Settings,
     dir: PathBuf,
 }
@@ -92,7 +95,7 @@ fn status(code: u16) -> StatusCode {
 }
 
 async fn fake() -> Fake {
-    let service: Shared = Shared::default();
+    let service = Fakes::default();
     {
         let mut s = service.lock().unwrap();
         s.access = "access-2".into();
@@ -105,7 +108,7 @@ async fn fake() -> Fake {
     let router = Router::new()
         .route(
             "/oauth/register",
-            post(|Ctx(s): Ctx<Shared>, Json(body): Json<Value>| async move {
+            post(|Ctx(s): Ctx<Fakes>, Json(body): Json<Value>| async move {
                 s.lock().unwrap().registrations.push(body);
                 (status(201), Json(json!({"client_id":"client-new"})))
             }),
@@ -113,7 +116,7 @@ async fn fake() -> Fake {
         .route(
             "/oauth/token",
             post(
-                |Ctx(s): Ctx<Shared>, Form(form): Form<HashMap<String, String>>| async move {
+                |Ctx(s): Ctx<Fakes>, Form(form): Form<HashMap<String, String>>| async move {
                     // Long enough for a second process to find the lock taken.
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     let mut s = s.lock().unwrap();
@@ -125,14 +128,14 @@ async fn fake() -> Fake {
         .route(
             "/oauth/revoke",
             post(
-                |Ctx(s): Ctx<Shared>, Form(form): Form<HashMap<String, String>>| async move {
+                |Ctx(s): Ctx<Fakes>, Form(form): Form<HashMap<String, String>>| async move {
                     s.lock().unwrap().revoked.push(form);
                 },
             ),
         )
         .route(
             "/v1/session",
-            get(|Ctx(s): Ctx<Shared>, headers: HeaderMap| async move {
+            get(|Ctx(s): Ctx<Fakes>, headers: HeaderMap| async move {
                 let mut s = s.lock().unwrap();
                 s.sessions += 1;
                 let bearer = format!("Bearer {}", s.access);
@@ -342,36 +345,62 @@ async fn clock_moved_back_while_offline_is_offline() {
 }
 
 #[tokio::test]
-async fn ensure_uses_a_young_lease_without_network_and_refreshes_an_old_one_behind() {
+async fn ensure_uses_a_young_lease_without_network_and_waits_on_an_old_one() {
     let fake = fake().await;
     fake.seed("access-2", now() + 3600, Some(signed(now(), now() + 1000)));
     assert_eq!(fake.account().ensure().await.state, active());
     assert_eq!(fake.service.lock().unwrap().sessions, 0);
 
-    let old = signed(now() - 1000, now() + 1000);
-    fake.seed("access-2", now() + 3600, Some(old.clone()));
-    let account = fake.account();
-    assert_eq!(account.ensure().await.state, active());
-    for _ in 0..100 {
-        if fake.stored()["lease"] != old.as_str() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_ne!(fake.stored()["lease"], old.as_str());
-    // At most one background check a minute.
-    fake.seed("access-2", now() + 3600, Some(old));
-    account.ensure().await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(fake.service.lock().unwrap().sessions, 1);
-
+    // The subscription ended: the old lease must not allow one more action.
+    fake.set(|s| s.session = (200, json!({"entitled":false,"lease":null})));
     fake.seed(
         "access-2",
         now() + 3600,
-        Some(signed(now() - 2000, now() - 1)),
+        Some(signed(now() - 1000, now() + 1000)),
     );
-    assert_eq!(fake.account().ensure().await.state, active());
+    assert_eq!(fake.account().ensure().await.state, State::Inactive);
+    assert_eq!(fake.service.lock().unwrap().sessions, 1);
+}
+
+#[tokio::test]
+async fn ensure_falls_back_to_the_lease_without_a_clear_answer() {
+    let fake = fake().await;
+    fake.set(|s| s.session = (503, json!({})));
+    let exp = now() + 1000;
+    fake.seed("access-2", now() + 3600, Some(signed(now() - 1000, exp)));
+    let account = fake.account();
+    let grace = State::Active {
+        grace_until: Some(exp),
+    };
+    // Calls at once share one question, and none answers before it does.
+    let (a, b) = tokio::join!(account.ensure(), account.ensure());
+    assert_eq!((a.state, b.state), (grace, grace));
+    // Then not again right away.
+    assert_eq!(account.ensure().await.state, grace);
+    assert_eq!(fake.service.lock().unwrap().sessions, 1);
+}
+
+// Paused time only advances while nothing is in flight, so no real waiting.
+#[tokio::test(start_paused = true)]
+async fn an_unclear_answer_is_asked_again_within_a_minute() {
+    let fake = fake().await;
+    fake.set(|s| s.session = (503, json!({})));
+    fake.seed("access-2", now() + 3600, None);
+    let shared = Arc::new(Shared::new());
+    let watching = tokio::spawn(gate::watch(fake.account(), shared.clone()));
+    let mut account = shared.watch_account();
+    account
+        .wait_for(|status| status.state == State::Offline)
+        .await
+        .unwrap();
+    fake.set(|s| s.session = entitled());
+    let back = account.wait_for(gate::is_open);
+    tokio::time::timeout(Duration::from_secs(70), back)
+        .await
+        .expect("no early retry")
+        .unwrap();
     assert_eq!(fake.service.lock().unwrap().sessions, 2);
+    watching.abort();
 }
 
 #[tokio::test]
