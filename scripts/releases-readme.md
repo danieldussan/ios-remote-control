@@ -88,6 +88,25 @@ Registra el servidor MCP en Claude Code como `iphone` (usa el agente de la app; 
 curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-mcp.sh | bash
 ```
 
+#### Con otros asistentes
+
+En la app, el botón **Conectar tu IA** muestra estas instrucciones con la ruta de tu instalación. `AGENTE` es la ruta completa de `ares-connect-agent` (en Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
+
+| | Comando |
+|---|---|
+| Claude Code | `claude mcp add --scope user iphone -- AGENTE mcp` |
+| Codex | `codex mcp add iphone -- AGENTE mcp` |
+| Gemini CLI | `gemini mcp add -s user iphone AGENTE mcp` |
+| VS Code | `code --add-mcp '{"name":"iphone","type":"stdio","command":"AGENTE","args":["mcp"]}'` |
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) y otros clientes:
+
+```json
+{ "mcpServers": { "iphone": { "command": "AGENTE", "args": ["mcp"] } } }
+```
+
+Reinicia el asistente después de registrarlo.
+
 ## English
 
 ### What it is
@@ -173,6 +192,25 @@ Registers the MCP server in Claude Code as `iphone` (it uses the app's agent; wi
 ```bash
 curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-mcp.sh | bash
 ```
+
+#### Other assistants
+
+In the app, the **Connect your AI** button shows these steps with your install path. `AGENT` is the full path of `ares-connect-agent` (on Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
+
+| | Command |
+|---|---|
+| Claude Code | `claude mcp add --scope user iphone -- AGENT mcp` |
+| Codex | `codex mcp add iphone -- AGENT mcp` |
+| Gemini CLI | `gemini mcp add -s user iphone AGENT mcp` |
+| VS Code | `code --add-mcp '{"name":"iphone","type":"stdio","command":"AGENT","args":["mcp"]}'` |
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) and other clients:
+
+```json
+{ "mcpServers": { "iphone": { "command": "AGENT", "args": ["mcp"] } } }
+```
+
+Restart the assistant after registering it.
 
 ## Licencia · License
 

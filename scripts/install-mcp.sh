@@ -25,7 +25,7 @@ asset() {
     "Linux x86_64") echo ares-connect-agent-x86_64-unknown-linux-gnu ;;
     "Darwin arm64") echo ares-connect-agent-aarch64-apple-darwin ;;
     MINGW*x86_64 | MSYS*x86_64 | CYGWIN*x86_64) echo ares-connect-agent-x86_64-pc-windows-msvc.exe ;;
-    *) die "No hay binario publicado para $(uname -s) $(uname -m). Compilalo: cd rust && cargo build --release" ;;
+    *) die "Todavia no hay binario publicado para $(uname -s) $(uname -m)." ;;
   esac
 }
 

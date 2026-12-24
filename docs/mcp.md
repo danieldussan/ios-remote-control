@@ -39,6 +39,25 @@ Descarga `ares-connect-agent-x86_64-pc-windows-msvc.exe` y `SHA256SUMS` de la [p
 
 En Claude Code: `claude mcp add --scope user iphone -- C:/Users/TU_USUARIO/.local/bin/ares-connect-agent.exe mcp`. Windows está sin probar.
 
+### Con otros asistentes
+
+En la app, el botón **Conectar tu IA** muestra estas instrucciones con la ruta de tu instalación. `AGENTE` es la ruta completa de `ares-connect-agent` (en Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
+
+| | Comando |
+|---|---|
+| Claude Code | `claude mcp add --scope user iphone -- AGENTE mcp` |
+| Codex | `codex mcp add iphone -- AGENTE mcp` |
+| Gemini CLI | `gemini mcp add -s user iphone AGENTE mcp` |
+| VS Code | `code --add-mcp '{"name":"iphone","type":"stdio","command":"AGENTE","args":["mcp"]}'` |
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) y otros clientes:
+
+```json
+{ "mcpServers": { "iphone": { "command": "AGENTE", "args": ["mcp"] } } }
+```
+
+Reinicia el asistente después de registrarlo.
+
 ## Uso
 
 Pídelo con tus palabras:
