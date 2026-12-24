@@ -6,47 +6,46 @@ El agente incluye un servidor [MCP](https://modelcontextprotocol.io). Tu IA pued
 
 1. iPhone con iOS 27+ y modo desarrollador activo.
 2. Emparejado con este equipo. Si la app iOS Remote Control ya muestra tu pantalla, está listo.
-3. [uv](https://docs.astral.sh/uv/) instalado.
 
 Tras reiniciar el iPhone, abre la app una vez: monta la DeveloperDiskImage que el MCP necesita.
 
 ## Instalación
 
-No hace falta clonar el repositorio. En Linux y macOS:
+El MCP es el mismo binario que usa la app (`ios-agent mcp`): no hace falta Python ni `uv`. En Linux y macOS:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/danieldussan/ios-remote-control/main/scripts/install-mcp.sh | bash
 ```
 
-Instala el comando `ios-agent` con `uv` y lo registra en Claude Code como `iphone`, para todos tus proyectos. Abre una sesión nueva y comprueba con `/mcp`.
+El script usa el agente de la app instalada. Si no hay app, descarga el de la última release a `~/.local/bin/ios-agent` y comprueba su SHA-256. Después lo registra en Claude Code como `iphone`, para todos tus proyectos; sin Claude Code, imprime la configuración para pegar. Abre una sesión nueva y comprueba con `/mcp`.
+
+> Las releases hasta la v0.1.2 no traen el binario suelto: la descarga funciona a partir de la próxima. Mientras tanto, instala la app compilada o usa la opción [Desde el código](#desde-el-código).
 
 | Acción | Comando |
 |---|---|
-| Actualizar | `uv tool upgrade ios-agent` |
-| Desinstalar | `claude mcp remove --scope user iphone && uv tool uninstall ios-agent` |
+| Actualizar | `scripts/install-mcp.sh update` (con la app, se actualiza al actualizar la app) |
+| Desinstalar | `scripts/install-mcp.sh uninstall` |
 
-Desde un clon del repo, `scripts/install-mcp.sh [install|update|uninstall]` hace lo mismo.
+Sin clonar el repositorio, añade la acción al final del `curl`: `… | bash -s uninstall`.
 
-### Windows u otro cliente MCP
+Si antes instalaste la versión en Python con `uv`, el script se detiene para no pisarla: quítala con `uv tool uninstall ios-agent` y repite.
 
-```bash
-uv tool install "ios-agent[ocr] @ git+https://github.com/danieldussan/ios-remote-control#subdirectory=agent"
-```
+### Windows
 
-Y registra el comando en tu cliente (Claude Desktop, Cursor…):
+Descarga `ios-agent-x86_64-pc-windows-msvc.exe` y `SHA256SUMS` de [Releases](../../../releases), compara el resultado de `Get-FileHash` con la lista y guárdalo como `ios-agent.exe` en una carpeta fija. Luego regístralo en tu cliente (Claude Desktop, Cursor…) con la ruta completa:
 
 ```json
-{ "mcpServers": { "iphone": { "command": "ios-agent", "args": ["mcp"] } } }
+{ "mcpServers": { "iphone": { "command": "C:/Users/TU_USUARIO/.local/bin/ios-agent.exe", "args": ["mcp"] } } }
 ```
 
-Si el cliente no encuentra `ios-agent`, usa la ruta completa: la carpeta que muestra `uv tool dir --bin`. En Claude Code: `claude mcp add --scope user iphone -- ios-agent mcp`.
+En Claude Code: `claude mcp add --scope user iphone -- C:/Users/TU_USUARIO/.local/bin/ios-agent.exe mcp`. Windows está sin probar.
 
-### Para desarrollar
-
-Para probar cambios locales sin instalar:
+### Desde el código
 
 ```bash
-claude mcp add iphone -- uv run --directory "$PWD/agent" python -m ios_agent mcp
+(cd panel && bun install && bun run build)
+(cd rust && cargo build --release --bin ios-agent)
+claude mcp add iphone -- "$PWD/rust/target/release/ios-agent" mcp
 ```
 
 ## Uso
@@ -65,7 +64,7 @@ Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada
 | `screenshot` | Captura la pantalla |
 | `tap` | Toca un punto de la última captura |
 | `swipe` | Desliza (desplazar, cambiar de página); con `hold` y `hold_end` arrastra iconos |
-| `type_text` | Escribe en el campo enfocado, con tildes y emojis |
+| `type_text` | Escribe en el campo enfocado, con tildes y emojis (pega una sola vez desde el portapapeles) |
 | `press_key` | `enter`, `backspace`, `tab`, `escape` y flechas |
 | `press_button` | `home`, `lock`, `volume-up`, `volume-down` |
 | `list_apps` | Apps instaladas y su `bundle_id` |
@@ -105,5 +104,5 @@ El MCP usa la que tengas elegida en la app: **Automático**, **USB** o **Red / T
 - Probado solo en Linux; Windows y macOS sin probar.
 - La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
 - No puede desbloquear el iPhone ni usar Face ID.
-- Pantalla en horizontal sin probar.
-- iOS no guarda los huecos entre iconos al escribir la pantalla de inicio. `move_to_folder` los rehace arrastrando, con OCR local (extra `ocr`, sin gastar IA). Omite las páginas con widgets y avisa de lo que no pudo rehacer. Calibrado en un iPhone de 6 filas en vertical.
+- No gira la pantalla; en horizontal está sin probar.
+- iOS no guarda los huecos entre iconos al escribir la pantalla de inicio. `move_to_folder` puede rehacerlos arrastrando, comparando capturas (sin OCR y sin gastar IA), pero viene **desactivado** porque esa detección aún no se ha validado en un iPhone real: se activa con la variable `IOSRC_RESTORE_GAPS=1` en el servidor MCP. Desactivado, la respuesta avisa de que los huecos no se restauraron.
