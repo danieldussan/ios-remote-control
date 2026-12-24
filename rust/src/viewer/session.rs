@@ -3,6 +3,7 @@
 use std::{
     cell::Cell,
     future::{Future, pending},
+    path::PathBuf,
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -23,6 +24,7 @@ use zeroize::Zeroizing;
 use crate::{
     device::{AccessUnit, Device, Input, Stream},
     secret::Secret,
+    turn::Person,
     viewer::codec,
 };
 
@@ -83,6 +85,22 @@ pub struct Kept {
     light: Arc<AtomicBool>,
     /// Outside `Held`: the clipboard route has to see it.
     pasteboard: Arc<PasteboardGuard>,
+    /// A person's hold on the iPhone does not end with a viewer.
+    person: Arc<Person>,
+}
+
+impl Kept {
+    /// With the locks of `dir`; the default has none.
+    pub fn locked(dir: PathBuf, id: &str) -> Kept {
+        Kept {
+            person: Arc::new(Person::new(dir, id)),
+            ..Kept::default()
+        }
+    }
+
+    pub fn person(&self) -> &Arc<Person> {
+        &self.person
+    }
 }
 
 /// Odd while a secret may be on the pasteboard; every paste and clear moves it on.
@@ -153,6 +171,10 @@ impl Hub {
             video: Arc::new(watch::Sender::new(false)),
             kept,
         }
+    }
+
+    pub fn person(&self) -> &Arc<Person> {
+        self.kept.person()
     }
 
     pub fn pasteboard(&self) -> &PasteboardGuard {

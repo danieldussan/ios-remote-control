@@ -4,11 +4,15 @@
 use std::{
     collections::VecDeque,
     ops::Deref,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use serde::Serialize;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::{
+    sync::{Notify, mpsc, watch},
+    time::{Duration, sleep},
+};
 
 use super::gate;
 use crate::{
@@ -18,6 +22,7 @@ use crate::{
 };
 
 const LOG_LINES: usize = 200;
+const BUSY_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Device {
@@ -210,6 +215,8 @@ pub struct Shared {
     account: watch::Sender<Status>,
     secrets: Mutex<Option<Secrets>>,
     devices: Mutex<Vec<Arc<DeviceState>>>,
+    /// Where the lock files are; `None`: nothing is locked.
+    locks: Option<PathBuf>,
     logs: Mutex<VecDeque<String>>,
 }
 
@@ -236,7 +243,29 @@ impl Shared {
             account: watch::Sender::new(account),
             secrets: Mutex::default(),
             devices: Mutex::default(),
+            locks: None,
             logs: Mutex::default(),
+        }
+    }
+
+    /// With the lock files in `dir`, shared with the MCP processes.
+    pub fn locked_in(dir: PathBuf) -> Shared {
+        Shared {
+            locks: Some(dir),
+            ..Shared::new()
+        }
+    }
+
+    /// Keeps `busy` of every connected iPhone up to date. Never returns.
+    pub async fn watch_busy(&self) {
+        loop {
+            sleep(BUSY_EVERY).await;
+            let devices = locked(&self.devices).clone();
+            for device in devices {
+                let connected = device.snapshot().stage == "streaming";
+                let busy = connected.then(|| device.kept.person().busy());
+                device.set_busy(busy.flatten());
+            }
         }
     }
 
@@ -254,7 +283,10 @@ impl Shared {
             activate: Notify::new(),
             restart: Notify::new(),
             reconfigure: Notify::new(),
-            kept: session::Kept::default(),
+            kept: match &self.locks {
+                Some(dir) => session::Kept::locked(dir.clone(), id),
+                None => session::Kept::default(),
+            },
         });
         locked(&self.devices).push(device.clone());
         self.compose();
@@ -396,6 +428,31 @@ mod tests {
         snapshots.borrow_and_update();
         shared.set_account(inactive("https://example.test"));
         assert!(!snapshots.has_changed().unwrap(), "same status, no message");
+    }
+}
+
+#[cfg(test)]
+mod busy {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::turn::Turn;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ai_holding_a_connected_iphone_shows_within_2_seconds() {
+        let dir = std::env::temp_dir().join(format!("iosrc-busy-{}", uuid::Uuid::new_v4()));
+        let shared = Arc::new(Shared::locked_in(dir.clone()));
+        let device = shared.add("a1b2c3d4", None);
+        device.publish(Snapshot::stage("streaming"));
+        let watched = shared.clone();
+        tokio::spawn(async move { watched.watch_busy().await });
+        let ai = Turn::try_take(&dir, "a1b2c3d4").unwrap().unwrap();
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(shared.snapshot().devices[0].busy, Some("ai"));
+        drop(ai);
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(shared.snapshot().devices[0].busy, None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

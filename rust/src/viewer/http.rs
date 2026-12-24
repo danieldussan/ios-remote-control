@@ -27,6 +27,7 @@ use super::{
 };
 
 const COOKIE: &str = "iosrc";
+const ACTOR: &str = "x-ares-actor";
 const BODY_LIMIT: usize = 16 * 1024;
 const TEXT_LIMIT: usize = 4000;
 const KEYS_LIMIT: usize = 16;
@@ -145,7 +146,36 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Input<T> {
     }
 }
 
-async fn touch(Extension(app): Shared, Input(touch): Input<Touch>) -> StatusCode {
+/// Input for the iPhone. The MCP says it is the AI and already holds the lock;
+/// anyone else is a person, refused while an AI has it. Letting go is never
+/// refused: nothing may stay pressed.
+async fn input(app: &App, headers: &HeaderMap, command: Option<Command>) -> Response {
+    let ai = headers.get(ACTOR).is_some_and(|actor| actor == "ai");
+    if let Some(command) = &command
+        && !ai
+    {
+        let release = match command {
+            Command::Touch { contact, .. } => !contact,
+            Command::Keys(usages) => usages.is_empty(),
+            _ => false,
+        };
+        if !app.hub.person().act() && !release {
+            let body = Json(json!({ "code": "ai_busy" }));
+            return (StatusCode::LOCKED, body).into_response();
+        }
+    }
+    run(app, command).await.into_response()
+}
+
+async fn take(Extension(app): Shared, Input(_): Input<serde_json::Value>) -> StatusCode {
+    if app.hub.person().take().await {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+async fn touch(Extension(app): Shared, headers: HeaderMap, Input(touch): Input<Touch>) -> Response {
     let command = match touch {
         Touch::Contact { x, y } => Command::Touch {
             contact: true,
@@ -159,19 +189,27 @@ async fn touch(Extension(app): Shared, Input(touch): Input<Touch>) -> StatusCode
         },
         Touch::Tap { x, y } => Command::Tap { x, y },
     };
-    run(&app, Some(command)).await
+    input(&app, &headers, Some(command)).await
 }
 
-async fn key(Extension(app): Shared, Input(body): Input<Keys>) -> StatusCode {
-    run(&app, keys_command(body.usages)).await
+async fn key(Extension(app): Shared, headers: HeaderMap, Input(body): Input<Keys>) -> Response {
+    input(&app, &headers, keys_command(body.usages)).await
 }
 
-async fn button(Extension(app): Shared, Input(body): Input<Button>) -> StatusCode {
-    run(&app, button_command(&body.name)).await
+async fn button(
+    Extension(app): Shared,
+    headers: HeaderMap,
+    Input(body): Input<Button>,
+) -> Response {
+    input(&app, &headers, button_command(&body.name)).await
 }
 
-async fn clipboard(Extension(app): Shared, Input(body): Input<Clipboard>) -> StatusCode {
-    run(&app, paste_command(body.text)).await
+async fn clipboard(
+    Extension(app): Shared,
+    headers: HeaderMap,
+    Input(body): Input<Clipboard>,
+) -> Response {
+    input(&app, &headers, paste_command(body.text)).await
 }
 
 async fn codec(Extension(app): Shared) -> Response {
@@ -235,7 +273,8 @@ async fn language(Extension(app): Shared) -> Response {
 }
 
 async fn info(Extension(app): Shared) -> Response {
-    Json(json!({ "link": app.link })).into_response()
+    let busy = app.hub.person().busy();
+    Json(json!({ "link": app.link, "busy": busy })).into_response()
 }
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
@@ -357,6 +396,7 @@ pub(crate) fn router(apps: Apps) -> Router {
                 .route(&at("/screenshot"), get(screenshot))
                 .route(&at("/language"), get(language))
                 .route(&at("/info"), get(info))
+                .route(&at("/take"), post(take))
         })
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(apps, auth))

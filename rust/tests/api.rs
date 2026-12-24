@@ -21,6 +21,7 @@ use ios_viewer::{
     phone::Phone,
     registry::Registry,
     secret::Secret,
+    turn,
     vault::{KeyStore, Unusable, Vault},
     viewer::session::{Command, Request},
 };
@@ -71,6 +72,7 @@ struct App {
     dir: PathBuf,
     store: Memory,
     approvals: Arc<Approvals>,
+    registry: Arc<Registry>,
 }
 
 impl Drop for App {
@@ -88,14 +90,16 @@ async fn owned_app(owner: bool) -> App {
     std::fs::create_dir_all(&dir).unwrap();
     // Ports nothing else uses, so that `remote/disable` finds nothing of ours.
     let config_path = dir.join("agent.json");
-    std::fs::write(&config_path, r#"{"viewer_port":1}"#).unwrap();
+    let config = r#"{"viewer_port":1,"devices":[{"id":"a1b2c3d4","udid":"0000-A"}]}"#;
+    std::fs::write(&config_path, config).unwrap();
     let account = Account::new(Settings {
         issuer: "http://127.0.0.1:9".into(),
         service: "http://127.0.0.1:9/v1".into(),
         keys: Vec::new(),
         path: dir.join("account.json"),
     });
-    let shared = Arc::new(Shared::new());
+    let shared = Arc::new(Shared::locked_in(turn::dir(&config_path)));
+    let registry = Arc::new(Registry::open(config_path).unwrap());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let store = Memory::default();
@@ -108,7 +112,7 @@ async fn owned_app(owner: bool) -> App {
         shared: shared.clone(),
         account,
         open_browser: |_| {},
-        registry: Arc::new(Registry::open(config_path).unwrap()),
+        registry: registry.clone(),
         key: KEY.into(),
         port,
         replay: true,
@@ -121,6 +125,7 @@ async fn owned_app(owner: bool) -> App {
         dir,
         store,
         approvals,
+        registry,
     }
 }
 
@@ -134,7 +139,9 @@ impl App {
     ) -> (u16, Value) {
         let body = match path {
             "/api/auth/login" => json!({ "key": KEY }),
-            "/api/connection" => json!({"mode": "usb"}),
+            "/api/devices/a1b2c3d4/connection" => json!({"mode": "usb"}),
+            "/api/devices/a1b2c3d4" => json!({"name": "Ana"}),
+            "/api/devices" => json!({"udid": "0000-Z"}),
             _ => json!({}),
         }
         .to_string();
@@ -190,13 +197,16 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 6] = [
+const GATED: [(&str, &str); 9] = [
     ("POST", "/api/secret/type"),
-    ("POST", "/api/activate"),
-    ("POST", "/api/restart"),
-    ("POST", "/api/pair-network"),
+    ("POST", "/api/devices/a1b2c3d4/activate"),
+    ("POST", "/api/devices/a1b2c3d4/restart"),
+    ("POST", "/api/devices/a1b2c3d4/pair"),
     ("POST", "/api/remote/enable"),
-    ("PUT", "/api/connection"),
+    ("PUT", "/api/devices/a1b2c3d4/connection"),
+    ("PATCH", "/api/devices/a1b2c3d4"),
+    ("POST", "/api/devices"),
+    ("DELETE", "/api/devices/a1b2c3d4"),
 ];
 
 #[tokio::test]
@@ -218,10 +228,10 @@ async fn control_routes_are_closed_without_an_active_account() {
         }
     }
     // Without the access key the answer is about the key.
-    assert_eq!(app.call("POST", "/api/activate", &[], false).await.0, 401);
+    assert_eq!(app.call(GATED[1].0, GATED[1].1, &[], false).await.0, 401);
 
     app.set(State::Active { grace_until: None });
-    for (method, path) in [GATED[1], GATED[2], GATED[5]] {
+    for (method, path) in [GATED[1], GATED[2], GATED[5], GATED[6]] {
         assert_eq!(app.call(method, path, &[], true).await.0, 200, "{path}");
     }
 }
@@ -235,7 +245,7 @@ async fn reading_signing_in_and_disabling_stay_open() {
         ("GET", "/api/auth/check"),
         ("GET", "/api/status"),
         ("GET", "/api/logs"),
-        ("GET", "/api/connection"),
+        ("GET", "/api/devices"),
         ("GET", "/api/account"),
         ("GET", "/api/remote"),
         ("POST", "/api/remote/disable"),
@@ -308,8 +318,11 @@ async fn another_origin_cannot_act_or_watch() {
             ("POST", "/api/account/logout"),
             ("POST", "/api/account/login"),
             ("POST", "/api/auth/login"),
-            ("POST", "/api/activate"),
-            ("PUT", "/api/connection"),
+            ("POST", "/api/devices/a1b2c3d4/activate"),
+            ("PUT", "/api/devices/a1b2c3d4/connection"),
+            ("PATCH", "/api/devices/a1b2c3d4"),
+            ("DELETE", "/api/devices/a1b2c3d4"),
+            ("POST", "/api/devices"),
             ("PUT", "/api/secrets/PIN"),
             ("DELETE", "/api/secrets/PIN"),
             ("POST", "/api/secret/type"),
@@ -332,7 +345,8 @@ async fn another_origin_cannot_act_or_watch() {
         ],
         &[],
     ] {
-        let (status, _) = app.call("POST", "/api/activate", headers, true).await;
+        let path = "/api/devices/a1b2c3d4/activate";
+        let (status, _) = app.call("POST", path, headers, true).await;
         assert_eq!(status, 200, "{headers:?}");
         let headers = [&upgrade[..], headers].concat();
         assert_eq!(app.call("GET", "/ws", &headers, true).await.0, 101);
@@ -382,8 +396,16 @@ async fn save(app: &App, name: &str, value: &str) -> (u16, Value) {
 }
 
 fn typing(app: &App, name: &str) -> JoinHandle<(u16, String)> {
+    post_typing(app, json!({ "name": name }))
+}
+
+fn type_on(app: &App, name: &str, device: &str) -> JoinHandle<(u16, String)> {
+    post_typing(app, json!({ "name": name, "device": device }))
+}
+
+fn post_typing(app: &App, body: Value) -> JoinHandle<(u16, String)> {
     let url = format!("{}/api/secret/type", app.base);
-    let body = json!({ "name": name }).to_string();
+    let body = body.to_string();
     tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
@@ -481,7 +503,11 @@ async fn typing_needs_the_owner_to_allow_it() {
     app.approvals.decide(&id, true);
     assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
     assert_eq!(*typed.lock().unwrap(), ["5678"]);
-    assert!(app.shared.logs().contains(&"clave OTHER: escrita".into()));
+    assert!(
+        app.shared
+            .logs()
+            .contains(&"iPhone: clave OTHER: escrita".into())
+    );
 }
 
 #[tokio::test]
@@ -580,7 +606,7 @@ async fn a_value_is_never_given_back() {
     }
     let logs = app.shared.logs();
     assert!(
-        logs.contains(&"clave PIN: typing_failed".into()),
+        logs.contains(&"iPhone: clave PIN: typing_failed".into()),
         "{logs:?}"
     );
 }
@@ -654,5 +680,156 @@ async fn with_several_iphones_no_secret_is_typed_on_a_guess() {
     let typed = typist(&app, true);
     app.shared.add("e5f60718", None);
     assert_eq!(type_now(&app, "PIN").await, said(400, "device_required"));
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+async fn json_call(app: &App, method: &'static str, path: &str, body: Value) -> (u16, Value) {
+    let (status, text) = app.send(method, path, &[], true, body.to_string()).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
+}
+
+fn failed(answer: (u16, Value)) -> (u16, String) {
+    (answer.0, answer.1["code"].as_str().unwrap_or("ok").into())
+}
+
+#[tokio::test]
+async fn iphones_are_added_renamed_set_up_and_removed() {
+    let app = app().await;
+    active(&app);
+    let (status, list) = json_call(&app, "GET", "/api/devices", json!({})).await;
+    assert_eq!(
+        (status, &list["limit"], &list["found"]),
+        (200, &json!(10), &json!([]))
+    );
+    assert_eq!(list["devices"][0]["id"], "a1b2c3d4");
+
+    let (status, added) = json_call(&app, "POST", "/api/devices", json!({"udid": "0000-B"})).await;
+    assert_eq!(
+        (status, &added["mode"], &added["udid"]),
+        (200, &json!("usb"), &json!("0000-B"))
+    );
+    let one = format!("/api/devices/{}", added["id"].as_str().unwrap());
+
+    let again = json_call(&app, "POST", "/api/devices", json!({"udid": "0000-B"})).await;
+    assert_eq!(failed(again), said(409, "duplicate"));
+    for udid in ["", "../x"] {
+        let bad = json_call(&app, "POST", "/api/devices", json!({ "udid": udid })).await;
+        assert_eq!(failed(bad), said(400, "bad_udid"), "{udid}");
+    }
+
+    let (_, renamed) = json_call(&app, "PATCH", &one, json!({"name": " Beto "})).await;
+    assert_eq!(renamed["name"], "Beto");
+    for name in [String::new(), "  ".into(), "ñ".repeat(65)] {
+        let bad = json_call(&app, "PATCH", &one, json!({ "name": name })).await;
+        assert_eq!(failed(bad), said(400, "bad_name"));
+    }
+    let long = json_call(&app, "PATCH", &one, json!({"name": "ñ".repeat(64)})).await;
+    assert_eq!(long.0, 200);
+
+    let path = format!("{one}/connection");
+    let body = json!({"mode": "auto", "host": "100.1.1.1", "port": 5});
+    let (_, entry) = json_call(&app, "PUT", &path, body).await;
+    assert_eq!(
+        (&entry["mode"], &entry["port"]),
+        (&json!("auto"), &json!(5))
+    );
+    let bad = json_call(&app, "PUT", &path, json!({"mode": "wifi"})).await;
+    assert_eq!(failed(bad), said(400, "bad_connection"));
+
+    for (method, path, body) in [
+        ("PATCH", "/api/devices/00000000", json!({"name": "x"})),
+        ("DELETE", "/api/devices/00000000", json!({})),
+        (
+            "PUT",
+            "/api/devices/00000000/connection",
+            json!({"mode": "usb"}),
+        ),
+        ("POST", "/api/devices/00000000/pair", json!({})),
+        ("POST", "/api/devices/00000000/activate", json!({})),
+        ("POST", "/api/devices/00000000/restart", json!({})),
+    ] {
+        let answer = json_call(&app, method, path, body).await;
+        assert_eq!(
+            failed(answer),
+            said(404, "unknown_device"),
+            "{method} {path}"
+        );
+    }
+
+    for n in 0..8 {
+        let udid = format!("U{n}");
+        assert_eq!(
+            json_call(&app, "POST", "/api/devices", json!({ "udid": udid }))
+                .await
+                .0,
+            200
+        );
+    }
+    let full = json_call(&app, "POST", "/api/devices", json!({"udid": "U8"})).await;
+    assert_eq!(failed(full), said(409, "limit"));
+
+    let removed = json_call(&app, "DELETE", &one, json!({})).await;
+    assert_eq!(removed, (200, json!({"ok": true})));
+    assert_eq!(app.registry.list().len(), 9);
+}
+
+#[tokio::test]
+async fn several_iphones_need_to_be_named_and_the_approval_is_for_one() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let other = app
+        .registry
+        .add("0000-B".into(), Some("Beto".into()))
+        .unwrap();
+    let second = app.shared.add(&other.id, other.name.clone());
+    let (sender, _commands) = mpsc::channel::<Request>(4);
+    second.set_typist(Some(sender));
+
+    assert_eq!(type_now(&app, "PIN").await, said(400, "device_required"));
+    assert_eq!(
+        type_on(&app, "PIN", "00000000")
+            .await
+            .map(|a| code(&a))
+            .unwrap(),
+        said(404, "unknown_device")
+    );
+
+    let asked = type_on(&app, "PIN", "a1b2c3d4");
+    let id = until_pending(&app, true).await.unwrap();
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
+    assert_eq!(*typed.lock().unwrap(), ["1234"]);
+
+    // Allowed on one, asked again on the other; removing it refuses the waiter.
+    let asked = type_on(&app, "PIN", &other.id);
+    until_pending(&app, true).await;
+    let pending = app.shared.snapshot().secrets.unwrap().pending.unwrap();
+    assert_eq!(pending.device.as_deref(), Some(other.id.as_str()));
+    assert_eq!(pending.device_name.as_deref(), Some("Beto"));
+    let path = format!("/api/devices/{}", other.id);
+    assert_eq!(json_call(&app, "DELETE", &path, json!({})).await.0, 200);
+    assert_eq!(code(&asked.await.unwrap()), said(403, "denied"));
+    assert!(
+        app.shared
+            .logs()
+            .contains(&"Beto: clave PIN: denied".into())
+    );
+}
+
+#[tokio::test]
+async fn a_person_in_control_after_the_approval_types_nothing() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    let locks = turn::dir(&app.dir.join("agent.json"));
+    assert!(app.device.kept.person().take().await);
+    assert!(turn::person_in_control(&locks, "a1b2c3d4"));
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(409, "person_control"));
     assert!(typed.lock().unwrap().is_empty());
 }

@@ -12,7 +12,7 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, time::timeout};
 
-use super::{api::Api, approvals::Refusal, gate};
+use super::{api::Api, approvals::Refusal, gate, state::DeviceState};
 use crate::{
     secret::Secret,
     vault::{Unusable, VALUE_LIMIT, Vault, valid_name},
@@ -52,10 +52,20 @@ const NOT_CONNECTED: Failure = (
     "not_connected",
     "el iPhone no está conectado",
 );
+const UNKNOWN_DEVICE: Failure = (
+    StatusCode::NOT_FOUND,
+    "unknown_device",
+    "iPhone desconocido",
+);
+const PERSON_CONTROL: Failure = (
+    StatusCode::CONFLICT,
+    "person_control",
+    "una persona está usando el iPhone",
+);
 const DEVICE_REQUIRED: Failure = (
     StatusCode::BAD_REQUEST,
     "device_required",
-    "hay varios iPhone: no se puede saber en cuál escribir",
+    "hay varios iPhone: indica en cuál escribir",
 );
 const TYPING_FAILED: Failure = (
     StatusCode::BAD_GATEWAY,
@@ -154,19 +164,37 @@ pub async fn remove(State(api): Ctx, Path(name): Path<String>) -> Response {
     respond(removed.await)
 }
 
-async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
+fn registered(api: &Api, id: &str) -> bool {
+    api.registry.list().iter().any(|entry| entry.id == id)
+}
+
+/// The iPhone asked for. Never another one instead.
+fn resolve(api: &Api, id: Option<&str>) -> Result<Arc<DeviceState>, Failure> {
+    let Some(id) = id else {
+        // Never one of several by guess, even if the others come and go meanwhile.
+        if api.registry.list().len() > 1 || api.shared.several() {
+            return Err(DEVICE_REQUIRED);
+        }
+        return api.shared.only().ok_or(NOT_CONNECTED);
+    };
+    if !registered(api, id) {
+        return Err(UNKNOWN_DEVICE);
+    }
+    api.shared.device(id).ok_or(NOT_CONNECTED)
+}
+
+async fn typed(api: &Api, name: &str, device: &DeviceState) -> Result<(), Failure> {
     if !api.vault.names().iter().any(|known| known == name) {
         return Err(UNKNOWN);
     }
-    // Never one of several by guess, even if the others come and go meanwhile.
-    if api.shared.several() {
-        return Err(DEVICE_REQUIRED);
-    }
-    let device = api.shared.only().ok_or(NOT_CONNECTED)?;
     // Nobody is asked for nothing.
     device.typist().ok_or(NOT_CONNECTED)?;
-    api.approvals.ask(name).await.map_err(refused)?;
-    // The account may have closed while we waited.
+    let id = device.id();
+    let asked = api.approvals.ask(name, &id, device.name()).await;
+    asked.map_err(refused)?;
+    let key = name.to_string();
+    let value = in_vault(api, move |vault| vault.get(&key)).await?;
+    // The account, the iPhone or who holds it may have changed while we waited.
     if gate::refusal(&api.shared.account()).is_some() {
         return Err((
             StatusCode::FORBIDDEN,
@@ -174,9 +202,13 @@ async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
             "la cuenta ya no está activa",
         ));
     }
+    if !registered(api, &id) {
+        return Err(UNKNOWN_DEVICE);
+    }
+    if device.kept.person().in_control() {
+        return Err(PERSON_CONTROL);
+    }
     let typist = device.typist().ok_or(NOT_CONNECTED)?;
-    let key = name.to_string();
-    let value = in_vault(api, move |vault| vault.get(&key)).await?;
     let (done, answer) = oneshot::channel();
     let command = Command::Secret(value.ok_or(UNKNOWN)?);
     typist
@@ -188,16 +220,34 @@ async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
     }
 }
 
+/// `device` of the body; absent and `null` are the same.
+fn asked_device(body: &[u8]) -> Result<Option<String>, Failure> {
+    let mut body: Value = serde_json::from_slice(body).map_err(|_| BAD_BODY)?;
+    match body.get_mut("device").map(Value::take) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) => Ok(Some(id)),
+        _ => Err(BAD_BODY),
+    }
+}
+
 pub async fn type_secret(State(api): Ctx, body: Bytes) -> Response {
     let result = async {
         let name = field(&body, "name")?;
         if !valid_name(&name) {
             return Err(BAD_NAME);
         }
-        let result = typed(&api, &name).await;
+        let device = resolve(&api, asked_device(&body)?.as_deref());
+        let result = match &device {
+            Ok(device) => typed(&api, &name, device).await,
+            Err(failure) => Err(*failure),
+        };
         // Under the bypass this is the only trace the owner has.
         let outcome = result.err().map_or("escrita", |(_, code, _)| code);
-        api.shared.log(&format!("clave {name}: {outcome}"));
+        let line = format!("clave {name}: {outcome}");
+        match &device {
+            Ok(device) => device.log(&line),
+            Err(_) => api.shared.log(&line),
+        }
         result
     };
     respond(result.await)

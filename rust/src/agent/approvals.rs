@@ -26,6 +26,9 @@ pub enum Refusal {
     NoApp,
 }
 
+/// A secret name and a device id: allowed on one iPhone says nothing of another.
+type Key = (String, String);
+
 struct Waiting {
     asked: Pending,
     answer: oneshot::Sender<bool>,
@@ -39,8 +42,8 @@ struct Inner {
     /// The owner switched the bypass in this run.
     chosen: bool,
     unsaved: u32,
-    approved: HashSet<String>,
-    denied: HashMap<String, Instant>,
+    approved: HashSet<Key>,
+    denied: HashMap<Key, Instant>,
     pending: Option<Waiting>,
 }
 
@@ -101,16 +104,22 @@ impl Approvals {
         });
     }
 
-    pub async fn ask(&self, name: &str) -> Result<(), Refusal> {
+    pub async fn ask(
+        &self,
+        name: &str,
+        device: &str,
+        device_name: Option<String>,
+    ) -> Result<(), Refusal> {
         let (id, answer) = {
             let mut inner = self.lock();
             if !inner.owner {
                 return Err(Refusal::NoApp);
             }
-            if inner.bypass || inner.approved.contains(name) {
+            let key = (name.to_string(), device.to_string());
+            if inner.bypass || inner.approved.contains(&key) {
                 return Ok(());
             }
-            let denied = inner.denied.get(name);
+            let denied = inner.denied.get(&key);
             if denied.is_some_and(|at| at.elapsed() < DENIED_FOR) {
                 return Err(Refusal::Denied);
             }
@@ -123,8 +132,8 @@ impl Approvals {
                 asked: Pending {
                     id: id.clone(),
                     name: name.to_string(),
-                    device: None,
-                    device_name: None,
+                    device: Some(device.to_string()),
+                    device_name,
                 },
                 answer: sender,
             });
@@ -150,12 +159,12 @@ impl Approvals {
         let Some(waiting) = inner.pending.take_if(|w| w.asked.id == id) else {
             return;
         };
-        let name = waiting.asked.name;
+        let key = (waiting.asked.name, waiting.asked.device.unwrap_or_default());
         if allow {
-            inner.denied.remove(&name);
-            inner.approved.insert(name);
+            inner.denied.remove(&key);
+            inner.approved.insert(key);
         } else {
-            inner.denied.insert(name, Instant::now());
+            inner.denied.insert(key, Instant::now());
         }
         self.publish(&inner);
         let _ = waiting.answer.send(allow);
@@ -195,9 +204,20 @@ impl Approvals {
     /// Saved or deleted: the approval was for the value before.
     pub fn forget(&self, name: &str) {
         let mut inner = self.lock();
-        inner.approved.remove(name);
+        inner.approved.retain(|(secret, _)| secret != name);
         // Dropping the sender refuses.
         if inner.pending.take_if(|w| w.asked.name == name).is_some() {
+            self.publish(&inner);
+        }
+    }
+
+    /// The iPhone was removed.
+    pub fn drop_device(&self, id: &str) {
+        let mut inner = self.lock();
+        inner.approved.retain(|(_, device)| device != id);
+        inner.denied.retain(|(_, device), _| device != id);
+        let waits = |w: &mut Waiting| w.asked.device.as_deref() == Some(id);
+        if inner.pending.take_if(waits).is_some() {
             self.publish(&inner);
         }
     }
@@ -236,7 +256,7 @@ mod tests {
         name: &'static str,
     ) -> (JoinHandle<Result<(), Refusal>>, String) {
         let approvals = approvals.clone();
-        let asked = tokio::spawn(async move { approvals.ask(name).await });
+        let asked = tokio::spawn(async move { approvals.ask(name, "d1", None).await });
         sleep(Duration::from_millis(1)).await;
         (asked, pending(shared).expect("nothing waits"))
     }
@@ -245,12 +265,12 @@ mod tests {
     async fn allowed_once_per_name_denied_for_a_minute_or_no_answer() {
         let (approvals, shared) = approvals(true);
         let (asked, id) = asking(&approvals, &shared, "A").await;
-        assert_eq!(approvals.ask("B").await, Err(Refusal::Busy));
+        assert_eq!(approvals.ask("B", "d1", None).await, Err(Refusal::Busy));
         approvals.decide("another", true);
         approvals.decide(&id, true);
         assert_eq!(asked.await.unwrap(), Ok(()));
         assert_eq!(pending(&shared), None);
-        assert_eq!(approvals.ask("A").await, Ok(()));
+        assert_eq!(approvals.ask("A", "d1", None).await, Ok(()));
 
         let (asked, next) = asking(&approvals, &shared, "B").await;
         assert_ne!(id, next);
@@ -258,9 +278,9 @@ mod tests {
         assert_eq!(pending(&shared), Some(next.clone()), "an old id");
         approvals.decide(&next, false);
         assert_eq!(asked.await.unwrap(), Err(Refusal::Denied));
-        assert_eq!(approvals.ask("B").await, Err(Refusal::Denied));
+        assert_eq!(approvals.ask("B", "d1", None).await, Err(Refusal::Denied));
         sleep(Duration::from_secs(60)).await;
-        assert_eq!(approvals.ask("B").await, Err(Refusal::NoAnswer));
+        assert_eq!(approvals.ask("B", "d1", None).await, Err(Refusal::NoAnswer));
         assert_eq!(pending(&shared), None);
     }
 
@@ -272,7 +292,7 @@ mod tests {
         assert!(asked.await.is_err());
         assert_eq!(pending(&shared), None);
         approvals.decide(&id, true);
-        assert_eq!(approvals.ask("A").await, Err(Refusal::NoAnswer));
+        assert_eq!(approvals.ask("A", "d1", None).await, Err(Refusal::NoAnswer));
     }
 
     #[tokio::test(start_paused = true)]
@@ -300,9 +320,9 @@ mod tests {
         assert_eq!(asked.await.unwrap(), Ok(()));
         approvals.reset();
         assert!(shared.snapshot().secrets.unwrap().bypass);
-        assert_eq!(approvals.ask("B").await, Ok(()));
+        assert_eq!(approvals.ask("B", "d1", None).await, Ok(()));
         approvals.set_bypass(false);
-        assert_eq!(approvals.ask("A").await, Err(Refusal::NoAnswer));
+        assert_eq!(approvals.ask("A", "d1", None).await, Err(Refusal::NoAnswer));
     }
 
     #[tokio::test(start_paused = true)]
@@ -321,7 +341,7 @@ mod tests {
         approvals.set_bypass(true);
         approvals.restore();
         approvals.decide("x", true);
-        assert_eq!(approvals.ask("A").await, Err(Refusal::NoApp));
+        assert_eq!(approvals.ask("A", "d1", None).await, Err(Refusal::NoApp));
         let secrets = shared.snapshot().secrets.unwrap();
         assert!(!secrets.owner && !secrets.bypass);
     }

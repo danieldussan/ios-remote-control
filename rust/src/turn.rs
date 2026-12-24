@@ -17,6 +17,9 @@ use tokio::{
 
 use crate::config;
 
+mod person;
+pub use person::Person;
+
 /// How long the AI keeps an iPhone after its last action.
 const LINGER: Duration = Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(3);
@@ -38,7 +41,14 @@ fn file(dir: &Path, id: &str, extension: &str) -> io::Result<PathBuf> {
 /// The exclusive right to act on one iPhone, until dropped.
 #[derive(Debug)]
 pub struct Turn {
-    _locked: File,
+    locked: File,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // Closing is not enough: a process being spawned holds a copy of the file for an instant.
+        let _ = self.locked.unlock();
+    }
 }
 
 impl Turn {
@@ -52,7 +62,7 @@ impl Turn {
             .truncate(false)
             .open(path)?;
         match locked.try_lock() {
-            Ok(()) => Ok(Some(Turn { _locked: locked })),
+            Ok(()) => Ok(Some(Turn { locked })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }

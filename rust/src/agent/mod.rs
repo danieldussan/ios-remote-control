@@ -4,6 +4,7 @@ mod account_api;
 pub mod api;
 pub mod approvals;
 pub mod auth;
+mod device_api;
 pub mod devmode;
 pub mod fleet;
 pub mod gate;
@@ -24,6 +25,7 @@ use crate::{
     config::{self, Config, Entry},
     device::AccessUnit,
     registry::Registry,
+    turn,
     vault::{SystemStore, Vault},
     viewer::Front,
     viewer::codec,
@@ -127,7 +129,9 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", options.port))
         .await
         .with_context(|| format!("cannot listen on 127.0.0.1:{}", options.port))?;
-    let shared = Arc::new(state::Shared::new());
+    let shared = Arc::new(state::Shared::locked_in(turn::dir(&config_path)));
+    let busy = shared.clone();
+    tokio::spawn(async move { busy.watch_busy().await });
     let account = Account::new(Settings::from_env());
     // From the file alone: a valid lease opens at once, without the network.
     shared.set_account(account.status());
