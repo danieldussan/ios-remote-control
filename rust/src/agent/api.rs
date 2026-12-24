@@ -87,9 +87,11 @@ async fn version() -> Response {
 
 /// Where an assistant finds this agent. Nothing for an AppImage: its files move on every run.
 async fn mcp_command() -> Response {
+    // Not by `APPIMAGE`: a native install started from an AppImage editor inherits it.
+    let mount = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty());
     let command = std::env::current_exe()
         .ok()
-        .filter(|_| std::env::var_os("APPIMAGE").is_none());
+        .filter(|exe| mount.is_none_or(|dir| !exe.starts_with(dir)));
     Json(json!({ "command": command.map(|path| path.display().to_string()) })).into_response()
 }
 

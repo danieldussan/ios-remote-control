@@ -1,5 +1,7 @@
 //! Looks for a new version, tells the panel, and installs it when the panel asks.
 
+use std::ffi::OsString;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -29,8 +31,18 @@ fn mode(appimage: bool) -> &'static str {
     }
 }
 
+/// Child processes inherit `APPIMAGE`: started from an editor that is an AppImage, it names the
+/// editor, and the updater would write over it. Ours only if we run from inside its mount.
+fn own_appimage(appimage: Option<OsString>, appdir: Option<OsString>, exe: &Path) -> bool {
+    appimage.is_some()
+        && appdir.is_some_and(|dir| !dir.is_empty() && exe.starts_with(Path::new(&dir)))
+}
+
 fn current_mode() -> &'static str {
-    mode(std::env::var_os("APPIMAGE").is_some())
+    let var = std::env::var_os;
+    mode(
+        std::env::current_exe().is_ok_and(|exe| own_appimage(var("APPIMAGE"), var("APPDIR"), &exe)),
+    )
 }
 
 /// The script that hands the notice to the panel. JSON keeps the version from being code.
@@ -105,16 +117,30 @@ async fn install(app: &AppHandle, update: Update) -> tauri_plugin_updater::Resul
     // Downloaded with the agent still up: a failed download changes nothing.
     let bytes = update.download(|_, _| {}, || {}).await?;
     let agent = app.state::<Agent>();
-    let stopped = agent.stop();
-    if let Err(error) = update.install(bytes) {
-        if stopped {
-            if let Err(start) = agent.start() {
-                eprintln!("actualización: el agente no volvió a arrancar: {start}");
+    replace(
+        || agent.stop(),
+        || update.install(bytes),
+        || {
+            if let Err(error) = agent.start() {
+                eprintln!("actualización: el agente no volvió a arrancar: {error}");
             }
-        }
-        return Err(error);
-    }
+        },
+    )?;
     app.restart()
+}
+
+/// The agent's file must be free while it is replaced, and come back if the replacing fails.
+fn replace<E>(
+    stop: impl FnOnce() -> bool,
+    install: impl FnOnce() -> Result<(), E>,
+    start: impl FnOnce(),
+) -> Result<(), E> {
+    let stopped = stop();
+    let installed = install();
+    if installed.is_err() && stopped {
+        start();
+    }
+    installed
 }
 
 #[cfg(test)]
@@ -130,6 +156,35 @@ mod tests {
             "install"
         };
         assert_eq!(mode(false), bare);
+    }
+
+    #[test]
+    fn an_appimage_of_someone_else_is_never_ours() {
+        let exe = Path::new("/tmp/.mount_ares/usr/bin/ares-connect");
+        let var = |value: &str| Some(OsString::from(value));
+        let ours = var("/tmp/.mount_ares");
+        assert!(own_appimage(var("/a/ares.AppImage"), ours.clone(), exe));
+        assert!(!own_appimage(
+            var("/a/editor.AppImage"),
+            var("/tmp/.mount_edit"),
+            exe
+        ));
+        assert!(!own_appimage(var("/a/editor.AppImage"), var(""), exe));
+        assert!(!own_appimage(var("/a/editor.AppImage"), None, exe));
+        assert!(!own_appimage(None, ours, exe));
+    }
+
+    #[test]
+    fn a_failed_install_brings_the_agent_back() {
+        for (stopped, result, restarts) in [
+            (true, Err("no"), 1),
+            (false, Err("no"), 0),
+            (true, Ok(()), 0),
+        ] {
+            let mut started = 0;
+            assert_eq!(replace(|| stopped, || result, || started += 1), result);
+            assert_eq!(started, restarts);
+        }
     }
 
     #[test]
