@@ -38,6 +38,7 @@ struct Inner {
     bypass: bool,
     /// The owner switched the bypass in this run.
     chosen: bool,
+    unsaved: u32,
     approved: HashSet<String>,
     denied: HashMap<String, Instant>,
     pending: Option<Waiting>,
@@ -95,6 +96,7 @@ impl Approvals {
         self.shared.set_secrets(Secrets {
             owner: inner.owner,
             bypass: inner.bypass,
+            unsaved: inner.unsaved,
             pending: inner.pending.as_ref().map(|w| w.asked.clone()),
         });
     }
@@ -169,6 +171,14 @@ impl Approvals {
         if let Some(waiting) = through {
             let _ = waiting.answer.send(true);
         }
+    }
+
+    /// Whether the last switch of the bypass reached the key store. Only an "off" that did
+    /// not is worth telling: the next run would turn it on again.
+    pub fn kept(&self, on: bool, saved: bool) {
+        let mut inner = self.lock();
+        inner.unsaved = if on || saved { 0 } else { inner.unsaved + 1 };
+        self.publish(&inner);
     }
 
     /// The bypass was left on in an earlier run. Ignored once the owner has switched it.

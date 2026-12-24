@@ -1,22 +1,28 @@
 <script lang="ts">
+  import type { Secrets } from '$lib/agent.svelte';
   import { t, type Lang } from '$lib/i18n';
   import { Order } from '$lib/order.svelte';
-  import { orderUrl, ownerNonce } from '$lib/secrets';
+  import { bypassNotice, orderUrl, ownerNonce } from '$lib/secrets';
   import OrderFailed from './OrderFailed.svelte';
 
-  let { lang }: { lang: Lang } = $props();
+  let { lang, secrets }: { lang: Lang; secrets: Secrets } = $props();
+  const notice = $derived(bypassNotice(secrets)!);
+  const failures = $derived(secrets.unsaved ?? 0);
 
   const nonce = ownerNonce();
   const order = new Order();
 
-  // It is only mounted while the bypass is on, so leaving it is the answer.
-  $effect(() => () => order.reset());
+  // Leaving is the answer to "off"; another failure is the answer to a retry.
+  $effect(() => {
+    void failures;
+    return () => order.reset();
+  });
 </script>
 
 <div class="notice" role="status">
-  <p>{t(lang, 'bypass_active')}</p>
+  <p>{t(lang, notice.text)}</p>
   {#if nonce}
-    <button disabled={order.waiting} onclick={() => order.send(orderUrl('bypass', 'off', nonce))}>{t(lang, 'bypass_off')}</button>
+    <button disabled={order.waiting} onclick={() => order.send(orderUrl('bypass', 'off', nonce))}>{t(lang, notice.action)}</button>
   {/if}
   <OrderFailed {lang} {order} />
 </div>

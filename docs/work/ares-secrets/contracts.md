@@ -56,6 +56,8 @@ New field, absent until `serve` sets it:
 ```
 
 `pending` is absent when nothing waits. `owner` says that the app started this agent.
+`unsaved` is absent unless turning the bypass off could not be kept in the key store; it counts the failed tries
+and goes away once one is kept. The retry is the same `bypass/off` order.
 
 ## App to agent: stdin, one JSON object per line
 

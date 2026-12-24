@@ -13,7 +13,7 @@ export type Snapshot = {
   /** Absent on an older agent. */
   secrets?: Secrets;
 };
-export type Secrets = { owner: boolean; bypass: boolean; pending?: { id: string; name: string } };
+export type Secrets = { owner: boolean; bypass: boolean; unsaved?: number; pending?: { id: string; name: string } };
 export type Account = { state: string; grace_until?: number; contact_url?: string; local?: boolean };
 export type RemoteInfo = {
   tailscale: { dns_name: string; ip: string | null } | null;

@@ -13,6 +13,7 @@
   import UpdateBanner from '$lib/components/UpdateBanner.svelte';
   import { graceText } from '$lib/grace';
   import { detectLang, t, type Lang } from '$lib/i18n';
+  import { bypassNotice } from '$lib/secrets';
   import { toView } from '$lib/view';
   import { onMount } from 'svelte';
 
@@ -71,7 +72,7 @@
     />
   {/if}
   <UpdateBanner {lang} />
-  {#if agent.online && s.secrets?.bypass}<BypassNotice {lang} />{/if}
+  {#if agent.online && s.secrets && bypassNotice(s.secrets)}<BypassNotice {lang} secrets={s.secrets} />{/if}
   {#if s.account?.state === 'active' && s.account.grace_until}
     <p class="notice" role="status">{graceText(lang, s.account.grace_until)}</p>
   {/if}

@@ -45,7 +45,9 @@ pub fn heard(line: &[u8], approvals: &Approvals, vault: &Vault) {
         Ok(Message::Bypass { on }) => {
             approvals.set_bypass(on);
             // ponytail: a key store prompt delays the next line; a writer thread if that bites.
-            if vault.keep_bypass(on).is_err() {
+            let saved = vault.keep_bypass(on).is_ok();
+            approvals.kept(on, saved);
+            if !saved {
                 approvals.log("claves: no se pudo guardar el modo sin preguntar");
             }
         }
@@ -106,5 +108,27 @@ mod tests {
         let line = format!(r#"{{"secret":"decide","id":"{id}","allow":true}}"#);
         heard(line.as_bytes(), &approvals, &kept);
         assert_eq!(asked.await.unwrap(), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_bypass_that_could_not_be_turned_off_is_shown() {
+        let shared = Arc::new(Shared::new());
+        let approvals = Approvals::new(shared.clone(), true);
+        let file = std::env::temp_dir().join("unused-names.json");
+        let locked = crate::vault::tests::locked(file.clone());
+        let usable = crate::vault::tests::memory(file);
+        let unsaved = || {
+            let secrets = serde_json::to_value(shared.snapshot().secrets).unwrap();
+            assert_eq!(secrets["bypass"], false);
+            secrets["unsaved"].as_u64()
+        };
+        let off = br#"{"secret":"bypass","on":false}"#;
+        heard(off, &approvals, &locked);
+        assert_eq!(unsaved(), Some(1));
+        // A change each time, so the panel sees that its retry was heard.
+        heard(off, &approvals, &locked);
+        assert_eq!(unsaved(), Some(2));
+        heard(off, &approvals, &usable);
+        assert_eq!(unsaved(), None);
     }
 }

@@ -47,8 +47,15 @@ pub struct Pending {
 pub struct Secrets {
     pub owner: bool,
     pub bypass: bool,
+    /// Times that turning the bypass off could not be kept; 0 once it is.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unsaved: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<Pending>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

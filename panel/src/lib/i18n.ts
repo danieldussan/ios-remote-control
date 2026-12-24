@@ -1,6 +1,6 @@
 export type Lang = 'es' | 'en' | 'pt';
 
-const T = {
+export const T = {
   app: { es: 'Ares Connect', en: 'Ares Connect', pt: 'Ares Connect' },
   agent_down: { es: 'No se puede hablar con el agente. Reintentando…', en: "Can't reach the agent. Retrying…", pt: 'Não foi possível falar com o agente. Tentando…' },
   starting: { es: 'Iniciando…', en: 'Starting…', pt: 'Iniciando…' },
@@ -224,6 +224,7 @@ const T = {
   bypass_on: { es: 'Activar', en: 'Turn on', pt: 'Ativar' },
   bypass_off: { es: 'Desactivar', en: 'Turn off', pt: 'Desativar' },
   bypass_active: { es: 'Los secretos se escriben sin preguntarte.', en: 'Secrets are typed without asking you.', pt: 'Os segredos são digitados sem perguntar.' },
+  bypass_unsaved: { es: 'Los secretos vuelven a pedir aprobación por ahora, pero no se pudo guardar el cambio: al reiniciar podrían escribirse sin preguntarte. Desbloquea el almacén de contraseñas y reintenta.', en: 'Secrets ask for approval again for now, but the change could not be saved: after a restart they may be typed without asking you. Unlock your password store and retry.', pt: 'Os segredos voltam a pedir aprovação por enquanto, mas a mudança não pôde ser salva: ao reiniciar, poderão ser digitados sem perguntar. Desbloqueie o cofre de senhas e tente de novo.' },
   order_window: { es: 'Cámbialo en la ventana de Ares Connect del computador.', en: 'Change it in the Ares Connect window on the computer.', pt: 'Altere na janela do Ares Connect no computador.' },
   order_not_owner: { es: 'El agente ya estaba en marcha antes de abrir la app. Ciérralo y vuelve a abrir la app.', en: 'The agent was already running before the app opened. Stop it and open the app again.', pt: 'O agente já estava em execução antes de abrir o app. Encerre-o e abra o app novamente.' },
   order_failed: { es: 'El agente no respondió.', en: 'The agent did not answer.', pt: 'O agente não respondeu.' },
