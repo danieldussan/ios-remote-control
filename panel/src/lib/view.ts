@@ -56,6 +56,8 @@ function devmode({ state, phase, detail }: ViewInput['snap']): Status {
   }
 }
 
+const LINK_CUT = /device socket io failed|adapter closed/;
+
 export function toView({ online, authRequired, streamReady, snap }: ViewInput): View {
   if (authRequired) return { kind: 'key' };
   if (!online) return status('agent_down', { spinner: true });
@@ -80,7 +82,10 @@ export function toView({ online, authRequired, streamReady, snap }: ViewInput): 
     case 'unsupported':
       return explain('unsupported_t', 'unsupported_d', detail);
     case 'error':
-      return explain('error_t', 'error_d', detail, { action: 'restart' });
+      // The raw text of a cut link says nothing to a person.
+      return LINK_CUT.test(detail ?? '')
+        ? explain('link_cut_t', 'link_cut_d', undefined, { action: 'restart' })
+        : explain('error_t', 'error_d', detail, { action: 'restart' });
     default:
       return status('starting', { spinner: true });
   }
