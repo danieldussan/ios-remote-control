@@ -33,13 +33,21 @@ curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest
 
 También hay `.deb` y `.AppImage` en la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest). El `.AppImage` trae su propio WebKit y puede fallar en distros rodantes con Wayland.
 
-**Windows:** descarga `ares-connect-windows-x86_64.exe` de la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest). No está firmado: SmartScreen mostrará un aviso.
+El script de Linux ofrece instalar lo que falte (WebKitGTK y `usbmuxd`) y pide `sudo` solo para eso.
 
-**macOS:** descarga `ares-connect-darwin-aarch64.dmg`, abre el archivo y arrastra Ares Connect a Aplicaciones. No está firmada por Apple y macOS la bloquea; ejecuta una vez en la Terminal:
+**Windows** (PowerShell). Ofrece instalar "Apple Devices", necesario para USB:
+
+```powershell
+irm https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-windows.ps1 | iex
+```
+
+**macOS** (Apple Silicon):
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Ares Connect.app"
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-macos.sh | bash
 ```
+
+La app no está firmada por Apple ni por Microsoft. En macOS, el script instala la app sin el bloqueo de seguridad del sistema; en Windows, el `.exe` descargado a mano hace saltar SmartScreen. También puedes bajar el `.dmg` o el `.exe` de la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest); con el `.dmg`, ejecuta una vez `xattr -dr com.apple.quarantine "/Applications/Ares Connect.app"`.
 
 Cada release incluye `SHA256SUMS` para comprobar las descargas.
 
@@ -145,13 +153,21 @@ curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest
 
 A `.deb` and an `.AppImage` are on the [download page](https://github.com/danieldussan/ares-connect-releases/releases/latest). The `.AppImage` bundles its own WebKit and can fail on rolling distros under Wayland.
 
-**Windows:** download `ares-connect-windows-x86_64.exe` from the [download page](https://github.com/danieldussan/ares-connect-releases/releases/latest). It is not signed: SmartScreen will warn you.
+The Linux script offers to install what is missing (WebKitGTK and `usbmuxd`) and asks for `sudo` only for that.
 
-**macOS:** download `ares-connect-darwin-aarch64.dmg`, open it and drag Ares Connect to Applications. It is not signed by Apple and macOS blocks it; run once in Terminal:
+**Windows** (PowerShell). It offers to install "Apple Devices", needed for USB:
+
+```powershell
+irm https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-windows.ps1 | iex
+```
+
+**macOS** (Apple Silicon):
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Ares Connect.app"
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-macos.sh | bash
 ```
+
+The app is signed neither by Apple nor by Microsoft. On macOS the script installs it without the system's security block; on Windows a hand-downloaded `.exe` triggers SmartScreen. You can also get the `.dmg` or `.exe` from the [download page](https://github.com/danieldussan/ares-connect-releases/releases/latest); with the `.dmg`, run once `xattr -dr com.apple.quarantine "/Applications/Ares Connect.app"`.
 
 Every release has a `SHA256SUMS` file to check your downloads.
 

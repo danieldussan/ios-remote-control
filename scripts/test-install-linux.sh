@@ -47,10 +47,11 @@ release() { # mark
   tar -czf "$TMP/release/$name" -C "$dir" ares-connect ares-connect-agent icons
   (cd "$TMP/release" && sha256sum "$name" >SHA256SUMS)
 }
+# Sin --no-deps el instalador tocaria los paquetes de esta maquina.
 piped() { # prefix action...
   local prefix="$1"
   shift
-  (cd "$TMP" && IOSRC_RELEASE_URL="file://$TMP/release" bash -s -- --prefix "$prefix" "$@" \
+  (cd "$TMP" && IOSRC_RELEASE_URL="file://$TMP/release" bash -s -- --no-deps --prefix "$prefix" "$@" \
     <"$ROOT/scripts/install-linux.sh" >"$TMP/out" 2>&1)
 }
 DL="$TMP/downloaded"
@@ -73,4 +74,21 @@ piped "$TMP/badsum" && fail "instala con un hash distinto"
 
 piped "$DL" uninstall || fail "uninstall descargado"
 [ -z "$(find "$DL" ! -type d ! -name '*.cache')" ] || fail "uninstall descargado deja archivos"
+# Lo que falta se instala con el gestor de la distro; `sudo` y compañia son de mentira.
+mkdir -p "$TMP/stubs"
+stub() { printf '#!/bin/sh\n%s\n' "$2" >"$TMP/stubs/$1"; chmod 755 "$TMP/stubs/$1"; }
+stub pacman ':'
+stub ldconfig ':'
+stub id 'echo 1000'
+stub sudo "echo \"\$*\" >>'$TMP/sudo.log'"
+release three
+deps() {
+  (cd "$TMP" && PATH="$TMP/stubs:$PATH" IOSRC_RELEASE_URL="file://$TMP/release" setsid -w bash -s -- \
+    --prefix "$TMP/deps" "$@" <"$ROOT/scripts/install-linux.sh" >"$TMP/out" 2>&1)
+}
+deps || fail "sin terminal: $(cat "$TMP/out")"
+[ ! -e "$TMP/sudo.log" ] || fail "instala paquetes sin preguntar"
+grep -q 'Para hacerlo despues: sudo pacman' "$TMP/out" || fail "no dice como instalarlos"
+deps --yes || fail "--yes: $(cat "$TMP/out")"
+grep -q '^pacman -S --needed --noconfirm webkit2gtk-4.1' "$TMP/sudo.log" || fail "no instala lo que falta"
 echo "install-linux: ok"

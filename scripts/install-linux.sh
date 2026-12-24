@@ -5,7 +5,8 @@
 #   curl -fsSL <release>/install-linux.sh | bash                  # tu usuario -> ~/.local (sin root)
 #   curl -fsSL <release>/install-linux.sh | sudo bash -s -- --system   # todo el sistema -> /usr/local
 #
-# Opciones: --system  --prefix DIR  --from DIR (carpeta con los binarios)  --uninstall
+# Antes de descargar, ofrece instalar lo que falte (pide sudo solo para eso).
+# Opciones: --yes (no preguntar)  --no-deps  --system  --prefix DIR  --from DIR (carpeta con los binarios)  --uninstall
 # Dentro del repo usa lo compilado (scripts/build-desktop.sh --bundles deb); sin eso, y siempre
 # con `update`, descarga la ultima release y comprueba su SHA-256.
 set -euo pipefail
@@ -15,7 +16,42 @@ ASSET=ares-connect-linux-x86_64.tar.gz
 
 die() { echo "$*" >&2; exit 1; }
 
-usage() { echo "uso: install-linux.sh [install|update|uninstall] [--system] [--prefix DIR] [--from DIR]"; }
+usage() { echo "uso: install-linux.sh [install|update|uninstall] [--yes] [--no-deps] [--system] [--prefix DIR] [--from DIR]"; }
+
+# Lo que la app necesita del sistema. GTK llega como dependencia de WebKitGTK.
+prerequisites() {
+  local manager webkit need=() install=() root=()
+  if command -v pacman >/dev/null; then manager=pacman webkit=webkit2gtk-4.1 install=(pacman -S --needed --noconfirm)
+  elif command -v apt-get >/dev/null; then manager=apt webkit=libwebkit2gtk-4.1-0 install=(apt-get install -y)
+  elif command -v dnf >/dev/null; then manager=dnf webkit=webkit2gtk4.1 install=(dnf install -y)
+  elif command -v zypper >/dev/null; then manager=zypper webkit=libwebkit2gtk-4_1-0 install=(zypper install -y)
+  else
+    echo "  (aviso: distro no reconocida; instala WebKitGTK 4.1 y usbmuxd)"
+    return
+  fi
+  # Sin `grep -q`: cerraria la tuberia antes de tiempo y con pipefail pareceria que falta.
+  { command -v ldconfig >/dev/null && ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null |
+    grep 'libwebkit2gtk-4\.1\.so' >/dev/null || need+=("$webkit")
+  command -v usbmuxd >/dev/null || [ -x /usr/sbin/usbmuxd ] || need+=(usbmuxd)
+  [ ${#need[@]} -gt 0 ] || return 0
+
+  [ "$(id -u)" = 0 ] || root=(sudo)
+  local command="${root[*]} ${install[*]} ${need[*]}"
+  echo "Faltan paquetes del sistema: ${need[*]}"
+  if [ "$YES" != 1 ]; then
+    local answer=""
+    # Con `curl | bash` la entrada es el propio script: se pregunta en la terminal.
+    if { : </dev/tty; } 2>/dev/null; then
+      read -r -p "¿Instalarlos con '${command# }'? [s/N] " answer </dev/tty
+    fi
+    case "$answer" in
+      s | S | y | Y) ;;
+      *) echo "  Sin instalarlos. Para hacerlo despues: ${command# }"; return ;;
+    esac
+  fi
+  if [ "$manager" = apt ]; then "${root[@]}" apt-get update </dev/null; fi
+  "${root[@]}" "${install[@]}" "${need[@]}" </dev/null || die "No se pudieron instalar: ${need[*]}"
+}
 
 sha256() { sha256sum "$1" | awk '{print $1}'; }
 
@@ -42,7 +78,7 @@ download() {
 # Las llaves hacen que bash lea todo antes de ejecutar: con `curl | bash`, una descarga cortada
 # no deja la instalacion a medias.
 {
-ROOT="" PREFIX="${HOME}/.local" FROM="" ICONS="" ACTION=install
+ROOT="" PREFIX="${HOME}/.local" FROM="" ICONS="" ACTION=install YES=0 DEPS=1
 
 # Con `curl | bash` no hay archivo de script ni repo.
 if [ -f "${BASH_SOURCE[0]:-}" ]; then
@@ -54,6 +90,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     install | update | uninstall) ACTION="$1" ;;
     --system) PREFIX=/usr/local ;;
+    --yes) YES=1 ;;
+    --no-deps) DEPS=0 ;;
     --prefix) PREFIX="$2"; shift ;;
     --from) FROM="$2"; shift ;;
     --uninstall) ACTION=uninstall ;;
@@ -94,6 +132,7 @@ if [ -z "$FROM" ]; then
   if [ "$ACTION" = install ] && [ -n "$ROOT" ] && [ -x "$ROOT/desktop/src-tauri/target/release/$APP" ]; then
     FROM="$ROOT/desktop/src-tauri/target/release"
   else
+    if [ "$DEPS" = 1 ]; then prerequisites; fi
     download
   fi
 fi
@@ -138,6 +177,5 @@ echo "Instalada en $PREFIX"
 echo "  Lanzador:  buscala como \"Ares Connect\" en tu menu de aplicaciones"
 echo "  Terminal:  $BIN"
 case ":$PATH:" in *":$PREFIX/bin:"*) ;; *) echo "  (aviso: $PREFIX/bin no esta en tu PATH; el lanzador funciona igual)";; esac
-command -v usbmuxd >/dev/null || echo "  (aviso: para el modo USB instala el paquete usbmuxd)"
 exit 0
 }

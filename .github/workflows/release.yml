@@ -121,7 +121,7 @@ jobs:
 
       - name: latest.json y SHA256SUMS
         run: |
-          cp scripts/install-mcp.sh scripts/install-linux.sh dist/
+          cp scripts/install-mcp.sh scripts/install-linux.sh scripts/install-macos.sh scripts/install-windows.ps1 dist/
           bun scripts/release.ts manifest dist "${GITHUB_REF_NAME#v}" scripts/release-notes.md
 
       # Borrador: lo publica el dueño a mano. Sin notas generadas, que enlazan commits privados.
