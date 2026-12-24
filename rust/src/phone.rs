@@ -122,7 +122,7 @@ impl Phone {
 
     /// The tunnel for the current config, reused while the route stays the same.
     async fn open<'a>(&self, link: &'a mut Option<Link>) -> anyhow::Result<&'a mut Device> {
-        let config = Config::load(&self.config_path);
+        let config = Config::read(&self.config_path)?;
         let entry = config.devices.iter().find(|d| d.id == self.id);
         let entry = entry.context("ese iPhone ya no está registrado")?;
         let target = target(&config, entry).await?;

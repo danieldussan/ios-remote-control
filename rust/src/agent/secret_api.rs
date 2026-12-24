@@ -6,7 +6,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -16,7 +16,10 @@ use super::{api::Api, approvals::Refusal, gate, state::DeviceState};
 use crate::{
     secret::Secret,
     vault::{Unusable, VALUE_LIMIT, Vault, valid_name},
-    viewer::session::{Command, Request},
+    viewer::{
+        http::ACTOR,
+        session::{Command, Request},
+    },
 };
 
 /// The key store may be showing a prompt.
@@ -66,6 +69,11 @@ const DEVICE_REQUIRED: Failure = (
     StatusCode::BAD_REQUEST,
     "device_required",
     "hay varios iPhone: indica en cuál escribir",
+);
+const AI_BUSY: Failure = (
+    StatusCode::LOCKED,
+    "ai_busy",
+    "otro asistente está usando el iPhone",
 );
 const TYPING_FAILED: Failure = (
     StatusCode::BAD_GATEWAY,
@@ -183,15 +191,30 @@ fn resolve(api: &Api, id: Option<&str>) -> Result<Arc<DeviceState>, Failure> {
     api.shared.device(id).ok_or(NOT_CONNECTED)
 }
 
-async fn typed(api: &Api, name: &str, device: &DeviceState) -> Result<(), Failure> {
+/// `locked`: the caller already holds the iPhone's lock.
+async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Result<(), Failure> {
     if !api.vault.names().iter().any(|known| known == name) {
         return Err(UNKNOWN);
     }
     // Nobody is asked for nothing.
     device.typist().ok_or(NOT_CONNECTED)?;
     let id = device.id();
-    let asked = api.approvals.ask(name, &id, device.name()).await;
-    asked.map_err(refused)?;
+    let person = device.kept.person();
+    // Listening before looking: a `take` in between is not missed.
+    let mut taken = person.taking();
+    if person.in_control() {
+        return Err(PERSON_CONTROL);
+    }
+    // A 1.x MCP holds no lock: taken here until the value is typed.
+    let _turn = match locked {
+        true => None,
+        false => person.turn().map_err(|_| AI_BUSY)?,
+    };
+    tokio::select! {
+        asked = api.approvals.ask(name, &id, device.name()) => asked.map_err(refused)?,
+        // Dropping the request withdraws it.
+        Ok(()) = taken.changed() => return Err(PERSON_CONTROL),
+    }
     let key = name.to_string();
     let value = in_vault(api, move |vault| vault.get(&key)).await?;
     // The account, the iPhone or who holds it may have changed while we waited.
@@ -230,7 +253,8 @@ fn asked_device(body: &[u8]) -> Result<Option<String>, Failure> {
     }
 }
 
-pub async fn type_secret(State(api): Ctx, body: Bytes) -> Response {
+pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Response {
+    let locked = headers.get(ACTOR).is_some_and(|actor| actor == "ai");
     let result = async {
         let name = field(&body, "name")?;
         if !valid_name(&name) {
@@ -238,7 +262,7 @@ pub async fn type_secret(State(api): Ctx, body: Bytes) -> Response {
         }
         let device = resolve(&api, asked_device(&body)?.as_deref());
         let result = match &device {
-            Ok(device) => typed(&api, &name, device).await,
+            Ok(device) => typed(&api, &name, device, locked).await,
             Err(failure) => Err(*failure),
         };
         // Under the bypass this is the only trace the owner has.

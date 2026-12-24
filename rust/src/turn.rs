@@ -18,7 +18,7 @@ use tokio::{
 use crate::config;
 
 mod person;
-pub use person::Person;
+pub use person::{Person, Press};
 
 /// How long the AI keeps an iPhone after its last action.
 const LINGER: Duration = Duration::from_secs(30);

@@ -20,6 +20,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::turn::Press;
+
 use super::{
     Apps,
     session::{self, Command, Hub, PasteboardGuard},
@@ -27,7 +29,7 @@ use super::{
 };
 
 const COOKIE: &str = "iosrc";
-const ACTOR: &str = "x-ares-actor";
+pub(crate) const ACTOR: &str = "x-ares-actor";
 const BODY_LIMIT: usize = 16 * 1024;
 const TEXT_LIMIT: usize = 4000;
 const KEYS_LIMIT: usize = 16;
@@ -159,7 +161,13 @@ async fn input(app: &App, headers: &HeaderMap, command: Option<Command>) -> Resp
             Command::Keys(usages) => usages.is_empty(),
             _ => false,
         };
-        if !app.hub.person().act() && !release {
+        let press = match command {
+            Command::Touch { contact, .. } => Some(Press::Contact(*contact)),
+            Command::Tap { .. } => Some(Press::Contact(false)),
+            Command::Keys(usages) => Some(Press::Keys(!usages.is_empty())),
+            _ => None,
+        };
+        if !app.hub.person().act(press) && !release {
             let body = Json(json!({ "code": "ai_busy" }));
             return (StatusCode::LOCKED, body).into_response();
         }
@@ -219,7 +227,17 @@ async fn codec(Extension(app): Shared) -> Response {
     }
 }
 
-struct Pictures(mpsc::Receiver<Bytes>);
+struct Pictures(mpsc::Receiver<Bytes>, Hub);
+
+impl Drop for Pictures {
+    fn drop(&mut self) {
+        self.0.close();
+        // The last page is gone: whatever it was pressing will not be released by it.
+        if !self.1.watched() {
+            self.1.person().disconnected();
+        }
+    }
+}
 
 impl futures_core::Stream for Pictures {
     type Item = Result<Bytes, Infallible>;
@@ -232,7 +250,7 @@ impl futures_core::Stream for Pictures {
 /// `?h264=1`: this page cannot decode HEVC.
 async fn stream(Extension(app): Shared, RawQuery(query): RawQuery) -> Response {
     let h264 = query.as_deref() == Some("h264=1");
-    let body = Body::from_stream(Pictures(app.hub.subscribe(h264)));
+    let body = Body::from_stream(Pictures(app.hub.subscribe(h264), app.hub.clone()));
     ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
 }
 

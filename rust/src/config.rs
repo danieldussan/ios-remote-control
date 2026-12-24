@@ -130,10 +130,15 @@ impl Config {
         let raw: Raw = serde_json::from_slice(bytes).ok()?;
         let old = raw.devices.is_none();
         let mut devices = raw.devices.unwrap_or_else(|| {
-            vec![Entry {
+            let mut only = Entry {
                 id: DEFAULT_ID.into(),
                 ..raw.old
-            }]
+            };
+            // 1.x over USB used whichever iPhone was cabled, whatever UDID it had stored.
+            if only.mode == Mode::Usb {
+                only.udid = None;
+            }
+            vec![only]
         });
         if devices.is_empty() {
             devices.push(Entry::default());
@@ -152,6 +157,31 @@ impl Config {
             .and_then(|bytes| Config::parse(&bytes))
             .map(|(config, _)| config)
             .unwrap_or_default()
+    }
+
+    /// For the MCP, which acts on what it reads: the defaults only stand for a file
+    /// that never existed, never for one that is gone, broken or unreadable.
+    pub fn read(path: &Path) -> anyhow::Result<Config> {
+        let unusable = || {
+            anyhow::anyhow!(
+                "no se pudo leer la configuración de Ares Connect: abre la app y vuelve a intentarlo"
+            )
+        };
+        match std::fs::read(path) {
+            Ok(bytes) => Config::parse(&bytes)
+                .map(|(config, _)| config)
+                .ok_or_else(unusable),
+            // `serve` leaves one of these next to every file it has replaced.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && !["agent.bad.json", "agent.v1.json"]
+                        .iter()
+                        .any(|left| path.with_file_name(left).exists()) =>
+            {
+                Ok(Config::default())
+            }
+            Err(_) => Err(unusable()),
+        }
     }
 
     pub fn first(&self) -> &Entry {
@@ -207,6 +237,28 @@ pub fn write_private(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_strict_read_means_default_only_for_a_file_that_never_existed() {
+        let dir = std::env::temp_dir().join(format!("iosrc-read-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent.json");
+        assert_eq!(Config::read(&path).unwrap(), Config::default());
+        std::fs::write(&path, r#"{"mode":"auto"}"#).unwrap();
+        assert_eq!(Config::read(&path).unwrap().first().mode, Mode::Auto);
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(Config::read(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+        for left in ["agent.bad.json", "agent.v1.json"] {
+            std::fs::write(dir.join(left), "{}").unwrap();
+            assert!(Config::read(&path).is_err(), "{left}");
+            std::fs::remove_file(dir.join(left)).unwrap();
+        }
+        // Unreadable.
+        std::fs::create_dir(&path).unwrap();
+        assert!(Config::read(&path).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn missing_fields_default_unknown_are_ignored_and_the_file_is_private() {

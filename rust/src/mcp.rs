@@ -239,7 +239,9 @@ impl Server {
     /// what it got. Being signed out matters more than which iPhone is meant.
     async fn pick(&self, on: On) -> anyhow::Result<Arc<Phone>> {
         self.gate().await?;
-        self.phones.get(on.device.as_deref())
+        let phone = self.phones.get(on.device.as_deref())?;
+        self.phones.listed_by_app(phone.id()).await?;
+        Ok(phone)
     }
 
     /// For tools that only read.
@@ -312,7 +314,7 @@ impl Server {
     async fn list_devices(&self) -> Reply {
         let result = async {
             self.gate().await?;
-            Ok(self.phones.list().await)
+            self.phones.list().await
         }
         .await;
         self.json(result)

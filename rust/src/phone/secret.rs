@@ -39,8 +39,10 @@ impl Phone {
             Some(body) => ("POST", body.to_string()),
             None => ("GET", String::new()),
         };
+        // What types is only called holding the iPhone's lock: the app must not take it again.
         let request = format!(
             "{method} {route} HTTP/1.1\r\nHost: {host}\r\nCookie: iosrc_auth={}\r\n\
+             x-ares-actor: ai\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n{body}",
             key.trim(),
@@ -80,7 +82,7 @@ impl Phone {
 
     pub async fn type_secret(&self, name: &str) -> anyhow::Result<()> {
         // A 1.x app ignores `device` and would type on its own iPhone.
-        if Config::load(&self.config_path).devices.len() > 1 {
+        if Config::read(&self.config_path)?.devices.len() > 1 {
             let status = self.ask_app("/api/status", None, LIST_WITHIN).await?;
             let knows = |devices: &Vec<Value>| devices.iter().any(|d| d["id"] == self.id.as_str());
             if !status["devices"].as_array().is_some_and(knows) {

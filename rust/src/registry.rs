@@ -85,7 +85,11 @@ impl Registry {
             (Some(_), None) => std::fs::rename(&path, path.with_file_name("agent.bad.json"))
                 .context("cannot set the broken settings aside")?,
             (Some(old), Some((_, true))) => {
-                config::write_private(&path.with_file_name("agent.v1.json"), old)?;
+                // The first one stands: after going back to 1.x it is the older, fuller one.
+                let backup = path.with_file_name("agent.v1.json");
+                if !backup.exists() {
+                    config::write_private(&backup, old)?;
+                }
             }
             _ => {}
         }
@@ -294,6 +298,27 @@ mod tests {
             let again = Registry::open(dir.file("agent.json")).unwrap();
             assert_eq!(again.list(), [entry]);
         }
+    }
+
+    // Back to 1.x and forward again: the first backup is the one worth keeping.
+    #[test]
+    fn an_existing_1x_backup_is_never_overwritten() {
+        let dir = Dir::new();
+        dir.open(r#"{"mode":"auto","host":"first","udid":"A"}"#);
+        dir.open(r#"{"mode":"auto","host":"second","udid":"A"}"#);
+        let kept = std::fs::read_to_string(dir.file("agent.v1.json")).unwrap();
+        assert!(kept.contains("first"), "{kept}");
+    }
+
+    // 1.x over USB used whichever iPhone was cabled, whatever UDID it had stored.
+    #[test]
+    fn a_1x_usb_iphone_is_left_unassigned() {
+        let dir = Dir::new();
+        let usb = dir.open(r#"{"mode":"usb","udid":"0000-A","name":"Ana"}"#);
+        assert_eq!(usb.list()[0].udid, None);
+        let dir = Dir::new();
+        let auto = dir.open(r#"{"mode":"auto","host":"h","udid":"0000-A"}"#);
+        assert_eq!(auto.list()[0].udid.as_deref(), Some("0000-A"));
     }
 
     #[test]

@@ -33,6 +33,11 @@ pub(crate) struct Status {
 }
 
 impl Status {
+    /// A 2.0 app: it says which iPhones it has.
+    pub(crate) fn lists(&self) -> bool {
+        self.devices.is_some()
+    }
+
     /// The iPhone `id`. `alone` says it is the only one registered here: only
     /// then is the iPhone of a 1.x app known to be it.
     pub(crate) fn of(&self, id: &str, alone: bool) -> Option<&Seen> {

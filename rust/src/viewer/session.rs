@@ -181,6 +181,11 @@ impl Hub {
         &self.kept.pasteboard
     }
 
+    /// Whether any page has the video open.
+    pub fn watched(&self) -> bool {
+        self.lock().iter().any(|sub| !sub.queue.is_closed())
+    }
+
     /// How long nobody has been watching; zero while someone is, `None` if nobody ever did.
     pub fn unwatched(&self, now: Instant) -> Option<Duration> {
         let mut subscribers = self.lock();

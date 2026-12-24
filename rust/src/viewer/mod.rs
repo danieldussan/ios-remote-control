@@ -224,6 +224,45 @@ mod tests {
         assert!(sender.is_closed());
     }
 
+    #[tokio::test]
+    async fn a_page_that_goes_away_holds_nothing_down() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let front = Front::bind(0).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("iosrc-page-{}", Uuid::new_v4()));
+        let mut viewer = front.open(ID, "replay", session::Kept::locked(dir.clone(), ID));
+        let person = viewer.hub.person().clone();
+        let cookie = format!("iosrc={}", viewer.token);
+        tokio::spawn(async move {
+            while let Some(request) = viewer.commands.recv().await {
+                let _ = request.done.send(());
+            }
+        });
+        let mut page = tokio::net::TcpStream::connect(("127.0.0.1", front.port))
+            .await
+            .unwrap();
+        let watch = format!("GET /stream.bin HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\n\r\n");
+        page.write_all(watch.as_bytes()).await.unwrap();
+        assert!(page.read(&mut [0; 64]).await.unwrap() > 0);
+        let headers = vec![
+            ("Cookie", cookie),
+            ("Content-Type", "application/json".into()),
+        ];
+        let body = r#"{"type":"contact","x":1,"y":2}"#;
+        let pressed = call(front.port, "POST", "/touch".into(), headers, body).await;
+        assert_eq!(pressed.0, 204);
+        assert!(person.held_down());
+        drop(page);
+        let gone = async {
+            while person.held_down() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), gone)
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The Python MCP posts its JSON without saying so. A browser always says
     /// where it comes from, and then the type is what stops another local page.
     #[tokio::test]

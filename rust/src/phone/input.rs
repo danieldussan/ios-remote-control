@@ -87,7 +87,7 @@ impl Phone {
     async fn gesture(&self) -> anyhow::Result<Gesture<'_>> {
         let turn = self.gesture.lock().await;
         let key_path = self.config_path.with_file_name("access.key");
-        let alone = Config::load(&self.config_path).devices.len() == 1;
+        let alone = Config::read(&self.config_path)?.devices.len() == 1;
         if let Some(viewer) = Viewer::find(&self.agent_url, &key_path, &self.id, alone).await {
             return Ok(Gesture {
                 route: Route::Viewer(viewer),

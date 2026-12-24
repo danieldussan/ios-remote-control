@@ -17,7 +17,10 @@
 - The top-level `mode/host/port/udid/name` mirror `devices[0]` on every save, for 1.x readers. When `devices` exists they are ignored on load.
 - Migration: no `devices` → one entry built from the top-level fields, with a new id, saved once at `serve` start. The previous file is kept as `agent.v1.json`.
 - A file that exists but does not parse is renamed to `agent.bad.json` before the defaults are written.
+- An existing `agent.v1.json` is never overwritten.
+- A 1.x file in `usb` mode is read without its `udid` (unassigned): 1.x used whichever iPhone was cabled.
 - Only `serve` writes. The MCP only reads; with a file not migrated yet it uses the id `default`.
+- The MCP takes the defaults only for a file that never existed. Broken, unreadable or gone (it saw it before, or `agent.v1.json`/`agent.bad.json` is there) is an error. It also refuses an id that a running 2.0 app does not list.
 
 ## 2. State: `GET /api/status` and every `/ws` message
 This is `rust/tests/golden/status.json`; both sides test against it.
@@ -56,7 +59,9 @@ Same auth and origin rules. All writes are `open_only`.
 | `POST /api/devices/{id}/activate` and `/restart` | → `{ "ok": true }` |
 | `POST /api/secret/type` | `{ "name", "device"? }`; `device` is required with several |
 
-Errors are `{ "detail", "code" }`: `unknown_device` 404, `limit` 409, `duplicate` 409, `bad_name` 400 (name: 1 to 64 characters), `device_required` 400, `person_control` 409.
+`POST /api/secret/type`: the header `x-ares-actor: ai` says the caller holds the iPhone's lock. Without it the agent takes the lock until the value is typed, or answers `ai_busy`. `take` while the approval waits withdraws the request (`person_control`).
+
+Errors are `{ "detail", "code" }`: `unknown_device` 404, `limit` 409, `duplicate` 409, `bad_name` 400 (name: 1 to 64 characters), `device_required` 400, `person_control` 409, `ai_busy` 423.
 Removed: `/api/connection`, `/api/pair-network`, `/api/activate`, `/api/restart` (only the panel used them, and it ships inside the agent).
 
 ## 4. Viewer (port 8766)
@@ -67,7 +72,7 @@ Removed: `/api/connection`, `/api/pair-network`, `/api/activate`, `/api/restart`
 - `GET /d/{id}/info` → `{ "link", "busy" }`.
 
 ## 5. Lock (folder `locks/` next to `agent.json`)
-- `<id>.lock`: whoever holds the exclusive OS lock acts. AI: from its first action until 30 s after its last, or process exit; never released during an action. Person (held by the agent): until 5 s after the last input.
+- `<id>.lock`: whoever holds the exclusive OS lock acts. AI: from its first action until 30 s after its last, or process exit; never released during an action. Person (held by the agent): until 5 s after the last input. The 5 s do not start while a contact or key is down, until the last video viewer disconnects or 60 s pass without input.
 - `<id>.person`: unix milliseconds. While in the future, an AI must release and refuse. Written by `take` (now + 60 s), renewed by later input.
 - An AI waits up to 3 s for the lock before failing.
 

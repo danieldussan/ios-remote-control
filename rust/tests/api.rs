@@ -26,7 +26,12 @@ use ios_viewer::{
     viewer::session::{Command, Request},
 };
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, sync::mpsc, task::JoinHandle, time::sleep};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::mpsc,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
 
 const KEY: &str = "the-access-key";
 
@@ -404,6 +409,14 @@ fn type_on(app: &App, name: &str, device: &str) -> JoinHandle<(u16, String)> {
 }
 
 fn post_typing(app: &App, body: Value) -> JoinHandle<(u16, String)> {
+    post_typing_with(app, body, None)
+}
+
+fn post_typing_with(
+    app: &App,
+    body: Value,
+    actor: Option<&'static str>,
+) -> JoinHandle<(u16, String)> {
     let url = format!("{}/api/secret/type", app.base);
     let body = body.to_string();
     tokio::task::spawn_blocking(move || {
@@ -412,11 +425,13 @@ fn post_typing(app: &App, body: Value) -> JoinHandle<(u16, String)> {
             .http_status_as_error(false)
             .build()
             .into();
-        let mut reply = agent
+        let mut request = agent
             .post(url)
-            .header("Cookie", format!("iosrc_auth={KEY}"))
-            .send(body)
-            .unwrap();
+            .header("Cookie", format!("iosrc_auth={KEY}"));
+        if let Some(actor) = actor {
+            request = request.header("x-ares-actor", actor);
+        }
+        let mut reply = request.send(body).unwrap();
         let text = reply.body_mut().read_to_string().unwrap();
         (reply.status().as_u16(), text)
     })
@@ -484,7 +499,9 @@ async fn typing_needs_the_owner_to_allow_it() {
 
     let asked = typing(&app, "PIN");
     let id = until_pending(&app, true).await.unwrap();
-    assert_eq!(type_now(&app, "PIN").await, said(409, "busy"));
+    assert_eq!(type_now(&app, "PIN").await, said(423, "ai_busy"));
+    let second = typing_as_ai(&app, "PIN").await.unwrap();
+    assert_eq!(code(&second), said(409, "busy"));
     app.approvals.decide(&id, false);
     assert_eq!(code(&asked.await.unwrap()), said(403, "denied"));
 
@@ -598,8 +615,10 @@ async fn a_value_is_never_given_back() {
     }
     seen.push(serde_json::to_string(&app.shared.snapshot()).unwrap());
     seen.extend(app.shared.logs());
-    for file in std::fs::read_dir(&app.dir).unwrap() {
-        seen.push(String::from_utf8_lossy(&std::fs::read(file.unwrap().path()).unwrap()).into());
+    let files = std::fs::read_dir(&app.dir).unwrap();
+    // `locks/` holds no values.
+    for file in files.map(|f| f.unwrap().path()).filter(|p| p.is_file()) {
+        seen.push(String::from_utf8_lossy(&std::fs::read(file).unwrap()).into());
     }
     for text in seen {
         assert!(!text.contains("hunter2"), "{text}");
@@ -663,12 +682,73 @@ async fn the_phone_of_the_mcp_server_lists_and_types_through_the_app() {
     assert_eq!(error, "el iPhone no está conectado");
     let typed = typist(&app, true);
     app.approvals.set_bypass(true);
+    // As the MCP server does around the call.
+    let _held = take_lock(&app).unwrap();
     phone.type_secret("PIN").await.unwrap();
     assert_eq!(*typed.lock().unwrap(), ["1234"]);
 
     let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9", "a1b2c3d4");
     let error = closed.secret_names().await.unwrap_err().to_string();
     assert!(error.starts_with("abre la app Ares Connect"), "{error}");
+}
+
+fn take_lock(app: &App) -> Option<turn::Turn> {
+    turn::Turn::try_take(&turn::dir(&app.dir.join("agent.json")), "a1b2c3d4").unwrap()
+}
+
+/// As a 2.0 MCP asks: it says it already holds the iPhone's lock.
+fn typing_as_ai(app: &App, name: &str) -> JoinHandle<(u16, String)> {
+    post_typing_with(app, json!({ "name": name }), Some("ai"))
+}
+
+// A 1.x MCP holds no lock: it must not type into what another AI is doing.
+#[tokio::test]
+async fn a_caller_without_the_lock_gets_it_or_is_refused() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+
+    let other = take_lock(&app).unwrap();
+    assert_eq!(type_now(&app, "PIN").await, said(423, "ai_busy"));
+    assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+    drop(other);
+
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    assert!(take_lock(&app).is_none(), "the agent holds it meanwhile");
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
+    assert!(take_lock(&app).is_some());
+    assert_eq!(*typed.lock().unwrap(), ["1234"]);
+}
+
+#[tokio::test]
+async fn taking_control_withdraws_a_secret_that_waits() {
+    for ai in [true, false] {
+        let app = app().await;
+        active(&app);
+        save(&app, "PIN", "1234").await;
+        let typed = typist(&app, true);
+        // The 2.0 MCP holds the lock until its call answers.
+        let held = ai.then(|| take_lock(&app).unwrap());
+        let asked = match ai {
+            true => typing_as_ai(&app, "PIN"),
+            false => typing(&app, "PIN"),
+        };
+        until_pending(&app, true).await;
+        let person = app.device.kept.person().clone();
+        let taken = tokio::spawn(async move { person.take().await });
+        let answer = timeout(Duration::from_secs(5), asked).await;
+        assert_eq!(code(&answer.unwrap().unwrap()), said(409, "person_control"));
+        assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+        drop(held);
+        assert!(taken.await.unwrap());
+        // In control: nothing is even asked.
+        assert_eq!(type_now(&app, "PIN").await, said(409, "person_control"));
+        assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+        assert!(typed.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

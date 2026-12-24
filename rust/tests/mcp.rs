@@ -250,6 +250,13 @@ fn cancelling_type_secret_closes_the_connection_to_the_app() {
     std::fs::write(server.home.join("access.key"), "key").unwrap();
     server.send(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
         "params": {"name": "type_secret", "arguments": {"name": "PIN"}}}));
+    // First it asks which iPhones the app has: a 1.x answer.
+    let (mut status, _) = app.accept().unwrap();
+    assert!(status.read(&mut [0; 1024]).unwrap() > 0);
+    status
+        .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"stage\":\"streaming\"}")
+        .unwrap();
+    drop(status);
     let (mut request, _) = app.accept().unwrap();
     request
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -284,6 +291,19 @@ fn with_several_iphones_none_is_guessed() {
     let (failed, text) = server.call("list_apps", json!({"device": "ANA"}));
     assert!(failed && text.contains("varios iPhone se llaman"), "{text}");
     assert!(!text.contains("bbbbbbbb"), "{text}");
+}
+
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn an_iphone_the_app_does_not_list_is_refused() {
+    let app = FakeApp::start();
+    let (mut server, _) = Server::with_agent(true, &app.url);
+    std::fs::write(server.home.join("access.key"), "key").unwrap();
+    let config = json!({"devices":[{"id":"dddddddd","udid":"test-udid"}]});
+    std::fs::write(server.home.join("agent.json"), config.to_string()).unwrap();
+    let (failed, text) = server.call("press_button", json!({"button": "home"}));
+    assert!(failed && text.contains("la app no tiene"), "{text}");
+    assert!(app.posts().is_empty());
 }
 
 #[cfg_attr(not(debug_assertions), ignore)]

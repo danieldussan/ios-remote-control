@@ -6,7 +6,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use tokio::time::{Duration, Instant, sleep, sleep_until};
+use tokio::{
+    sync::watch,
+    time::{Duration, Instant, sleep, sleep_until},
+};
 
 use super::{RETRY, Turn, now_ms, set_person};
 
@@ -15,6 +18,19 @@ const HOLD: Duration = Duration::from_secs(5);
 const CONTROL: Duration = Duration::from_secs(60);
 const RENEW_UNDER: Duration = Duration::from_secs(30);
 const TAKE_WAIT: Duration = Duration::from_secs(10);
+/// How long something stays down without news before it is taken for lost.
+const HELD_CAP: Duration = Duration::from_secs(60);
+
+/// Someone else holds the iPhone.
+#[derive(Debug)]
+pub struct Held;
+
+/// What an input leaves held down (`true`) or lets go.
+#[derive(Debug, Clone, Copy)]
+pub enum Press {
+    Contact(bool),
+    Keys(bool),
+}
 
 #[derive(Default)]
 struct State {
@@ -22,20 +38,41 @@ struct State {
     held: Option<(Turn, Instant)>,
     /// What `take` wrote, so that input does not read the disk. 0: nobody.
     control_until: u64,
+    contact: bool,
+    keys: bool,
+    /// Of the last input.
+    last: Option<Instant>,
 }
 
-#[derive(Default)]
+impl State {
+    fn down(&self) -> bool {
+        self.contact || self.keys
+    }
+}
+
 pub struct Person {
     /// `None`: no locks, anyone may act.
     place: Option<(PathBuf, String)>,
     state: Mutex<State>,
+    /// Moves on at every `take`.
+    taken: watch::Sender<()>,
+}
+
+impl Default for Person {
+    fn default() -> Person {
+        Person {
+            place: None,
+            state: Mutex::default(),
+            taken: watch::Sender::new(()),
+        }
+    }
 }
 
 impl Person {
     pub fn new(dir: PathBuf, id: &str) -> Person {
         Person {
             place: Some((dir, id.into())),
-            state: Mutex::default(),
+            ..Person::default()
         }
     }
 
@@ -78,11 +115,17 @@ impl Person {
     }
 
     /// Input of a person: `false` while an AI holds the iPhone.
-    pub fn act(self: &Arc<Self>) -> bool {
+    pub fn act(self: &Arc<Self>, press: Option<Press>) -> bool {
         let mut state = self.state();
         if !self.hold(&mut state) {
             return false;
         }
+        match press {
+            Some(Press::Contact(down)) => state.contact = down,
+            Some(Press::Keys(down)) => state.keys = down,
+            None => {}
+        }
+        state.last = Some(Instant::now());
         let now = now_ms();
         if state.control_until > now && state.control_until - now < RENEW_UNDER.as_millis() as u64 {
             self.write_control(&mut state);
@@ -95,6 +138,7 @@ impl Person {
         if !self.write_control(&mut self.state()) {
             return false;
         }
+        self.taken.send_replace(());
         let end = Instant::now() + TAKE_WAIT;
         loop {
             if self.hold(&mut self.state()) {
@@ -104,6 +148,33 @@ impl Person {
                 return false;
             }
             sleep(RETRY).await;
+        }
+    }
+
+    /// Told when a person takes control from now on.
+    pub fn taking(&self) -> watch::Receiver<()> {
+        self.taken.subscribe()
+    }
+
+    /// Whoever was pressing is gone: what was down no longer keeps the lock.
+    pub fn disconnected(&self) {
+        let mut state = self.state();
+        (state.contact, state.keys) = (false, false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held_down(&self) -> bool {
+        self.state().down()
+    }
+
+    /// The lock for one action of a caller that holds none; `None` where there are no locks.
+    pub fn turn(&self) -> Result<Option<Turn>, Held> {
+        let Some((dir, id)) = &self.place else {
+            return Ok(None);
+        };
+        match Turn::try_take(dir, id) {
+            Ok(Some(turn)) => Ok(Some(turn)),
+            _ => Err(Held),
         }
     }
 
@@ -129,6 +200,17 @@ async fn release(person: Arc<Person>, mut until: Instant) {
     loop {
         sleep_until(until).await;
         let mut state = person.state();
+        // The 5 s only start once nothing is down.
+        if state.down() {
+            let end = Instant::now() + HOLD;
+            if state.last.is_some_and(|last| last.elapsed() < HELD_CAP)
+                && let Some((_, later)) = &mut state.held
+            {
+                (*later, until) = (end, end);
+                continue;
+            }
+            (state.contact, state.keys) = (false, false);
+        }
         match &state.held {
             Some((_, later)) if *later > Instant::now() => until = *later,
             _ => {
@@ -144,19 +226,51 @@ mod tests {
     use super::*;
     use crate::turn::person_until;
 
+    fn free(dir: &std::path::Path) -> bool {
+        Turn::try_take(dir, "a1b2c3d4").unwrap().is_some()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_5_seconds_start_once_nothing_is_held_down() {
+        let dir = std::env::temp_dir().join(format!("iosrc-person-{}", uuid::Uuid::new_v4()));
+        let person = Arc::new(Person::new(dir.clone(), "a1b2c3d4"));
+        for (down, up) in [
+            (Press::Contact(true), Press::Contact(false)),
+            (Press::Keys(true), Press::Keys(false)),
+        ] {
+            assert!(person.act(Some(down)));
+            sleep(Duration::from_secs(30)).await;
+            assert!(!free(&dir), "{down:?} is still held");
+            assert!(person.act(Some(up)));
+            sleep(Duration::from_millis(4900)).await;
+            assert!(!free(&dir));
+            sleep(Duration::from_millis(200)).await;
+            assert!(free(&dir));
+        }
+        // Its release never came: the page went away, or nothing for too long.
+        assert!(person.act(Some(Press::Contact(true))));
+        person.disconnected();
+        sleep(Duration::from_secs(6)).await;
+        assert!(free(&dir));
+        assert!(person.act(Some(Press::Keys(true))));
+        sleep(Duration::from_secs(70)).await;
+        assert!(free(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn input_renews_control_only_when_under_30_seconds_are_left() {
         let dir = std::env::temp_dir().join(format!("iosrc-person-{}", uuid::Uuid::new_v4()));
         let person = Arc::new(Person::new(dir.clone(), "a1b2c3d4"));
-        assert!(person.act());
+        assert!(person.act(None));
         assert_eq!(person_until(&dir, "a1b2c3d4"), 0, "only `take` starts it");
         assert!(person.take().await);
         person.state().control_until = now_ms() + 40_000;
         let written = person_until(&dir, "a1b2c3d4");
-        assert!(person.act());
+        assert!(person.act(None));
         assert_eq!(person_until(&dir, "a1b2c3d4"), written);
         person.state().control_until = now_ms() + 20_000;
-        assert!(person.act());
+        assert!(person.act(None));
         assert!(person_until(&dir, "a1b2c3d4") >= now_ms() + 59_000);
         std::fs::remove_dir_all(dir).unwrap();
     }
