@@ -1,9 +1,10 @@
-//! `ios-agent`: the MCP server, the panel's agent and the Developer Mode wizard.
+//! `ios-agent`: the MCP server, the panel's agent, the Developer Mode wizard and the account.
 
-use std::{sync::Arc, time::Duration};
+use std::{process::Stdio, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use ios_viewer::{
+    account::{Account, Settings, State},
     agent::{
         self,
         devmode::{Event, Usb, Wizard},
@@ -13,7 +14,7 @@ use ios_viewer::{
 };
 use rmcp::{ServiceExt, transport::stdio};
 
-const USAGE: &str = "uso: ios-agent serve [--port N] [--replay FILE] | mcp [--full-screenshots] | devmode [check|activate]";
+const USAGE: &str = "uso: ios-agent serve [--port N] [--replay FILE] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
 
 fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
     let mut options = agent::Options {
@@ -40,6 +41,37 @@ async fn mcp(full_screenshots: bool) -> anyhow::Result<()> {
     service.waiting().await?;
     // Lets an action in flight finish and stop its stream, without hanging on a dead link.
     let _ = tokio::time::timeout(Duration::from_secs(15), phone.close()).await;
+    Ok(())
+}
+
+fn open_browser(url: &str) {
+    let (program, args): (&str, &[&str]) = if cfg!(target_os = "windows") {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    // The address is printed too, so a failure here is not one.
+    let _ = std::process::Command::new(program)
+        .args(args)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+async fn login(account: Account) -> anyhow::Result<()> {
+    let pending = account.login().await?;
+    println!("Abre esta dirección para iniciar sesión:\n{}", pending.url);
+    open_browser(&pending.url);
+    let status = pending.wait().await?;
+    if status.state == State::SignedOut {
+        println!("Inicio de sesión cancelado.");
+        return Ok(());
+    }
+    println!("{}", serde_json::to_string(&status)?);
     Ok(())
 }
 
@@ -72,6 +104,15 @@ async fn main() -> anyhow::Result<()> {
         ["mcp", "--full-screenshots"] => mcp(true).await?,
         ["devmode"] | ["devmode", "check"] => drop(wizard.check(print).await),
         ["devmode", "activate"] => drop(wizard.activate(print).await),
+        ["login"] => login(Account::new(Settings::from_env())).await?,
+        ["logout"] => {
+            Account::new(Settings::from_env()).logout().await;
+            println!("Sesión cerrada.");
+        }
+        ["account"] => {
+            let status = Account::new(Settings::from_env()).check().await;
+            println!("{}", serde_json::to_string(&status)?);
+        }
         _ => bail!(USAGE),
     }
     Ok(())
