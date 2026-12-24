@@ -272,7 +272,7 @@
       }
     },
     {
-      "description": "Mete apps (por nombre) en una carpeta; la crea en `page` si no existe. No hace falta arrastrar.\n\nEscribir compacta los huecos entre iconos; con el extra \"ocr\" se anotan antes y se rehacen\narrastrando. Recorre las paginas, asi que tarda un rato. Lee la respuesta: dice que no pudo rehacer.\n",
+      "description": "Mete apps (por nombre) en una carpeta; la crea en `page` si no existe. No hace falta arrastrar.\n\nEscribir compacta los huecos entre iconos; con IOSRC_RESTORE_GAPS=1 se anotan antes y se rehacen\narrastrando. Recorre las paginas, asi que tarda un rato. Lee la respuesta: dice que no pudo rehacer.\n",
       "inputSchema": {
         "properties": {
           "folder": {
