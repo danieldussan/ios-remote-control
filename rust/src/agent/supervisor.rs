@@ -316,13 +316,13 @@ impl<B: Backend> Supervisor<B> {
                         }
                     }
                 };
-                let ended = session::live(
+                let ended = Box::pin(session::live(
                     &mut connected,
                     &viewer.hub,
                     &mut viewer.commands,
                     held,
                     &mut stopped,
-                )
+                ))
                 .await?;
                 if ended == Ended::Stopped {
                     return anyhow::Ok(());
@@ -415,6 +415,19 @@ mod tests {
         agent::devmode::tests::{Answer, Script},
         device::lockdown::DeviceError,
     };
+
+    /// Windows gives a thread 1 MiB, and a future is built on the stack before it is boxed.
+    /// This one reached 519 KB and overflowed there: box the large operation where it is called.
+    #[test]
+    fn the_connection_flow_stays_small() {
+        let supervisor = Supervisor::new(super::super::devmode::Usb, Arc::default(), "x".into());
+        let (stop, _) = watch::channel(false);
+        let (target, info) = (Target::Usb { udid: None }, DeviceInfo::default());
+        let mut held = Held::default();
+        let flow = supervisor.stream(&target, &info, "usb", pending(), &stop, &mut held);
+        let bytes = std::mem::size_of_val(&flow);
+        assert!(bytes < 64 * 1024, "{bytes} bytes");
+    }
 
     fn status(state: account::State) -> Status {
         Status {

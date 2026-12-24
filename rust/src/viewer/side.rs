@@ -35,9 +35,9 @@ impl Ask {
 async fn answer(device: &mut Device, ask: Ask) -> anyhow::Result<()> {
     // A failed send only means the page gave up waiting.
     match ask {
-        Ask::Screenshot(reply) => drop(reply.send(device.screenshot().await?)),
-        Ask::Copied(reply) => drop(reply.send(device.copied_text().await?)),
-        Ask::Language(reply) => drop(reply.send(device.language().await?)),
+        Ask::Screenshot(reply) => drop(reply.send(Box::pin(device.screenshot()).await?)),
+        Ask::Copied(reply) => drop(reply.send(Box::pin(device.copied_text()).await?)),
+        Ask::Language(reply) => drop(reply.send(Box::pin(device.language()).await?)),
     }
     Ok(())
 }

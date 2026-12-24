@@ -83,7 +83,11 @@ async fn install(device: &mut Device, dir: &Path) -> anyhow::Result<()> {
     let tunnel = &mut device.tunnel;
     timeout(
         INSTALL_TIMEOUT,
-        install_ddi(&mut tunnel.adapter, &mut tunnel.handshake, &assets),
+        Box::pin(install_ddi(
+            &mut tunnel.adapter,
+            &mut tunnel.handshake,
+            &assets,
+        )),
     )
     .await
     .context("developer image install: timed out")?
@@ -101,7 +105,7 @@ pub async fn ensure(
     let tunnel = &mut device.tunnel;
     let installed = timeout(
         CHECK_TIMEOUT,
-        installed_ddi(&mut tunnel.adapter, &mut tunnel.handshake),
+        Box::pin(installed_ddi(&mut tunnel.adapter, &mut tunnel.handshake)),
     )
     .await
     .context("developer image check: timed out")?

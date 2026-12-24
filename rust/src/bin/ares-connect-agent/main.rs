@@ -70,8 +70,23 @@ fn print(event: &Event) {
     println!("{} {phase} {device} {}", event.state.name(), event.detail);
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Windows gives the main thread 1 MiB against 8 MiB elsewhere, and the connection flow runs on
+/// it (never spawned: its futures are not `Send`). Reserved address space, not memory in use.
+const STACK: usize = 8 << 20;
+
+fn main() -> anyhow::Result<()> {
+    let thread = std::thread::Builder::new().stack_size(STACK).spawn(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(run())
+    })?;
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+async fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // Before anything reads the settings folder.

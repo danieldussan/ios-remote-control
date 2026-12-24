@@ -38,14 +38,16 @@ pub struct Device {
 }
 
 impl Device {
+    /// The futures of `idevice` are tens to hundreds of KB and every caller embeds them, so
+    /// each one is boxed here, where it is called.
     pub async fn connect(target: &Target) -> anyhow::Result<Device> {
         let tunnel = match target {
-            Target::Usb { udid } => tunnel::usb(udid.as_deref()).await?,
+            Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref())).await?,
             Target::Network { host, port, udid } => {
                 // pymobiledevice3 derives its identifier from the same hostname.
                 let hostname = pairing::hostname()?;
                 let pairing = pairing::load(udid, &hostname)?;
-                tunnel::network(host, *port, pairing, &hostname).await?
+                Box::pin(tunnel::network(host, *port, pairing, &hostname)).await?
             }
         };
         Ok(Device {
@@ -107,16 +109,20 @@ impl Device {
     }
 
     pub async fn start_stream(&mut self) -> anyhow::Result<Stream> {
-        Stream::start(
+        Box::pin(Stream::start(
             &mut self.tunnel.adapter,
             &mut self.tunnel.handshake,
             self.bitrate_cap,
-        )
+        ))
         .await
     }
 
     /// Events only land while a `Stream` is open.
     pub async fn input(&mut self) -> anyhow::Result<Input> {
-        Input::connect(&mut self.tunnel.adapter, &mut self.tunnel.handshake).await
+        Box::pin(Input::connect(
+            &mut self.tunnel.adapter,
+            &mut self.tunnel.handshake,
+        ))
+        .await
     }
 }
