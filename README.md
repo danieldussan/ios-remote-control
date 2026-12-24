@@ -10,7 +10,7 @@
 
 ## Qué es
 
-Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Incluye un servidor [MCP](docs/mcp.md) para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
+Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor [MCP](docs/mcp.md) para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 
@@ -67,6 +67,8 @@ Si el computador se queda sin conexión con el servicio, Ares Connect sigue func
 3. Toca, desliza y escribe en el visor. Pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo controlas.
 
 Sin cable: en **Conexión** elige *Red / Tailscale*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
+
+**Varios iPhone:** en **Conexión → Tus iPhone**, añade cada uno conectándolo por cable. Cada iPhone tiene su propia conexión.
 
 ## Secretos
 

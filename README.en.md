@@ -10,7 +10,7 @@
 
 ## What it is
 
-A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. It ships an [MCP server](docs/mcp.md) (guide in Spanish) so your AI can control the phone while you watch, and remote access from another device on your private network.
+A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an [MCP server](docs/mcp.md) (guide in Spanish) so your AI can control the phone while you watch, and remote access from another device on your private network.
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
@@ -67,6 +67,8 @@ If the computer cannot reach the service, Ares Connect keeps working for **72 ho
 3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it.
 
 Without a cable: in **Connection** choose *Network / Tailscale*, press **Pair over USB** (once), pick your iPhone and save.
+
+**Several iPhones:** in **Connection → Your iPhones**, add each one by plugging it in. Each iPhone has its own connection.
 
 ## Secrets
 
