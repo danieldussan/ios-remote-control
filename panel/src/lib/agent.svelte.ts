@@ -9,7 +9,9 @@ export type Snapshot = {
   mode?: string;
   viewer_port?: number;
   viewer_token?: string;
+  account?: Account;
 };
+export type Account = { state: string; grace_until?: number; contact_url?: string; local?: boolean };
 export type RemoteInfo = {
   tailscale: { dns_name: string; ip: string | null } | null;
   enabled: boolean;
@@ -85,23 +87,32 @@ class Agent {
 
 export const agent = new Agent();
 
+/** `message` is the agent's own text: show it only as technical detail. */
+export class ApiError extends Error {}
+
 async function j<T>(res: Response): Promise<T> {
   if (res.status === 401) agent.authRequired = true;
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.detail ?? res.statusText);
+  if (!res.ok) throw new ApiError(body.detail ?? res.statusText);
   return body as T;
 }
 
+const get = <T>(url: string) => fetch(url).then((r) => j<T>(r));
+const send = <T>(url: string, body?: unknown, method = 'POST') =>
+  fetch(url, { method, ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }).then((r) => j<T>(r));
+
 export const api = {
-  connection: () => fetch('/api/connection').then((r) => j<Connection>(r)),
-  setConnection: (c: { mode: string; host?: string | null; port?: number }) =>
-    fetch('/api/connection', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c) }).then((r) => j<Connection>(r)),
-  peers: () => fetch('/api/tailscale/peers').then((r) => j<Peer[]>(r)),
-  pair: (host: string | null, port: number) =>
-    fetch('/api/pair-network', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host, port }) }).then((r) => j<Connection>(r)),
-  remote: () => fetch('/api/remote').then((r) => j<RemoteInfo>(r)),
-  enableRemote: () => fetch('/api/remote/enable', { method: 'POST' }).then((r) => j<RemoteInfo>(r)),
-  disableRemote: () => fetch('/api/remote/disable', { method: 'POST' }).then((r) => j<RemoteInfo>(r)),
-  activate: () => fetch('/api/activate', { method: 'POST' }),
-  restart: () => fetch('/api/restart', { method: 'POST' })
+  connection: () => get<Connection>('/api/connection'),
+  setConnection: (c: { mode: string; host?: string | null; port?: number }) => send<Connection>('/api/connection', c, 'PUT'),
+  peers: () => get<Peer[]>('/api/tailscale/peers'),
+  pair: (host: string | null, port: number) => send<Connection>('/api/pair-network', { host, port }),
+  remote: () => get<RemoteInfo>('/api/remote'),
+  enableRemote: () => send<RemoteInfo>('/api/remote/enable'),
+  disableRemote: () => send<RemoteInfo>('/api/remote/disable'),
+  activate: () => send<unknown>('/api/activate'),
+  restart: () => send<unknown>('/api/restart'),
+  account: () => get<Account>('/api/account'),
+  accountLogin: () => send<{ url: string }>('/api/account/login'),
+  accountLogout: () => send<Account>('/api/account/logout'),
+  accountCheck: () => send<Account>('/api/account/check')
 };
