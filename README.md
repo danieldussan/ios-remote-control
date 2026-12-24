@@ -68,6 +68,10 @@ Si el computador se queda sin conexión con el servicio, Ares Connect sigue func
 
 Sin cable: en **Conexión** elige *Red / Tailscale*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
 
+## Secretos
+
+En **Conexión → Secretos** puedes guardar códigos o claves que tu IA puede pedir que se escriban en el iPhone sin recibir su valor; tú lo apruebas en la app. No protege contra un programa malicioso que se ejecute con tu usuario: lee [cómo funciona y sus límites](docs/mcp.md#secretos).
+
 ## Acceso remoto
 
 En **Conexión → Acceso remoto** pulsa **Activar acceso remoto**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).

@@ -81,6 +81,37 @@ Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada
 | `launch_app` | Abre una app sin cerrar su estado |
 | `home_layout` | Lee las páginas y carpetas de la pantalla de inicio |
 | `move_to_folder` | Mete varias apps en una carpeta (la crea si no existe) sin arrastrar; guarda copia en `~/.config/ares-connect/` |
+| `list_secrets` | Nombres de tus secretos guardados (nunca los valores) |
+| `type_secret` | Pide escribir un secreto por su nombre en el campo seleccionado del iPhone |
+
+## Secretos
+
+Un secreto es un código o una clave que tu IA puede pedir que se escriba en el iPhone sin recibir su valor desde Ares Connect.
+
+**Guardarlo.** En la app, **Conexión → Secretos**: escribe un nombre (mayúsculas, números y guion bajo, por ejemplo `PIN_CODE`) y el valor (de 1 a 1024 bytes). Se guarda en el almacén de contraseñas del sistema y no se vuelve a mostrar; solo se puede reemplazar o eliminar. En Linux necesitas GNOME Keyring o KWallet desbloqueado. Se hace en el propio computador, no por acceso remoto.
+
+**Usarlo.** La app debe estar abierta y mostrando el iPhone. Pide, por ejemplo, "escribe `PIN_CODE` en ese campo". La app te muestra el nombre y tú pulsas **Permitir** o **Denegar**; sin respuesta en 55 segundos no se escribe nada. La aprobación vale para la primera vez de cada secreto en la sesión. Solo se puede aprobar en la ventana de la app: ni desde un navegador ni por el MCP. Si el MCP usa su propia sesión (app cerrada), no puede escribir secretos.
+
+Un valor de 1 a 64 dígitos se teclea tecla por tecla (sirve en el teclado de la pantalla de bloqueo). Cualquier otro se pega y después se vacía el portapapeles del iPhone.
+
+**Escribir sin preguntar.** Está desactivado de fábrica y solo tú puedes activarlo, en la app. Mientras esté activo, tu IA y cualquier programa de este equipo que use Ares Connect puede escribir cualquier secreto guardado sin preguntarte. **Sigue activo hasta que lo desactives**, aunque cierres la app o la sesión. La app muestra un aviso mientras tanto.
+
+### Qué no protege esto
+
+La aprobación detiene a un agente que usa las herramientas que le diste, incluso si un texto en pantalla lo engaña. No detiene un programa hecho para atacar que se ejecute con tu usuario en este equipo. Ese programa puede:
+
+1. **Leer el almacén de contraseñas directamente.** En Linux, cualquier programa de tu usuario puede pedirle los datos a un llavero desbloqueado; el Administrador de credenciales de Windows funciona igual. macOS te pregunta antes.
+2. **Arrancar su propio agente** y darle órdenes como lo hace la app.
+3. **Hacer clic por ti** con entradas simuladas (X11, Windows, o macOS con permiso de Accesibilidad).
+4. **Reemplazar o depurar la app**, abrir la depuración del WebView, ocupar el puerto 8765 antes de que la app arranque o leer su memoria donde el sistema lo permita. En Windows también puede duplicar el canal por el que la app habla con el agente.
+5. **Leer el valor en el iPhone.** Una vez aprobado, el agente elige dónde se escribe: en un campo visible, una captura lo muestra. Durante menos de un segundo, un texto pegado también está en el portapapeles del iPhone, donde podría tomarlo un programa con su propia conexión al iPhone o el portapapeles compartido de Apple.
+6. **Reemplazar o eliminar** un secreto con la clave de acceso. Así no obtiene el valor, y la aprobación se anula.
+7. **Aprovechar un almacén sin cifrar**: un llavero de GNOME con contraseña vacía guarda el texto plano en disco. La app no puede detectarlo.
+8. Si el proceso se cierra a la fuerza en mitad de un pegado, nadie vacía el portapapeles.
+
+Además, con **Escribir sin preguntar** activo, cualquier programa que tenga la clave de acceso puede escribir cualquier secreto, y como la opción se recuerda en el almacén del sistema, un programa de tu usuario podría activarla escribiendo allí. Una barrera real contra los puntos 1 y 2 requiere una contraseña maestra, un usuario de sistema aparte o una confirmación por hardware. Guarda solo lo que aceptes en estas condiciones.
+
+En macOS, el sistema vuelve a pedir acceso al llavero después de cada actualización. Los secretos no se han probado en Windows ni en macOS.
 
 ## Ver lo que hace la IA
 
@@ -113,6 +144,6 @@ El MCP usa la que tengas elegida en la app: **Automático**, **USB** o **Red / T
 
 - Una persona lo ha probado solo en Linux; Windows y macOS sin probar.
 - La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
-- No puede desbloquear el iPhone ni usar Face ID.
+- No usa Face ID. Para desbloquear con código, tiene que estar guardado como [secreto](#secretos) y aprobado por ti (o con **Escribir sin preguntar** activo).
 - No gira la pantalla; en horizontal está sin probar.
 - iOS no guarda los huecos entre iconos al escribir la pantalla de inicio. `move_to_folder` puede rehacerlos arrastrando, comparando capturas (sin OCR y sin gastar IA), pero viene **desactivado**: se activa con la variable `IOSRC_RESTORE_GAPS=1` en el servidor MCP. La detección solo se ha probado en un iPhone, por USB, y omite las páginas con widgets. La respuesta avisa de lo que no pudo rehacer.
