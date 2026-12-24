@@ -3,15 +3,15 @@
 - [x] Owner: OK for the spike's live steps
 - [x] Contract commit (`rust/tests/golden/status.json`)
 - [x] 01 spike, decision written in `spike.md`
-- [ ] 02a core: config, USB by UDID, lock
-- [ ] 02b sessions: thread per iPhone, video on demand, one viewer server
-- [ ] 02c API and secrets
-- [ ] 02d MCP
+- [x] 02a core: config, USB by UDID, lock
+- [x] 02b sessions: thread per iPhone, video on demand, one viewer server
+- [x] 02c API and secrets
+- [x] 02d MCP
 - [ ] 02e automatic unlock (spec 12): task file pending; needs a live check of how to detect a locked iPhone and reach the keypad
-- [ ] 03a panel
-- [ ] 03b viewer page and docs
-- [ ] Merge, QA with `serve --replay FILE --devices 3` (wide, 390 px, light, dark)
-- [ ] Blind review (lenses in `plan.md`)
+- [x] 03a panel
+- [x] 03b viewer page and docs
+- [x] Merge, QA with `serve --replay FILE --devices 3` (wide, 390 px, light, dark)
+- [x] Blind review (lenses in `plan.md`)
 - [ ] Live check (below)
 - [ ] Version 2.0.0 (`rust/`, `panel/`, `desktop/src-tauri/`), release notes: update a standalone MCP
 
@@ -27,3 +27,4 @@
 
 ## Log
 - 2026-12-24: plan written. Baseline gates pass on 2d6cfa4.
+- 2026-12-24: review and QA findings fixed; gates pass and desktop release builds at 619af82. Pending: live check, 02e, version.
