@@ -1,11 +1,11 @@
 # Status: ares-secrets
 
 - [x] Owner answers Q1 to Q3 in plan.md (defaults apply otherwise)
-- [ ] 01 phone typing
-- [ ] 02 key store and approvals
-- [ ] 02b API and MCP tools
-- [ ] 03 panel UI
-- [ ] 03b desktop bridge and user docs
+- [x] 01 phone typing
+- [x] 02 key store and approvals
+- [x] 02b API and MCP tools
+- [x] 03 panel UI
+- [x] 03b desktop bridge and user docs
 - [ ] Integration: `serve --replay` started by the desktop app
 - [ ] Blind review with security.md (high risk)
 - [ ] Live check in plan.md (real iPhone, owner present)
