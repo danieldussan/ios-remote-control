@@ -14,7 +14,8 @@ die() { echo "$*" >&2; exit 1; }
 app_agent() {
   local f
   for f in "$HOME/.local/lib/ares-connect/ares-connect-agent" /usr/local/lib/ares-connect/ares-connect-agent \
-    /usr/bin/ares-connect-agent "/Applications/Ares Connect.app/Contents/MacOS/ares-connect-agent"; do
+    /usr/bin/ares-connect-agent "/Applications/Ares Connect.app/Contents/MacOS/ares-connect-agent" \
+    "$HOME/Applications/Ares Connect.app/Contents/MacOS/ares-connect-agent"; do
     if [ -x "$f" ]; then echo "$f"; return; fi
   done
   return 1

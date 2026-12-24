@@ -44,5 +44,10 @@ jobs:
         run: bun test ./scripts
       - name: Instalador de Linux
         run: scripts/test-install-linux.sh
+      - name: Instalador de macOS
+        run: scripts/test-install-macos.sh
+      - name: Instalador de Windows (solo sintaxis)
+        shell: pwsh
+        run: '[scriptblock]::Create((Get-Content -Raw scripts/install-windows.ps1)) | Out-Null'
       - name: Instalador del MCP
         run: bash -n scripts/*.sh && scripts/test-install-mcp.sh
