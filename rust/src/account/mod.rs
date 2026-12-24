@@ -62,6 +62,8 @@ enum Heard {
 #[derive(Default)]
 struct Memory {
     heard: Heard,
+    /// What the file said the last time it could be read.
+    last: Option<Status>,
     /// The sign-in waiting for the browser.
     pending: Option<u64>,
 }
@@ -101,23 +103,36 @@ impl Account {
         self.0.memory.lock().unwrap()
     }
 
+    fn load(&self) -> std::io::Result<Data> {
+        store::load(&self.settings().path)
+    }
+
     fn signed_in(&self) -> bool {
-        store::load(&self.settings().path).tokens.is_some()
+        self.load().is_ok_and(|data| data.tokens.is_some())
     }
 
     /// Reads the file, never the network.
     pub fn status(&self) -> Status {
-        let data = store::load(&self.settings().path);
-        let memory = self.memory();
-        let state = if memory.pending.is_some() {
-            State::SigningIn
-        } else {
-            self.state_of(&data, &memory.heard)
+        let data = self.load();
+        let mut memory = self.memory();
+        let mut status = match data {
+            Ok(data) => {
+                let status = Status {
+                    state: self.state_of(&data, &memory.heard),
+                    contact_url: data.contact_url.filter(|url| !url.is_empty()),
+                };
+                memory.last = Some(status.clone());
+                status
+            }
+            Err(_) => memory.last.clone().unwrap_or(Status {
+                state: State::Checking,
+                contact_url: None,
+            }),
         };
-        Status {
-            state,
-            contact_url: data.contact_url.filter(|url| !url.is_empty()),
+        if memory.pending.is_some() {
+            status.state = State::SigningIn;
         }
+        status
     }
 
     fn state_of(&self, data: &Data, heard: &Heard) -> State {
@@ -151,7 +166,9 @@ impl Account {
     /// old one.
     pub async fn ensure(&self) -> Status {
         let _turn = self.0.asking.lock().await;
-        let data = store::load(&self.settings().path);
+        let Ok(data) = self.load() else {
+            return self.status();
+        };
         let usable = data.tokens.is_some() && data.refusal.is_none();
         if let Some(lease) = self.lease(&data).filter(|_| usable) {
             let answered = match self.memory().heard {
@@ -185,7 +202,7 @@ impl Account {
     /// `Ok` means the service gave a clear answer.
     fn ask(&self) -> anyhow::Result<()> {
         let settings = self.settings();
-        let Some(mut tokens) = store::load(&settings.path).tokens else {
+        let Some(mut tokens) = self.load()?.tokens else {
             return Ok(());
         };
         let mut renewed = false;
@@ -205,7 +222,7 @@ impl Account {
         }
 
         let _lock = store::lock(&settings.path)?;
-        let mut data = store::load(&settings.path);
+        let mut data = self.load()?;
         // Signed out or signed in again meanwhile: this answer is about someone else.
         let Some(current) = data
             .tokens
@@ -250,7 +267,7 @@ impl Account {
     fn renew(&self, stale: &Tokens) -> anyhow::Result<Option<Tokens>> {
         let settings = self.settings();
         let _lock = store::lock(&settings.path)?;
-        let mut data = store::load(&settings.path);
+        let mut data = self.load()?;
         let Some(current) = data.tokens.clone() else {
             return Ok(None);
         };
@@ -289,7 +306,7 @@ impl Account {
         let _ = tokio::task::spawn_blocking(move || {
             let settings = account.settings();
             let _lock = store::lock(&settings.path);
-            if let Some(tokens) = store::load(&settings.path).tokens {
+            if let Some(tokens) = account.load().ok().and_then(|data| data.tokens) {
                 http::revoke(settings, &tokens);
             }
             let _ = std::fs::remove_file(&settings.path);

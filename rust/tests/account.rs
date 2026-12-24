@@ -216,6 +216,27 @@ async fn no_file_or_an_unreadable_one_is_signed_out() {
 }
 
 #[tokio::test]
+async fn a_failed_read_keeps_the_last_status() {
+    let fake = fake().await;
+    fake.seed("access-2", now() + 3600, Some(signed(now(), now() + 1000)));
+    let account = fake.account();
+    assert_eq!(account.status().state, active());
+
+    // A folder in its place: reading fails, but not with "not found".
+    std::fs::remove_file(&fake.settings.path).unwrap();
+    std::fs::create_dir(&fake.settings.path).unwrap();
+    assert_eq!(account.status().state, active());
+    assert_eq!(account.ensure().await.state, active());
+    assert_eq!(account.check().await.state, active());
+    // Nothing read yet: closed, but not signed out.
+    assert_eq!(fake.account().status().state, State::Checking);
+    assert_eq!(fake.service.lock().unwrap().sessions, 0);
+
+    std::fs::remove_dir(&fake.settings.path).unwrap();
+    assert_eq!(account.status().state, State::SignedOut);
+}
+
+#[tokio::test]
 async fn entitled_saves_the_lease_even_with_a_wrong_clock() {
     let fake = fake().await;
     // Signed for a time far from the local clock.
