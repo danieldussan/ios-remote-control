@@ -1,17 +1,20 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f4f3f0, #121214);
-  --surface: light-dark(#ffffff, #1d1d21);
-  --surface-hover: light-dark(#ebe9e4, #2a2a30);
-  --fg: light-dark(#1c1b19, #ebeae6);
-  --muted: light-dark(#5d5a54, #a5a39d);
-  --line: light-dark(#d8d5ce, #35353c);
-  --focus: light-dark(#0b62d6, #7ab3ff);
-  --ok: light-dark(#1d7a3e, #5cd187);
-  --warn: light-dark(#8a5300, #f0b35a);
-  --bad: light-dark(#b3261e, #ff8a80);
+  /* Same names and values as the panel: no color jump when the viewer opens. */
+  --background: light-dark(oklch(0.972 0.008 250), oklch(0.145 0.014 258));
+  --card: light-dark(oklch(1 0 0), oklch(0.185 0.02 260));
+  --foreground: light-dark(oklch(0.2 0.03 262), oklch(0.968 0.007 248));
+  --muted-fg: light-dark(oklch(0.38 0.03 260), oklch(0.767 0.027 261));
+  --primary: light-dark(oklch(0.55 0.11 222), oklch(0.9 0.065 215));
+  --on-primary: light-dark(oklch(0.99 0 0), oklch(0.24 0.045 245));
+  --border: light-dark(oklch(0.9 0.014 255), oklch(0.75 0.03 255 / 16%));
+  --ring: light-dark(oklch(0.65 0.12 215), oklch(0.9 0.065 215));
+  --danger: light-dark(oklch(0.577 0.245 27), oklch(0.704 0.191 22));
+  --ok: light-dark(oklch(0.55 0.13 150), oklch(0.78 0.16 155));
+  --warn: light-dark(oklch(0.6 0.13 70), oklch(0.8 0.14 75));
+  --hover: color-mix(in oklab, var(--foreground) 6%, var(--card));
   --radius: 10px;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * {
@@ -25,8 +28,8 @@
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--background);
+  color: var(--foreground);
   font:
     15px/1.45 system-ui,
     sans-serif;
@@ -54,7 +57,7 @@ h2 {
 }
 
 .note {
-  color: var(--muted);
+  color: var(--muted-fg);
   font-size: 13px;
 }
 
@@ -62,9 +65,9 @@ h2 {
 
 button,
 textarea {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--card);
   color: inherit;
   font: inherit;
 }
@@ -75,13 +78,13 @@ button {
   padding: 8px 14px;
   cursor: pointer;
   transition:
-    background-color 150ms var(--ease),
-    transform 150ms var(--ease),
-    opacity 150ms var(--ease);
+    background-color 120ms var(--ease),
+    transform 100ms var(--ease),
+    opacity 120ms var(--ease);
 }
 
 button:hover:not(:disabled) {
-  background: var(--surface-hover);
+  background: var(--hover);
 }
 
 button:active:not(:disabled) {
@@ -100,15 +103,14 @@ button[aria-busy="true"] {
 
 button[aria-pressed="true"],
 button.primary {
-  border-color: var(--fg);
-  background: var(--fg);
-  color: var(--bg);
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 button[aria-pressed="true"]:hover,
 button.primary:hover:not(:disabled) {
-  background: var(--fg);
-  opacity: 0.88;
+  background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
 }
 
 textarea {
@@ -120,7 +122,7 @@ textarea {
 
 kbd {
   padding: 1px 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-bottom-width: 2px;
   border-radius: 5px;
   font:
@@ -129,212 +131,8 @@ kbd {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-
-/* ---- header ---- */
-
-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 20px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.connection {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-right: auto;
-}
-
-#status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-#status::before {
-  content: "";
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--warn);
-}
-
-body[data-state="live"] #status::before {
-  background: var(--ok);
-}
-
-body:is([data-state="unsupported"], [data-state="expired"]) #status::before {
-  background: var(--bad);
-}
-
-body:is([data-state="connecting"], [data-state="reconnecting"]) #status::before {
-  animation: pulse 900ms ease-in-out infinite alternate;
-}
-
-.meta {
-  color: var(--muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.view {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-#zoom {
-  display: inline-block;
-  min-width: 5ch;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---- layout ---- */
-
-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
-  align-items: start;
-  gap: 24px;
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 16px;
-}
-
-.stage {
-  --zoom: 1;
-  --fit: max(360px, calc(100dvh - 190px));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.scroll {
-  position: relative;
-  display: grid;
-  justify-content: safe center;
-  width: 100%;
-  max-height: calc(var(--fit) + 8px);
-  padding: 4px;
-  overflow: auto;
-  container-type: inline-size;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
-
-canvas {
-  --ratio: 0.462;
-  width: calc(min(100cqw, var(--fit) * var(--ratio)) * var(--zoom));
-  height: auto;
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line);
-  touch-action: none;
-  user-select: none;
-  cursor: pointer;
-  transition: opacity 180ms var(--ease);
-}
-
-body:not([data-state="live"]) canvas {
-  opacity: 0.35;
-}
-
-#overlay {
-  position: absolute;
-  inset: 45% 16px auto;
-  font-weight: 600;
-  text-align: center;
-  pointer-events: none;
-}
-
-body[data-state="live"] #overlay {
-  display: none;
-}
-
-.dock {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-}
-
-.dock button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-width: 60px;
-  padding: 6px 4px;
-  border-color: transparent;
-  font-size: 12px;
-}
-
-header button {
-  padding-inline: 10px;
-}
-
-header svg {
-  display: block;
-  margin: 0 auto;
-}
-
-.dock svg,
-header svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentcolor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.panels {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
-}
-
-.panel,
-form,
-.from-iphone,
-#copied-result {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.panel {
-  gap: 12px;
-  padding-top: 12px;
-  border-top: 2px solid var(--fg);
-}
-
-.panel form,
-.from-iphone,
-#copied-result {
-  justify-self: stretch;
-}
-
-.from-iphone {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
 }
 
 /* ---- overlays ---- */
@@ -342,10 +140,10 @@ form,
 dialog {
   width: min(440px, calc(100vw - 32px));
   padding: 20px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: var(--surface);
-  color: var(--fg);
+  background: var(--card);
+  color: var(--foreground);
   transition:
     opacity 180ms var(--ease),
     transform 180ms var(--ease);
@@ -384,72 +182,28 @@ dialog form {
   pointer-events: none;
 }
 
+/* No motion: they can sit over the video. */
 .toasts p {
   padding: 10px 16px;
   border-radius: var(--radius);
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--foreground);
+  color: var(--background);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
-  transition:
-    opacity 180ms var(--ease),
-    transform 180ms var(--ease);
 }
 
 #failed {
-  background: light-dark(#b3261e, #ff8a80);
-  color: light-dark(#ffffff, #1c1b19);
+  background: var(--danger);
+  color: light-dark(#ffffff, var(--background));
 }
 
 .toasts p:empty {
   opacity: 0;
-  transform: translateY(8px);
   padding-block: 0;
 }
 
 @keyframes pulse {
   to {
     opacity: 0.3;
-  }
-}
-
-/* ---- narrow screens ---- */
-
-@media (max-width: 760px) {
-  main {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 12px;
-  }
-
-  header {
-    padding: 8px 12px;
-  }
-
-  header kbd {
-    display: none;
-  }
-
-  .stage {
-    --fit: max(320px, calc(100dvh - 224px));
-  }
-
-  /* Two even rows of four. */
-  .dock {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    position: sticky;
-    bottom: 8px;
-    width: 100%;
-  }
-
-  .dock button {
-    min-width: 44px;
-  }
-}
-
-/* A phone has no F keys to list. */
-@media (max-width: 760px) and (pointer: coarse) {
-  #help-open {
-    display: none;
   }
 }
 

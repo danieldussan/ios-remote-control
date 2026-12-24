@@ -116,10 +116,12 @@ export function openHelp() {
 
 // The page's own controls keep the keys they need.
 function ownsKey(event) {
-  if ($("#help").open) return true;
+  // An open menu needs Escape to close.
+  if ($("#help").open || $("#more").matches(":popover-open")) return true;
   if (event.target.closest("input, textarea")) return true;
   if (event.code === "Tab" && event.shiftKey) return true;
-  return Boolean(event.target.closest("button")) && ["Enter", "Space", "Tab"].includes(event.code);
+  const control = event.target.closest("button, summary");
+  return Boolean(control) && ["Enter", "Space", "Tab"].includes(event.code);
 }
 
 window.addEventListener("keydown", (event) => {
