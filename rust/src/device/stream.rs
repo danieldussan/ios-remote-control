@@ -20,7 +20,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::offer;
+use super::{h264, offer};
 
 /// What the controller supports (Device Hub value), not the device's mask.
 const CLIENT_SUPPORTED_FEATURES: u64 = 140;
@@ -44,7 +44,7 @@ pub enum Rctl {
     Alternative,
 }
 
-const START_CODE: [u8; 4] = [0, 0, 0, 1];
+pub(super) const START_CODE: [u8; 4] = [0, 0, 0, 1];
 const SLICE_TRAILER: [u8; 14] = [
     0x04, 0xf0, 0x0a, 0xc0, 0x00, 0x00, 0x03, 0x00, 0x00, 0x04, 0xec, 0x0a, 0xb0, 0x03,
 ];
@@ -52,12 +52,18 @@ const SLICE_TRAILER: [u8; 14] = [
 #[derive(Default)]
 struct Pictures {
     depacketizer: HevcDepacketizer,
+    h264: h264::Depacketizer,
 }
 
 impl Pictures {
     // ponytail: flushes on the marker packet as it arrives; a reordered marker
     // would merge two pictures. The tunnel is ordered, so it has not been needed.
     fn push(&mut self, packet: &RtpPacket<'_>) -> Option<AccessUnit> {
+        // The iPhone picks the codec from the offer, and the payload type says which.
+        if packet.payload_type == h264::PAYLOAD_TYPE {
+            let (sequence, marker) = (packet.sequence_number, packet.marker);
+            return self.h264.push(sequence, marker, packet.payload);
+        }
         self.depacketizer
             .push(packet.sequence_number, packet.timestamp, packet.payload);
         if !packet.marker {
@@ -213,6 +219,7 @@ impl Stream {
         adapter: &mut AdapterHandle,
         handshake: &mut RsdHandshake,
         bitrate_cap: Option<u64>,
+        h264: bool,
     ) -> anyhow::Result<Stream> {
         let mut client = DisplayServiceClient::connect_rsd(adapter, handshake)
             .await
@@ -256,6 +263,9 @@ impl Stream {
             let mut offer =
                 build_screen_video_offer(&call_id(), &info, Uuid::new_v4().as_u128() as u32)
                     .map_err(|e| anyhow!("video offer: {e}"))?;
+            if h264 {
+                offer = offer::without_hevc(&offer)?;
+            }
             if let Some(cap) = bitrate_cap {
                 offer = offer::cap(&offer, cap)?;
             }
@@ -344,7 +354,8 @@ impl Stream {
         if is_rtcp(data) {
             return None;
         }
-        let packet = RtpPacket::parse(data).filter(|p| p.payload_type == VIDEO_PAYLOAD_TYPE)?;
+        let packet = RtpPacket::parse(data)
+            .filter(|p| [VIDEO_PAYLOAD_TYPE, h264::PAYLOAD_TYPE].contains(&p.payload_type))?;
         let seq = extend_seq(self.highest_seq, packet.sequence_number);
         self.first_seq.get_or_insert(seq);
         self.highest_seq = Some(seq);
