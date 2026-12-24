@@ -84,6 +84,7 @@ pub async fn guard(State(api): State<Arc<Api>>, request: Request, next: Next) ->
     }
     if control
         && path != "/api/auth/login"
+        && path != "/api/version"
         && !cookie(request.headers()).is_some_and(|value| same(value, &api.key))
     {
         if path == "/ws" {

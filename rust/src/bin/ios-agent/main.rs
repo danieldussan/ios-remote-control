@@ -1,6 +1,6 @@
 //! `ios-agent`: the MCP server, the panel's agent, the Developer Mode wizard and the account.
 
-use std::{process::Stdio, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use ios_viewer::{
@@ -8,6 +8,7 @@ use ios_viewer::{
     agent::{
         self,
         devmode::{Event, Usb, Wizard},
+        gate,
     },
     mcp::Server,
     phone::Phone,
@@ -35,7 +36,8 @@ fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
 
 async fn mcp(full_screenshots: bool) -> anyhow::Result<()> {
     let phone = Arc::new(Phone::from_env());
-    let service = Server::new(phone.clone(), full_screenshots)
+    let account = Account::new(Settings::from_env());
+    let service = Server::new(phone.clone(), account, full_screenshots)
         .serve(stdio())
         .await?;
     service.waiting().await?;
@@ -44,34 +46,16 @@ async fn mcp(full_screenshots: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn open_browser(url: &str) {
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "windows") {
-        ("rundll32", &["url.dll,FileProtocolHandler"])
-    } else if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else {
-        ("xdg-open", &[])
-    };
-    // The address is printed too, so a failure here is not one.
-    let _ = std::process::Command::new(program)
-        .args(args)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-}
-
 async fn login(account: Account) -> anyhow::Result<()> {
     let pending = account.login().await?;
     println!("Abre esta dirección para iniciar sesión:\n{}", pending.url);
-    open_browser(&pending.url);
+    gate::open_browser(&pending.url);
     let status = pending.wait().await?;
     if status.state == State::SignedOut {
         println!("Inicio de sesión cancelado.");
         return Ok(());
     }
-    println!("{}", serde_json::to_string(&status)?);
+    println!("{}", serde_json::to_string(&gate::public(status))?);
     Ok(())
 }
 
@@ -103,7 +87,13 @@ async fn main() -> anyhow::Result<()> {
         ["mcp"] => mcp(false).await?,
         ["mcp", "--full-screenshots"] => mcp(true).await?,
         ["devmode"] | ["devmode", "check"] => drop(wizard.check(print).await),
-        ["devmode", "activate"] => drop(wizard.activate(print).await),
+        ["devmode", "activate"] => {
+            let status = Account::new(Settings::from_env()).ensure().await;
+            if let Some(why) = gate::refusal(&status) {
+                bail!(why);
+            }
+            drop(wizard.activate(print).await);
+        }
         ["login"] => login(Account::new(Settings::from_env())).await?,
         ["logout"] => {
             Account::new(Settings::from_env()).logout().await;
@@ -111,7 +101,7 @@ async fn main() -> anyhow::Result<()> {
         }
         ["account"] => {
             let status = Account::new(Settings::from_env()).check().await;
-            println!("{}", serde_json::to_string(&status)?);
+            println!("{}", serde_json::to_string(&gate::public(status))?);
         }
         _ => bail!(USAGE),
     }

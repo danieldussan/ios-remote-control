@@ -15,6 +15,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
+    account::Account,
+    agent::gate,
     config::Config,
     layout,
     phone::{Phone, Point},
@@ -135,6 +137,7 @@ fn seconds(value: f64, min: f64, max: f64) -> Duration {
 #[derive(Clone)]
 pub struct Server {
     phone: Arc<Phone>,
+    account: Account,
     /// Size of the last screenshot returned: coordinates refer to it.
     size: Arc<Mutex<Option<Size>>>,
     full_screenshots: bool,
@@ -143,9 +146,10 @@ pub struct Server {
 type Reply = Result<CallToolResult, rmcp::ErrorData>;
 
 impl Server {
-    pub fn new(phone: Arc<Phone>, full_screenshots: bool) -> Server {
+    pub fn new(phone: Arc<Phone>, account: Account, full_screenshots: bool) -> Server {
         Server {
             phone,
+            account,
             size: Arc::default(),
             full_screenshots,
         }
@@ -166,6 +170,15 @@ impl Server {
         })
     }
 
+    /// Nothing reaches the iPhone unless the account is active.
+    async fn gate(&self) -> anyhow::Result<()> {
+        match gate::refusal(&self.account.ensure().await) {
+            Some(why) => Err(anyhow::anyhow!(why)),
+            None => Ok(()),
+        }
+    }
+
+    /// The only way to the phone, behind the account.
     /// idevice futures are not `Send`, so each action is driven on a blocking thread.
     async fn run<T, F>(
         &self,
@@ -175,6 +188,7 @@ impl Server {
         T: Send + 'static,
         F: Future<Output = anyhow::Result<T>>,
     {
+        self.gate().await?;
         let phone = self.phone.clone();
         let runtime = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || runtime.block_on(action(phone))).await?
@@ -229,6 +243,8 @@ impl Server {
     #[tool(description = "Toca un punto de la ultima captura.")]
     async fn tap(&self, Parameters(Tap { x, y }): Parameters<Tap>) -> Reply {
         let result = async {
+            // Being signed out matters more than the missing screenshot.
+            self.gate().await?;
             let point = self.hid(x, y)?;
             self.run(move |p| async move { p.tap(point).await }).await
         }
@@ -245,6 +261,7 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     )]
     async fn swipe(&self, Parameters(swipe): Parameters<Swipe>) -> Reply {
         let result = async {
+            self.gate().await?;
             let start = self.hid(swipe.x1, swipe.y1)?;
             let end = self.hid(swipe.x2, swipe.y2)?;
             let duration = seconds(swipe.duration, 0.05, 3.0);

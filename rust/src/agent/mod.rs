@@ -1,8 +1,10 @@
 //! `ios-agent serve`: the panel, its API and the stream session in one process.
 
+mod account_api;
 pub mod api;
 pub mod auth;
 pub mod devmode;
+pub mod gate;
 mod panel;
 pub mod remote;
 pub mod state;
@@ -13,7 +15,12 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{Context, ensure};
 use tokio::{net::TcpListener, sync::watch, time::timeout};
 
-use crate::{config, device::AccessUnit, viewer::codec};
+use crate::{
+    account::{Account, Settings},
+    config,
+    device::AccessUnit,
+    viewer::codec,
+};
 
 /// The desktop app waits 5 s before killing the agent.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1900);
@@ -72,7 +79,13 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on 127.0.0.1:{}", options.port))?;
     let shared = Arc::new(state::Shared::new());
+    let account = Account::new(Settings::from_env());
+    // From the file alone: a valid lease opens at once, without the network.
+    shared.set_account(account.status());
+    tokio::spawn(gate::watch(account.clone(), shared.clone()));
     let router = api::router(Arc::new(api::Api {
+        account,
+        open_browser: gate::open_browser,
         shared: shared.clone(),
         config_path: config_path.clone(),
         key,

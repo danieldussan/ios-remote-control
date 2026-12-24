@@ -2,29 +2,70 @@
 
 use std::{
     io::{BufRead, BufReader, Write},
+    path::PathBuf,
     process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn lease() -> String {
+    let claims = json!({"v":1,"org":"o","usr":"u","iat":now(),"exp":now() + 1000});
+    let payload = B64.encode(claims.to_string());
+    let signature = SigningKey::from_bytes(&[7; 32])
+        .sign(format!("ares-connect-lease-v1\n{payload}").as_bytes());
+    format!("{payload}.{}", B64.encode(signature.to_bytes()))
+}
+
 struct Server {
+    home: PathBuf,
     child: Child,
     lines: std::io::Lines<BufReader<std::process::ChildStdout>>,
 }
 
 impl Server {
     fn start() -> (Server, Value) {
+        Server::launch(false)
+    }
+
+    /// An empty home whose settings point at a closed port: a tool that got past
+    /// the account would still not reach an iPhone.
+    fn launch(signed_in: bool) -> (Server, Value) {
+        let home = std::env::temp_dir().join(format!("iosrc-mcp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&home).unwrap();
+        let config = json!({"mode":"network","host":"127.0.0.1","port":9,"udid":"test-udid"});
+        std::fs::write(home.join("agent.json"), config.to_string()).unwrap();
+        if signed_in {
+            let account = json!({"client_id":"c","access_token":"a","refresh_token":"r",
+                "access_expires":now() + 3600,"lease":lease()});
+            std::fs::write(home.join("account.json"), account.to_string()).unwrap();
+        }
+        let key = B64.encode(SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes());
         let mut child = Command::new(env!("CARGO_BIN_EXE_ios-agent"))
             .arg("mcp")
-            .env("IOSRC_CONFIG", "/nonexistent/agent.json")
+            .env("IOSRC_CONFIG", home.join("agent.json"))
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("USBMUXD_SOCKET_ADDRESS", "127.0.0.1:9")
+            .env("IOSRC_ACCOUNT_ISSUER", "http://127.0.0.1:9")
+            .env("IOSRC_ACCOUNT_SERVICE", "http://127.0.0.1:9/v1")
+            .env("IOSRC_LEASE_KEYS", key)
             .env("IOSRC_AGENT_URL", "http://127.0.0.1:9")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut server = Server { child, lines };
+        let mut server = Server { home, child, lines };
         let hello = server.request(
             "initialize",
             json!({"protocolVersion": "2025-06-18", "capabilities": {},
@@ -49,6 +90,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.home);
     }
 }
 
@@ -110,8 +152,39 @@ fn tools_match_the_python_server() {
 }
 
 #[test]
-fn tap_without_a_screenshot_is_a_tool_error() {
+fn signed_out_every_tool_asks_to_sign_in() {
+    let golden: Value = serde_json::from_str(include_str!("golden/tools.json")).unwrap();
+    let calls = [
+        ("screenshot", json!({})),
+        ("tap", json!({"x": 1, "y": 1})),
+        ("swipe", json!({"x1": 1, "y1": 1, "x2": 2, "y2": 2})),
+        ("type_text", json!({"text": "a"})),
+        ("press_key", json!({"key": "enter"})),
+        ("press_button", json!({"button": "home"})),
+        ("list_apps", json!({})),
+        ("launch_app", json!({"bundle_id": "x"})),
+        ("home_layout", json!({})),
+        (
+            "move_to_folder",
+            json!({"folder": "f", "apps": ["a"], "page": 1}),
+        ),
+    ];
+    assert_eq!(calls.len(), golden["tools"].as_array().unwrap().len());
     let (mut server, _) = Server::start();
+    for (name, arguments) in calls {
+        let result = server.request("tools/call", json!({"name": name, "arguments": arguments}));
+        assert_eq!(result["isError"], true, "{name}");
+        assert_eq!(
+            result["content"][0]["text"],
+            "Ares Connect: inicia sesión en la app o ejecuta `ios-agent login`.",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn tap_without_a_screenshot_is_a_tool_error() {
+    let (mut server, _) = Server::launch(true);
     let result = server.request(
         "tools/call",
         json!({"name": "tap", "arguments": {"x": 1, "y": 1}}),
