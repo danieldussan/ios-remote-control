@@ -483,7 +483,8 @@ mod tests {
         let (stop, _) = watch::channel(false);
         let mut held = Held::default();
         let route = supervisor.network(&config, &stop, &mut held);
-        assert!(timeout(Duration::from_secs(1), route).await.is_err());
+        // Windows retries a refused connection for about 2 s before failing.
+        assert!(timeout(Duration::from_secs(4), route).await.is_err());
         let snapshot = supervisor.shared.snapshot();
         assert_eq!(snapshot.stage, "unreachable");
         assert!(snapshot.detail.unwrap().contains("127.0.0.1:1"));
