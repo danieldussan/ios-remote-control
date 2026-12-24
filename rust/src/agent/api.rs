@@ -4,12 +4,13 @@ use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     Json, Router,
+    body::{Body, to_bytes},
     extract::{
-        DefaultBodyLimit, State, WebSocketUpgrade,
+        DefaultBodyLimit, Request, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, StatusCode, header},
-    middleware,
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -287,6 +288,19 @@ async fn remote_qr(State(api): Ctx) -> Response {
     }
 }
 
+/// Reads the body before anything can answer without it: Windows resets a connection closed with
+/// data still unread, and the client gets a network error instead of the refusal.
+async fn read_body(request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    match to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => {
+            next.run(Request::from_parts(parts, Body::from(bytes)))
+                .await
+        }
+        Err(_) => error(StatusCode::PAYLOAD_TOO_LARGE, "body"),
+    }
+}
+
 pub fn router(api: Arc<Api>) -> Router {
     // Whatever makes the iPhone or remote access act. A new control route goes here.
     let control = Router::new()
@@ -324,6 +338,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .fallback(panel::file)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(api.clone(), auth::guard))
+        .layer(middleware::from_fn(read_body))
         .with_state(api)
 }
 
