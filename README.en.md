@@ -68,6 +68,10 @@ If the computer cannot reach the service, Ares Connect keeps working for **72 ho
 
 Without a cable: in **Connection** choose *Network / Tailscale*, press **Pair over USB** (once), pick your iPhone and save.
 
+## Secrets
+
+In **Connection → Secrets** you can save codes or passwords your AI can ask to have typed on the iPhone without receiving their value; you approve it in the app. It does not protect against a malicious program running as your user: read [how it works and its limits](docs/mcp.md#secretos) (in Spanish).
+
 ## Remote access
 
 In **Connection → Remote access** press **Enable remote access**. On the other device, with Tailscale on the same account, open the address the app shows and scan the QR code or paste the access key. It uses `tailscale serve` (your tailnet only, never Funnel).

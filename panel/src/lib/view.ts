@@ -23,7 +23,7 @@ export type ViewInput = {
   online: boolean;
   authRequired: boolean;
   streamReady: boolean;
-  snap: Pick<Snapshot, 'stage' | 'state' | 'phase' | 'detail'> & { account?: Pick<Account, 'state'> };
+  snap: Pick<Snapshot, 'stage' | 'state' | 'phase' | 'detail' | 'secrets'> & { account?: Pick<Account, 'state'> };
 };
 
 type Extra = Omit<Status, 'kind' | 'title'>;

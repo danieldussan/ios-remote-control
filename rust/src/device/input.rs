@@ -16,6 +16,9 @@ use tokio::time::sleep;
 
 const HOLD: Duration = Duration::from_millis(50);
 const MODIFIER_LEAD: Duration = Duration::from_millis(40);
+const KEY_GAP: Duration = Duration::from_millis(20);
+/// iOS reads the pasteboard after the key press, not with it: clearing at once pastes nothing.
+const PASTE_SETTLE: Duration = Duration::from_millis(500);
 const CONSUMER_PAGE: u64 = 0x0c;
 const LEFT_COMMAND: u8 = 0xe3;
 const KEY_V: u8 = 0x19;
@@ -108,5 +111,76 @@ impl Input {
         self.keys(&[LEFT_COMMAND, KEY_V]).await?;
         sleep(HOLD).await;
         self.keys(&[]).await
+    }
+
+    pub async fn clear_pasteboard(&mut self) -> anyhow::Result<()> {
+        self.pasteboard.set_text("", "general").await?;
+        Ok(())
+    }
+
+    /// One key at a time, without the pasteboard.
+    pub async fn type_keys(&mut self, usages: &[u8]) -> anyhow::Result<()> {
+        for &usage in usages {
+            self.keys(&[usage]).await?;
+            sleep(MODIFIER_LEAD).await;
+            self.keys(&[]).await?;
+            sleep(KEY_GAP).await;
+        }
+        Ok(())
+    }
+
+    /// Pastes and takes the text off the pasteboard again.
+    pub async fn paste_secret(&mut self, text: &str) -> anyhow::Result<()> {
+        paste_then_clear(
+            self,
+            async |input: &mut Input| input.paste(text).await,
+            async |input: &mut Input| input.clear_pasteboard().await,
+        )
+        .await
+    }
+}
+
+/// `clear` runs whether or not `paste` worked.
+async fn paste_then_clear<C>(
+    on: &mut C,
+    paste: impl AsyncFnOnce(&mut C) -> anyhow::Result<()>,
+    clear: impl AsyncFnOnce(&mut C) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let pasted = paste(on).await;
+    if pasted.is_ok() {
+        sleep(PASTE_SETTLE).await;
+    }
+    let cleared = clear(on).await;
+    pasted.and(cleared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn steps(paste_fails: bool, clear_fails: bool) -> (Vec<&'static str>, bool) {
+        let mut log = Vec::new();
+        let done = paste_then_clear(
+            &mut log,
+            async |log: &mut Vec<&'static str>| {
+                log.push("paste");
+                anyhow::ensure!(!paste_fails, "paste");
+                Ok(())
+            },
+            async |log: &mut Vec<&'static str>| {
+                log.push("clear");
+                anyhow::ensure!(!clear_fails, "clear");
+                Ok(())
+            },
+        )
+        .await;
+        (log, done.is_ok())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_pasteboard_is_cleared_even_when_the_paste_fails() {
+        assert_eq!(steps(false, false).await, (vec!["paste", "clear"], true));
+        assert_eq!(steps(true, false).await, (vec!["paste", "clear"], false));
+        assert_eq!(steps(false, true).await, (vec!["paste", "clear"], false));
     }
 }

@@ -3,14 +3,17 @@
   import { Action } from '$lib/action.svelte';
   import { agent, api } from '$lib/agent.svelte';
   import AccountScreen from '$lib/components/AccountScreen.svelte';
+  import BypassNotice from '$lib/components/BypassNotice.svelte';
   import ErrorNote from '$lib/components/ErrorNote.svelte';
   import Header from '$lib/components/Header.svelte';
   import Login from '$lib/components/Login.svelte';
+  import SecretRequest from '$lib/components/SecretRequest.svelte';
   import Settings from '$lib/components/Settings.svelte';
   import StatusCard from '$lib/components/StatusCard.svelte';
   import UpdateBanner from '$lib/components/UpdateBanner.svelte';
   import { graceText } from '$lib/grace';
   import { detectLang, t, type Lang } from '$lib/i18n';
+  import { bypassNotice } from '$lib/secrets';
   import { toView } from '$lib/view';
   import { onMount } from 'svelte';
 
@@ -69,6 +72,7 @@
     />
   {/if}
   <UpdateBanner {lang} />
+  {#if agent.online && s.secrets && bypassNotice(s.secrets)}<BypassNotice {lang} secrets={s.secrets} />{/if}
   {#if s.account?.state === 'active' && s.account.grace_until}
     <p class="notice" role="status">{graceText(lang, s.account.grace_until)}</p>
   {/if}
@@ -89,6 +93,7 @@
   </main>
 
   {#if showSettings}<Settings {lang} ai={showSettings === 'ai'} onclose={() => (showSettings = null)} />{/if}
+  <SecretRequest {lang} />
 </div>
 
 <style>

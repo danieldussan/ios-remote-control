@@ -23,6 +23,8 @@ pub struct Viewer {
     pub port: u16,
     pub token: String,
     pub hub: session::Hub,
+    /// For input that does not come over HTTP.
+    pub sender: mpsc::Sender<session::Request>,
     pub commands: mpsc::Receiver<session::Request>,
     pub asks: mpsc::Receiver<side::Ask>,
     closing: oneshot::Sender<()>,
@@ -53,7 +55,7 @@ impl Viewer {
             token: token.clone(),
             link,
             hub: hub.clone(),
-            commands: command_sender,
+            commands: command_sender.clone(),
             asks: ask_sender,
         }));
         let (closing, closed) = oneshot::channel::<()>();
@@ -69,6 +71,7 @@ impl Viewer {
             port,
             token,
             hub,
+            sender: command_sender,
             commands,
             asks,
             closing,
@@ -90,6 +93,18 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_sender_kept_after_close_fails_at_once() {
+        let viewer = Viewer::bind(0, "replay").await.unwrap();
+        let sender = viewer.sender.clone();
+        let (done, answer) = oneshot::channel();
+        let command = session::Command::Restart;
+        assert!(sender.try_send(session::Request { command, done }).is_ok());
+        viewer.close().await;
+        assert!(answer.await.is_err());
+        assert!(sender.is_closed());
+    }
 
     /// The Python MCP posts its JSON without saying so. A browser always says
     /// where it comes from, and then the type is what stops another local page.

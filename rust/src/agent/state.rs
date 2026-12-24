@@ -6,12 +6,13 @@ use std::{
 };
 
 use serde::Serialize;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 use super::gate;
 use crate::{
     account::{self, Status},
     device::lockdown::DeviceInfo,
+    viewer::session,
 };
 
 const LOG_LINES: usize = 200;
@@ -33,6 +34,28 @@ impl From<&DeviceInfo> for Device {
             udid: info.udid.clone(),
         }
     }
+}
+
+/// A secret somebody asked to type, waiting for the owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pending {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Secrets {
+    pub owner: bool,
+    pub bypass: bool,
+    /// Times that turning the bypass off could not be kept; 0 once it is.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unsaved: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Pending>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -57,6 +80,9 @@ pub struct Snapshot {
     /// Filled in by `Shared`, never by who publishes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<Status>,
+    /// Filled in by `Shared` too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Secrets>,
 }
 
 impl Snapshot {
@@ -71,6 +97,9 @@ impl Snapshot {
 pub struct Shared {
     snapshot: watch::Sender<Snapshot>,
     account: watch::Sender<Status>,
+    secrets: Mutex<Option<Secrets>>,
+    /// Takes commands for the iPhone while a viewer is up.
+    typist: Mutex<Option<mpsc::Sender<session::Request>>>,
     logs: Mutex<VecDeque<String>>,
     /// Kept until the wizard is ready for it.
     pub activate: Notify,
@@ -98,6 +127,8 @@ impl Shared {
         Shared {
             snapshot: watch::channel(starting).0,
             account: watch::Sender::new(account),
+            secrets: Mutex::default(),
+            typist: Mutex::default(),
             logs: Mutex::default(),
             activate: Notify::new(),
             restart: Notify::new(),
@@ -121,11 +152,33 @@ impl Shared {
         }
     }
 
-    /// The only place where the account is put into a snapshot.
+    pub fn set_secrets(&self, secrets: Secrets) {
+        let mut current = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        if current.as_ref() == Some(&secrets) {
+            return;
+        }
+        *current = Some(secrets);
+        drop(current);
+        self.compose(|_| {});
+    }
+
+    pub fn set_typist(&self, typist: Option<mpsc::Sender<session::Request>>) {
+        *self.typist.lock().unwrap_or_else(PoisonError::into_inner) = typist;
+    }
+
+    /// `None` once the viewer is gone.
+    pub fn typist(&self) -> Option<mpsc::Sender<session::Request>> {
+        let typist = self.typist.lock().unwrap_or_else(PoisonError::into_inner);
+        typist.clone().filter(|sender| !sender.is_closed())
+    }
+
+    /// The only place where the account and the secrets are put into a snapshot.
     fn compose(&self, change: impl FnOnce(&mut Snapshot)) {
         self.snapshot.send_modify(|snapshot| {
             change(snapshot);
             snapshot.account = Some(self.account.borrow().clone());
+            let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+            snapshot.secrets = secrets.clone();
         });
     }
 

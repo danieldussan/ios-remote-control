@@ -5,7 +5,7 @@ use std::{
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -17,9 +17,11 @@ use tokio::{
     sync::{mpsc, oneshot, watch},
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
+use zeroize::Zeroizing;
 
 use crate::{
     device::{AccessUnit, Device, Input, Stream},
+    secret::Secret,
     viewer::codec,
 };
 
@@ -37,6 +39,8 @@ const SILENCE: Duration = Duration::from_secs(3);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+/// With `STOP_TIMEOUT` it still fits in the time the agent has to stop.
+const CLEAR_ON_EXIT: Duration = Duration::from_millis(500);
 
 struct Subscriber {
     queue: mpsc::Sender<Bytes>,
@@ -59,6 +63,44 @@ const LIGHT_BITRATE: u64 = 600_000;
 /// Smaller pictures for a slow link. Outside the `Hub`, which is rebuilt after every dropped
 /// link, exactly when this matters.
 static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Odd while a secret may be on the pasteboard; every paste and clear moves it on.
+pub struct PasteboardGuard(AtomicU64);
+
+impl PasteboardGuard {
+    pub const fn new() -> PasteboardGuard {
+        PasteboardGuard(AtomicU64::new(0))
+    }
+
+    pub fn enter(&self) {
+        self.0.fetch_or(1, Ordering::SeqCst);
+    }
+
+    /// Only after a clear that succeeded.
+    pub fn leave(&self) {
+        let _ = self
+            .0
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n + (n & 1)));
+    }
+
+    pub fn stamp(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// No secret was on the pasteboard at `before`, nor has been since.
+    pub fn untouched_since(&self, before: u64) -> bool {
+        before & 1 == 0 && self.stamp() == before
+    }
+}
+
+impl Default for PasteboardGuard {
+    fn default() -> PasteboardGuard {
+        PasteboardGuard::new()
+    }
+}
+
+/// Outside `Held`: the clipboard route has to see it.
+pub static PASTEBOARD: PasteboardGuard = PasteboardGuard::new();
 
 /// How long H.264 outlives the last viewer that needs it: every change of codec cuts the
 /// picture for everyone, and a page reload or a short network drop must not cause two.
@@ -244,6 +286,8 @@ pub enum Command {
     Keys(Vec<u8>),
     Button(&'static str),
     Paste(String),
+    /// Typed or pasted so that it does not stay on the iPhone's pasteboard.
+    Secret(Secret),
     /// Drop the connection and open it again.
     Restart,
 }
@@ -259,6 +303,8 @@ pub struct Request {
 pub struct Held {
     contact: Option<(u16, u16)>,
     keys: bool,
+    /// A secret may still be on the pasteboard.
+    pasteboard: bool,
 }
 
 impl Held {
@@ -273,6 +319,10 @@ impl Held {
             | Command::Tap { x, y } => self.contact = Some((*x, *y)),
             Command::Keys(usages) => self.keys |= !usages.is_empty(),
             Command::Paste(_) => self.keys = true,
+            Command::Secret(secret) => {
+                self.keys = true;
+                self.pasteboard |= secret.digits().is_none();
+            }
             Command::Touch { .. } | Command::Button(_) | Command::Restart => {}
         }
     }
@@ -283,6 +333,12 @@ impl Held {
             Command::Touch { contact: false, .. } | Command::Tap { .. } => self.contact = None,
             Command::Keys(usages) if usages.is_empty() => self.keys = false,
             Command::Paste(_) => self.keys = false,
+            Command::Secret(secret) => {
+                self.keys = false;
+                if secret.digits().is_none() {
+                    self.pasteboard = false;
+                }
+            }
             _ => {}
         }
     }
@@ -395,6 +451,10 @@ async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
         Command::Keys(usages) => input.keys(usages).await,
         Command::Button(name) => input.button(name).await,
         Command::Paste(text) => input.paste(text).await,
+        Command::Secret(secret) => match secret.digits().map(Zeroizing::new) {
+            Some(usages) => input.type_keys(&usages).await,
+            None => input.paste_secret(secret.expose()).await,
+        },
         // Handled by `inputs`: it ends the connection.
         Command::Restart => Ok(()),
     }
@@ -402,10 +462,29 @@ async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
 
 async fn send(input: &mut Input, held: &mut Held, command: &Command) -> anyhow::Result<()> {
     held.begin(command);
+    let pasteboard = held.pasteboard;
+    if pasteboard {
+        PASTEBOARD.enter();
+    }
     timeout(INPUT_TIMEOUT, apply(input, command))
         .await
         .context("input: timed out")??;
     held.done(command);
+    if pasteboard && !held.pasteboard {
+        PASTEBOARD.leave();
+    }
+    Ok(())
+}
+
+/// Takes a secret left behind off the pasteboard; a failure keeps it on record.
+async fn clear_secret(input: &mut Input, held: &mut Held, limit: Duration) -> anyhow::Result<()> {
+    if held.pasteboard {
+        timeout(limit, input.clear_pasteboard())
+            .await
+            .context("clear pasteboard: timed out")??;
+        held.pasteboard = false;
+        PASTEBOARD.leave();
+    }
     Ok(())
 }
 
@@ -415,6 +494,7 @@ async fn inputs(
     commands: &mut mpsc::Receiver<Request>,
     held: &mut Held,
 ) -> anyhow::Result<()> {
+    clear_secret(input, held, INPUT_TIMEOUT).await?;
     if let Some((x, y)) = held.contact {
         let release = Command::Touch {
             contact: false,
@@ -466,6 +546,8 @@ pub async fn live(
         ended = inputs(&mut input, commands, held) => ended.map(|()| Ended::Restart),
         _ = stop.wait_for(|stop| *stop) => Ok(Ended::Stopped),
     };
+    // `inputs` may have been dropped halfway through a secret.
+    let _ = clear_secret(&mut input, held, CLEAR_ON_EXIT).await;
     if let Some(stream) = stream {
         stop_stream(stream).await;
     }
@@ -642,6 +724,49 @@ mod tests {
         held.begin(&none);
         held.done(&none);
         assert!(!held.keys);
+    }
+
+    #[test]
+    fn a_pasted_secret_stays_on_record_until_it_is_typed() {
+        let mut held = Held::default();
+        let pasted = Command::Secret(Secret::new("clave".into()));
+        held.begin(&pasted);
+        assert!(held.pasteboard && held.keys);
+        // It failed: releasing the keys says nothing about the pasteboard.
+        let none = Command::Keys(Vec::new());
+        held.begin(&none);
+        held.done(&none);
+        assert!(held.pasteboard);
+        held.done(&pasted);
+        assert!(!held.pasteboard && !held.keys);
+    }
+
+    #[test]
+    fn a_numeric_secret_never_uses_the_pasteboard() {
+        let mut held = Held::default();
+        let typed = Command::Secret(Secret::new("1234".into()));
+        held.begin(&typed);
+        assert!(held.keys && !held.pasteboard);
+        held.done(&typed);
+        assert!(!held.keys);
+    }
+
+    #[test]
+    fn the_guard_is_dirty_until_a_clear_and_notices_one_in_between() {
+        let guard = PasteboardGuard::new();
+        let before = guard.stamp();
+        assert!(guard.untouched_since(before));
+        guard.leave();
+        assert!(guard.untouched_since(before));
+        guard.enter();
+        guard.enter();
+        assert!(!guard.untouched_since(before));
+        assert!(!guard.untouched_since(guard.stamp()));
+        guard.leave();
+        assert!(!guard.untouched_since(before));
+        assert!(guard.untouched_since(guard.stamp()));
+        guard.enter();
+        assert!(!guard.untouched_since(guard.stamp()));
     }
 
     #[tokio::test]

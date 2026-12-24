@@ -2,6 +2,7 @@
 
 mod input;
 mod restore;
+mod secret;
 
 use std::{path::PathBuf, time::Duration};
 

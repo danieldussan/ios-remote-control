@@ -12,6 +12,7 @@ use tokio::{
 use super::{Link, Phone, Point, bounded, forget_on_error};
 use crate::{
     device::{Input, Stream},
+    secret::digit_usage,
     viewer_client::Viewer,
 };
 
@@ -263,9 +264,8 @@ fn key_usage(name: &str) -> Option<u8> {
         "down" => 0x51,
         "up" => 0x52,
         // Digits reach fields that refuse a paste, such as the passcode screen.
-        "0" => 0x27,
         _ => match name.as_bytes() {
-            [digit @ b'1'..=b'9'] => 0x1e + (digit - b'1'),
+            [digit] => digit_usage(*digit)?,
             _ => return None,
         },
     })

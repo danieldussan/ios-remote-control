@@ -21,7 +21,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{
-    session::{self, Command, Hub},
+    session::{self, Command, Hub, PasteboardGuard},
     side::Ask,
 };
 
@@ -215,7 +215,14 @@ async fn screenshot(State(app): Shared) -> Response {
 }
 
 async fn copied(State(app): Shared) -> Response {
-    let text = ask(&app, Ask::Copied).await;
+    copied_unless(&app, &session::PASTEBOARD).await
+}
+
+/// Refused if a secret was on the pasteboard at any point while the iPhone was answering.
+async fn copied_unless(app: &App, guard: &PasteboardGuard) -> Response {
+    let before = guard.stamp();
+    let text = ask(app, Ask::Copied).await;
+    let text = text.filter(|_| guard.untouched_since(before));
     answered(text.map(|text| Json(json!({ "text": text }))))
 }
 
@@ -429,6 +436,33 @@ mod tests {
         // A dropped reply is a failure, not an empty answer.
         let (status, _) = text_of(screenshot(app(asks)).await).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn the_clipboard_is_refused_while_a_secret_may_be_on_it() {
+        static GUARD: PasteboardGuard = PasteboardGuard::new();
+        let (asks, mut queue) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let mut asked = 0;
+            while let Some(Ask::Copied(reply)) = queue.recv().await {
+                // A whole secret comes and goes between the second question and its answer.
+                asked += 1;
+                if asked == 2 {
+                    GUARD.enter();
+                    GUARD.leave();
+                }
+                drop(reply.send(Some("clave".into())));
+            }
+        });
+        let status = async || {
+            text_of(copied_unless(&app(asks.clone()).0, &GUARD).await)
+                .await
+                .0
+        };
+        assert_eq!(status().await, StatusCode::OK);
+        assert_eq!(status().await, StatusCode::SERVICE_UNAVAILABLE);
+        GUARD.enter();
+        assert_eq!(status().await, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
