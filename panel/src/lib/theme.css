@@ -1,0 +1,211 @@
+:root {
+  color-scheme: light dark;
+
+  --background: light-dark(oklch(0.972 0.008 250), oklch(0.145 0.014 258));
+  --card: light-dark(oklch(1 0 0), oklch(0.185 0.02 260));
+  --foreground: light-dark(oklch(0.2 0.03 262), oklch(0.968 0.007 248));
+  --muted-fg: light-dark(oklch(0.38 0.03 260), oklch(0.767 0.027 261));
+  --primary: light-dark(oklch(0.55 0.11 222), oklch(0.9 0.065 215));
+  --on-primary: light-dark(oklch(0.99 0 0), oklch(0.24 0.045 245));
+  --border: light-dark(oklch(0.9 0.014 255), oklch(0.75 0.03 255 / 16%));
+  --ring: light-dark(oklch(0.65 0.12 215), oklch(0.9 0.065 215));
+  --danger: light-dark(oklch(0.577 0.245 27), oklch(0.704 0.191 22));
+  --ok: light-dark(oklch(0.55 0.13 150), oklch(0.78 0.16 155));
+  --hover: color-mix(in oklab, var(--foreground) 6%, var(--card));
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font: 1rem/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+h1 {
+  font-size: 1.25rem;
+}
+h2 {
+  font-size: 1.125rem;
+}
+h3 {
+  font-size: 0.875rem;
+}
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: 40px;
+  padding: 0 var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 150ms,
+    transform 100ms var(--ease-out);
+}
+button:hover:not(:disabled),
+.button:hover {
+  background: var(--hover);
+}
+button:active:not(:disabled),
+.button:active {
+  transform: scale(0.98);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.primary {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--on-primary);
+  font-weight: 600;
+}
+.primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+}
+.danger {
+  color: var(--danger);
+}
+button.link {
+  background: none;
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+input:not([type='radio']) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+summary {
+  min-height: 40px;
+  padding: var(--s-2) 0;
+  cursor: pointer;
+  color: var(--muted-fg);
+  font-size: 0.875rem;
+}
+
+.card {
+  width: min(440px, calc(100% - 2 * var(--s-4)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-8) var(--s-6);
+  margin-block: var(--s-4);
+  text-align: center;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+  animation: rise 220ms var(--ease-out);
+}
+.card > button,
+.card > .button {
+  align-self: stretch;
+  min-height: 44px;
+}
+.muted {
+  color: var(--muted-fg);
+}
+.hint {
+  color: var(--muted-fg);
+  font-size: 0.8125rem;
+}
+.spin {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--border);
+  border-top-color: var(--primary);
+  animation: spin 0.9s linear infinite;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  button,
+  .button,
+  summary {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Delays stay: the late loader must still wait. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
