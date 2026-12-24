@@ -10,7 +10,10 @@ export type Snapshot = {
   viewer_port?: number;
   viewer_token?: string;
   account?: Account;
+  /** Absent on an older agent. */
+  secrets?: Secrets;
 };
+export type Secrets = { owner: boolean; bypass: boolean; pending?: { id: string; name: string } };
 export type Account = { state: string; grace_until?: number; contact_url?: string; local?: boolean };
 export type RemoteInfo = {
   tailscale: { dns_name: string; ip: string | null } | null;
@@ -88,12 +91,19 @@ class Agent {
 export const agent = new Agent();
 
 /** `message` is the agent's own text: show it only as technical detail. */
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string
+  ) {
+    super(message);
+  }
+}
 
 async function j<T>(res: Response): Promise<T> {
   if (res.status === 401) agent.authRequired = true;
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.detail ?? res.statusText);
+  if (!res.ok) throw new ApiError(body.detail ?? res.statusText, body.code);
   return body as T;
 }
 
@@ -115,5 +125,8 @@ export const api = {
   account: () => get<Account>('/api/account'),
   accountLogin: () => send<{ url: string }>('/api/account/login'),
   accountLogout: () => send<Account>('/api/account/logout'),
-  accountCheck: () => send<Account>('/api/account/check')
+  accountCheck: () => send<Account>('/api/account/check'),
+  secrets: () => get<{ names: string[] }>('/api/secrets'),
+  saveSecret: (name: string, value: string) => send<unknown>(`/api/secrets/${encodeURIComponent(name)}`, { value }, 'PUT'),
+  deleteSecret: (name: string) => send<unknown>(`/api/secrets/${encodeURIComponent(name)}`, undefined, 'DELETE')
 };

@@ -5,6 +5,7 @@
   import AccountSection from './AccountSection.svelte';
   import ConnectionForm from './ConnectionForm.svelte';
   import Remote from './Remote.svelte';
+  import SecretsSection from './SecretsSection.svelte';
 
   let { lang, ai = false, onclose }: { lang: Lang; ai?: boolean; onclose: () => void } = $props();
 
@@ -25,6 +26,7 @@
     {:else}
       <ConnectionForm {lang} onsaved={() => dialog.close()} />
       {#if agent.isLocal}<Remote {lang} />{/if}
+      {#if agent.snap.secrets}<SecretsSection {lang} secrets={agent.snap.secrets} />{/if}
       {#if agent.snap.account}<AccountSection {lang} account={agent.snap.account} />{/if}
     {/if}
   </div>

@@ -7,12 +7,12 @@ mod server;
 mod update;
 
 use agent::Agent;
-use links::Navigation;
+use links::{Navigation, Order};
 use server::AGENT_ADDR;
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, UserAttentionType, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
     let app = tauri::Builder::default()
@@ -38,6 +38,11 @@ fn main() {
                 WebviewUrl::App("index.html".into())
             };
             let handle = app.handle().clone();
+            // Only the panel's main frame gets it, so only it can decide about secrets. Never printed.
+            let nonce = uuid::Uuid::new_v4().simple().to_string();
+            let owner = format!(
+                r#"if (location.origin === "http://{AGENT_ADDR}") window.__aresOwner = "{nonce}";"#
+            );
             WebviewWindowBuilder::new(app, "main", url)
                 .title("Ares Connect")
                 .inner_size(1000.0, 800.0)
@@ -47,12 +52,26 @@ fn main() {
                     links::open_outside(&url);
                     NewWindowResponse::Deny
                 })
-                .on_navigation(move |url| match links::route(url) {
+                .initialization_script(owner)
+                .on_navigation(move |url| match links::route(url, &nonce) {
                     Navigation::Stay => true,
                     Navigation::Update => {
                         update::apply(handle.clone());
                         false
                     }
+                    Navigation::Secret(Order::Attention) => {
+                        if let Some(window) = handle.get_webview_window("main") {
+                            let _ = window
+                                .request_user_attention(Some(UserAttentionType::Informational));
+                        }
+                        false
+                    }
+                    Navigation::Secret(order) => {
+                        // Without an agent of ours the snapshot does not change, and the panel says so.
+                        handle.state::<Agent>().tell(&order);
+                        false
+                    }
+                    Navigation::Ignore => false,
                     Navigation::Outside => {
                         links::open_outside(url);
                         false
