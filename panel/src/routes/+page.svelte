@@ -7,6 +7,18 @@
 
   const lang: Lang = detectLang();
   let showSettings = $state(false);
+  let frame = $state<HTMLIFrameElement>();
+  // True once the viewer says it can stand in for this header.
+  let embedded = $state(false);
+
+  function fromViewer({ source, data }: MessageEvent) {
+    if (!frame || source !== frame.contentWindow) return;
+    if (data?.iosrc === 'settings') showSettings = true;
+    if (data?.iosrc === 'ready') {
+      embedded = true;
+      frame.contentWindow?.postMessage({ iosrc: 'device', name: agent.snap.device?.name ?? t(lang, 'app') }, '*');
+    }
+  }
 
   onMount(() => {
     agent.start();
@@ -49,8 +61,10 @@
   const text = (d?: string) => (d && isKey(d) ? t(lang, d) : d);
 </script>
 
+<svelte:window onmessage={fromViewer} />
+
 <div class="shell">
-  <header class:hidden={agent.authRequired}>
+  <header class:hidden={agent.authRequired} class:gone={embedded && s.stage === 'streaming' && agent.online}>
     <div class="brand"><span class="logo"></span>{t(lang, 'app')}</div>
     <div class="right">
       {#if dev}
@@ -67,7 +81,7 @@
     {#if agent.authRequired}
       <Login {lang} />
     {:else if s.stage === 'streaming' && agent.online && agent.viewerSrc()}
-      <iframe title="iPhone" src={agent.viewerSrc()} allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
+      <iframe bind:this={frame} title="iPhone" src={agent.viewerSrc()} allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
     {:else if view}
       <section class="card">
         {#if view.spinner}<div class="spin"></div>{/if}
@@ -109,6 +123,7 @@
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
   .logo { width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(135deg, var(--accent), #8b5cf6); }
   header.hidden { visibility: hidden; }
+  header.gone { display: none; }
   .right { display: flex; align-items: center; gap: 8px; }
   .chip { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; }

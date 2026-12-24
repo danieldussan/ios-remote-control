@@ -10,7 +10,7 @@
   </head>
   <body data-state="connecting">
     <header>
-      <h1>Visor de iPhone</h1>
+      <h1 id="title">Visor de iPhone</h1>
       <div class="connection">
         <p id="status" role="status">Conectando…</p>
         <p class="meta"><span id="link"></span> <span id="fps"></span></p>
@@ -33,6 +33,7 @@
           </svg>
         </button>
         <button type="button" id="help-open" aria-haspopup="dialog">Atajos <kbd>F1</kbd></button>
+        <button type="button" id="settings" aria-haspopup="dialog" hidden>Conexión</button>
       </div>
     </header>
 
