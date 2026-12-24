@@ -1,5 +1,5 @@
 [package]
-name = "ios-remote-desktop"
+name = "ares-connect"
 version = "0.2.2"
 edition = "2021"
 
@@ -7,4 +7,5 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde_json = "1"
 tauri = { version = "2", features = ["image-png"] }

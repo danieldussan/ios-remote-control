@@ -27,11 +27,20 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-APP=ios-remote-desktop
-LIB="$PREFIX/lib/ios-remote-control"
-BIN="$PREFIX/bin/ios-remote-control"
-DESKTOP="$PREFIX/share/applications/ios-remote-control.desktop"
+APP=ares-connect
+AGENT=ares-connect-agent
+LIB="$PREFIX/lib/ares-connect"
+BIN="$PREFIX/bin/ares-connect"
+DESKTOP="$PREFIX/share/applications/ares-connect.desktop"
 ICON_DIR="$PREFIX/share/icons/hicolor"
+
+# Borra solo lo que este script instala; la carpeta se va si queda vacia.
+# uso: remove_copy CARPETA BINARIO AGENTE COMANDO
+remove_copy() {
+  local lib="$PREFIX/lib/$1"
+  rm -f "$lib/$2" "$lib/$3" "$PREFIX/bin/$4" "$PREFIX/share/applications/$4.desktop" "$ICON_DIR"/*/apps/"$2".png
+  [ ! -d "$lib" ] || rmdir "$lib" || echo "  (aviso: $lib tiene otros archivos; se conserva)"
+}
 
 refresh() {
   command -v update-desktop-database >/dev/null && update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
@@ -39,21 +48,20 @@ refresh() {
 }
 
 if [ "$UNINSTALL" = 1 ]; then
-  rm -rf "$LIB" "$BIN" "$DESKTOP"
-  rm -f "$ICON_DIR"/*/apps/$APP.png
+  remove_copy ares-connect "$APP" "$AGENT" ares-connect
   refresh
   echo "Desinstalada de $PREFIX"
   exit 0
 fi
 
-for f in "$APP" ios-agent; do
+for f in "$APP" "$AGENT"; do
   [ -x "$FROM/$f" ] || { echo "Falta $FROM/$f. Compila antes: scripts/build-desktop.sh --bundles deb" >&2; exit 1; }
 done
 
 # El agente (sidecar) tiene que estar junto al ejecutable de la app.
 mkdir -p "$LIB" "$(dirname "$BIN")" "$(dirname "$DESKTOP")"
 install -m 755 "$FROM/$APP" "$LIB/$APP"
-install -m 755 "$FROM/ios-agent" "$LIB/ios-agent"
+install -m 755 "$FROM/$AGENT" "$LIB/$AGENT"
 ln -sf "$LIB/$APP" "$BIN"
 
 for spec in "32x32:32x32.png" "128x128:128x128.png" "256x256:128x128@2x.png" "512x512:icon.png"; do
@@ -70,7 +78,7 @@ ICON_FILE="$ICON_DIR/512x512/apps/$APP.png"
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
-Name=iOS Remote Control
+Name=Ares Connect
 Comment=Control remoto de iPhone
 Exec=$LIB/$APP
 Icon=$ICON_FILE
@@ -79,10 +87,12 @@ Categories=Development;
 StartupWMClass=$APP
 EOF
 chmod 644 "$DESKTOP"
+# La instalacion con el nombre anterior. Los ajustes (~/.config) no se tocan.
+remove_copy ios-remote-control ios-remote-desktop ios-agent ios-remote-control
 refresh
 
 echo "Instalada en $PREFIX"
-echo "  Lanzador:  buscala como \"iOS Remote Control\" en tu menu de aplicaciones"
+echo "  Lanzador:  buscala como \"Ares Connect\" en tu menu de aplicaciones"
 echo "  Terminal:  $BIN"
 case ":$PATH:" in *":$PREFIX/bin:"*) ;; *) echo "  (aviso: $PREFIX/bin no esta en tu PATH; el lanzador funciona igual)";; esac
 command -v usbmuxd >/dev/null || echo "  (aviso: para el modo USB instala el paquete usbmuxd)"

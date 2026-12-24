@@ -1,4 +1,4 @@
-//! `ios-agent serve`: the panel, its API and the stream session in one process.
+//! `ares-connect-agent serve`: the panel, its API and the stream session in one process.
 
 mod account_api;
 pub mod api;
@@ -93,7 +93,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         replay: units.is_some(),
     }));
     println!(
-        "ios-agent: http://127.0.0.1:{}",
+        "ares-connect-agent: http://127.0.0.1:{}",
         listener.local_addr()?.port()
     );
 

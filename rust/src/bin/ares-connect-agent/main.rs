@@ -1,4 +1,4 @@
-//! `ios-agent`: the MCP server, the panel's agent, the Developer Mode wizard and the account.
+//! `ares-connect-agent`: the MCP server, the panel's agent, the Developer Mode wizard and the account.
 
 use std::{sync::Arc, time::Duration};
 
@@ -15,7 +15,7 @@ use ios_viewer::{
 };
 use rmcp::{ServiceExt, transport::stdio};
 
-const USAGE: &str = "uso: ios-agent serve [--port N] [--replay FILE] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
+const USAGE: &str = "uso: ares-connect-agent serve [--port N] [--replay FILE] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
 
 fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
     let mut options = agent::Options {
@@ -74,6 +74,8 @@ fn print(event: &Event) {
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Before anything reads the settings folder.
+    ios_viewer::config::migrate()?;
     let wizard = Wizard { backend: Usb };
     match args[..] {
         ["serve", ref rest @ ..] => {
