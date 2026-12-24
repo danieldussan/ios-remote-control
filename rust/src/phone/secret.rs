@@ -11,8 +11,10 @@ use tokio::{
 };
 
 use super::Phone;
+use crate::config::Config;
 
 const NO_APP: &str = "abre la app Ares Connect: ella guarda y escribe las claves";
+const OLD_APP: &str = "actualiza la app Ares Connect: esta versión no sabe en qué iPhone escribir";
 const LIST_WITHIN: Duration = Duration::from_secs(5);
 /// Covers the approval, the key store and the typing.
 const TYPE_WITHIN: Duration = Duration::from_secs(140);
@@ -77,7 +79,15 @@ impl Phone {
     }
 
     pub async fn type_secret(&self, name: &str) -> anyhow::Result<()> {
-        let body = serde_json::json!({ "name": name });
+        // A 1.x app ignores `device` and would type on its own iPhone.
+        if Config::load(&self.config_path).devices.len() > 1 {
+            let status = self.ask_app("/api/status", None, LIST_WITHIN).await?;
+            let knows = |devices: &Vec<Value>| devices.iter().any(|d| d["id"] == self.id.as_str());
+            if !status["devices"].as_array().is_some_and(knows) {
+                bail!(OLD_APP);
+            }
+        }
+        let body = serde_json::json!({ "name": name, "device": self.id });
         self.ask_app("/api/secret/type", Some(body), TYPE_WITHIN)
             .await
             .map(drop)

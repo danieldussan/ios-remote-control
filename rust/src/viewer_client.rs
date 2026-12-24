@@ -9,11 +9,58 @@ use anyhow::{Context, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+const STATUS_WITHIN: Duration = Duration::from_secs(5);
+/// The app may have to open the video stream before it can send the input.
+const INPUT_WITHIN: Duration = Duration::from_secs(25);
+
+/// What the app says of one iPhone.
 #[derive(Deserialize)]
-struct Status {
-    stage: String,
+pub(crate) struct Seen {
+    #[serde(default)]
+    id: String,
+    pub(crate) stage: String,
+    pub(crate) busy: Option<String>,
     viewer_port: Option<u16>,
     viewer_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Status {
+    /// Absent in a 1.x app, which has one iPhone, at the top level.
+    devices: Option<Vec<Seen>>,
+    #[serde(flatten)]
+    top: Seen,
+}
+
+impl Status {
+    /// The iPhone `id`. `alone` says it is the only one registered here: only
+    /// then is the iPhone of a 1.x app known to be it.
+    pub(crate) fn of(&self, id: &str, alone: bool) -> Option<&Seen> {
+        match &self.devices {
+            Some(devices) => devices.iter().find(|d| d.id == id),
+            None => alone.then_some(&self.top),
+        }
+    }
+}
+
+/// `None` if no app answers.
+pub(crate) async fn status(agent_url: &str, key_path: &Path) -> Option<Status> {
+    let url = format!("{agent_url}/api/status");
+    let key = std::fs::read_to_string(key_path).ok()?;
+    let cookie = format!("iosrc_auth={}", key.trim());
+    let client = http(STATUS_WITHIN);
+    let body = tokio::task::spawn_blocking(move || {
+        client
+            .get(&url)
+            .header("Cookie", &cookie)
+            .call()?
+            .body_mut()
+            .read_to_string()
+    })
+    .await
+    .ok()?
+    .ok()?;
+    serde_json::from_str(&body).ok()
 }
 
 /// Everything is local: an environment proxy must never see the cookie.
@@ -34,32 +81,21 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// The app's viewer, or `None` if no app is streaming.
-    pub async fn find(agent_url: &str, key_path: &Path) -> Option<Viewer> {
-        let url = format!("{agent_url}/api/status");
-        let key = std::fs::read_to_string(key_path).ok()?;
-        let cookie = format!("iosrc_auth={}", key.trim());
-        let http = http(Duration::from_secs(5));
-        let client = http.clone();
-        let body = tokio::task::spawn_blocking(move || {
-            client
-                .get(&url)
-                .header("Cookie", &cookie)
-                .call()?
-                .body_mut()
-                .read_to_string()
-        })
-        .await
-        .ok()?
-        .ok()?;
-        let status: Status = serde_json::from_str(&body).ok()?;
-        if status.stage != "streaming" {
+    /// The app's viewer of the iPhone `id`, or `None` if the app is not streaming it.
+    pub async fn find(agent_url: &str, key_path: &Path, id: &str, alone: bool) -> Option<Viewer> {
+        let status = status(agent_url, key_path).await?;
+        let seen = status.of(id, alone)?;
+        if seen.stage != "streaming" {
             return None;
         }
+        let path = match status.devices {
+            Some(_) => format!("/d/{id}"),
+            None => String::new(),
+        };
         Some(Viewer {
-            http,
-            base: format!("http://127.0.0.1:{}", status.viewer_port?),
-            cookie: format!("iosrc={}", status.viewer_token?),
+            http: http(INPUT_WITHIN),
+            base: format!("http://127.0.0.1:{}{path}", seen.viewer_port?),
+            cookie: format!("iosrc={}", seen.viewer_token.as_ref()?),
         })
     }
 
@@ -71,6 +107,8 @@ impl Viewer {
                 .post(format!("{}{route}", viewer.base))
                 .header("Cookie", &viewer.cookie)
                 .header("Content-Type", "application/json")
+                // This process holds the iPhone's lock: the app must not take it for a person.
+                .header("x-ares-actor", "ai")
                 .send(body.to_string())
                 .map(drop)
         })

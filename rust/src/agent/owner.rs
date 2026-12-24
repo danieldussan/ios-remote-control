@@ -102,7 +102,7 @@ mod tests {
         assert!(!secrets().bypass && !kept.bypass().unwrap());
 
         let waiting = approvals.clone();
-        let asked = tokio::spawn(async move { waiting.ask("A").await });
+        let asked = tokio::spawn(async move { waiting.ask("A", "d1", None).await });
         sleep(Duration::from_millis(10)).await;
         let id = secrets().pending.unwrap().id;
         let line = format!(r#"{{"secret":"decide","id":"{id}","allow":true}}"#);

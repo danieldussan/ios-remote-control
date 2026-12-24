@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use idevice::cryptexd::{Cryptex1Assets, install_ddi, installed_ddi};
-use tokio::time::timeout;
+use tokio::{sync::Mutex, time::timeout};
 
 use super::{Device, Target};
 
@@ -113,6 +113,10 @@ pub async fn ensure(
     if installed.is_some() {
         return Ok(());
     }
+    // ponytail: installs one at a time. The download folder is named by pid, and a
+    // re-download deletes the cache another iPhone may be reading.
+    static INSTALLING: Mutex<()> = Mutex::const_new(());
+    let _one_at_a_time = INSTALLING.lock().await;
 
     let dir = cache()?;
     let cached = complete(&dir);

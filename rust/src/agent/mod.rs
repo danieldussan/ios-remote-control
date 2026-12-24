@@ -4,7 +4,9 @@ mod account_api;
 pub mod api;
 pub mod approvals;
 pub mod auth;
+mod device_api;
 pub mod devmode;
+pub mod fleet;
 pub mod gate;
 pub mod owner;
 mod panel;
@@ -20,9 +22,12 @@ use tokio::{net::TcpListener, sync::watch, time::timeout};
 
 use crate::{
     account::{Account, Settings},
-    config,
+    config::{self, Config, Entry},
     device::AccessUnit,
+    registry::Registry,
+    turn,
     vault::{SystemStore, Vault},
+    viewer::Front,
     viewer::codec,
 };
 use approvals::Approvals;
@@ -34,6 +39,24 @@ pub struct Options {
     pub port: u16,
     /// Loop this recording instead of using an iPhone.
     pub replay: Option<PathBuf>,
+    /// With a replay: this many fake iPhones, instead of those of the settings.
+    pub devices: Option<usize>,
+}
+
+/// `count` iPhones that exist only in memory.
+fn fake(viewer_port: u16, count: usize) -> Registry {
+    let devices = (1..=count)
+        .map(|n| Entry {
+            id: format!("{n:08x}"),
+            name: Some(format!("iPhone {n}")),
+            udid: Some(format!("REPLAY-{n}")),
+            ..Entry::default()
+        })
+        .collect();
+    Registry::in_memory(Config {
+        viewer_port,
+        devices,
+    })
 }
 
 fn recording(path: PathBuf) -> anyhow::Result<Vec<AccessUnit>> {
@@ -106,7 +129,9 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", options.port))
         .await
         .with_context(|| format!("cannot listen on 127.0.0.1:{}", options.port))?;
-    let shared = Arc::new(state::Shared::new());
+    let shared = Arc::new(state::Shared::locked_in(turn::dir(&config_path)));
+    let busy = shared.clone();
+    tokio::spawn(async move { busy.watch_busy().await });
     let account = Account::new(Settings::from_env());
     // From the file alone: a valid lease opens at once, without the network.
     shared.set_account(account.status());
@@ -124,11 +149,17 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         });
     }
     tokio::spawn(forget_when_closed(shared.clone(), approvals.clone()));
+    // After the port is ours: a second `serve` must not write the settings.
+    let registry = Arc::new(match options.devices {
+        Some(count) => fake(Config::load(&config_path).viewer_port, count),
+        None => Registry::open(config_path)?,
+    });
+    let front = Arc::new(Front::bind(registry.config().viewer_port).await?);
     let router = api::router(Arc::new(api::Api {
         account,
         open_browser: gate::open_browser,
         shared: shared.clone(),
-        config_path: config_path.clone(),
+        registry: registry.clone(),
         vault: vault.clone(),
         approvals: approvals.clone(),
         key,
@@ -141,14 +172,13 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     );
 
     let (stop, stopped) = watch::channel(false);
-    let supervisor = supervisor::Supervisor::new(devmode::Usb, shared, config_path);
-    // Not spawned: the futures of `idevice` are not `Send`.
-    let flow = async {
-        match units {
-            Some(units) => supervisor.replay(units, stopped).await,
-            None => supervisor.run(stopped).await,
-        }
-    };
+    let flow = fleet::Fleet {
+        shared,
+        registry,
+        front,
+        replay: units.map(Arc::from),
+    }
+    .run(stopped);
     let mut flow = std::pin::pin!(flow);
     let signalled = tokio::select! {
         served = axum::serve(listener, router) => return served.context("HTTP server"),

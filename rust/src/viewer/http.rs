@@ -3,12 +3,12 @@
 use std::{
     convert::Infallible,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, PoisonError},
     task::{Context, Poll},
 };
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, FromRequest, RawQuery, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
@@ -21,16 +21,19 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{
+    Apps,
     session::{self, Command, Hub, PasteboardGuard},
     side::Ask,
 };
 
 const COOKIE: &str = "iosrc";
+const ACTOR: &str = "x-ares-actor";
 const BODY_LIMIT: usize = 16 * 1024;
 const TEXT_LIMIT: usize = 4000;
 const KEYS_LIMIT: usize = 16;
 
 pub struct App {
+    pub id: String,
     pub token: String,
     /// How the iPhone is reached: `usb`, `network` or `replay`.
     pub link: &'static str,
@@ -39,7 +42,7 @@ pub struct App {
     pub asks: mpsc::Sender<Ask>,
 }
 
-type Shared = State<Arc<App>>;
+type Shared = Extension<Arc<App>>;
 
 /// Constant time for equal lengths; the length of the token is not a secret.
 pub(crate) fn same(a: &str, b: &str) -> bool {
@@ -50,13 +53,14 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+/// Every one of them: a 1.x cookie of `Path=/` may come along.
+fn cookie_tokens(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .filter_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
 #[derive(Deserialize)]
@@ -142,7 +146,36 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Input<T> {
     }
 }
 
-async fn touch(State(app): Shared, Input(touch): Input<Touch>) -> StatusCode {
+/// Input for the iPhone. The MCP says it is the AI and already holds the lock;
+/// anyone else is a person, refused while an AI has it. Letting go is never
+/// refused: nothing may stay pressed.
+async fn input(app: &App, headers: &HeaderMap, command: Option<Command>) -> Response {
+    let ai = headers.get(ACTOR).is_some_and(|actor| actor == "ai");
+    if let Some(command) = &command
+        && !ai
+    {
+        let release = match command {
+            Command::Touch { contact, .. } => !contact,
+            Command::Keys(usages) => usages.is_empty(),
+            _ => false,
+        };
+        if !app.hub.person().act() && !release {
+            let body = Json(json!({ "code": "ai_busy" }));
+            return (StatusCode::LOCKED, body).into_response();
+        }
+    }
+    run(app, command).await.into_response()
+}
+
+async fn take(Extension(app): Shared, Input(_): Input<serde_json::Value>) -> StatusCode {
+    if app.hub.person().take().await {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+async fn touch(Extension(app): Shared, headers: HeaderMap, Input(touch): Input<Touch>) -> Response {
     let command = match touch {
         Touch::Contact { x, y } => Command::Touch {
             contact: true,
@@ -156,22 +189,30 @@ async fn touch(State(app): Shared, Input(touch): Input<Touch>) -> StatusCode {
         },
         Touch::Tap { x, y } => Command::Tap { x, y },
     };
-    run(&app, Some(command)).await
+    input(&app, &headers, Some(command)).await
 }
 
-async fn key(State(app): Shared, Input(body): Input<Keys>) -> StatusCode {
-    run(&app, keys_command(body.usages)).await
+async fn key(Extension(app): Shared, headers: HeaderMap, Input(body): Input<Keys>) -> Response {
+    input(&app, &headers, keys_command(body.usages)).await
 }
 
-async fn button(State(app): Shared, Input(body): Input<Button>) -> StatusCode {
-    run(&app, button_command(&body.name)).await
+async fn button(
+    Extension(app): Shared,
+    headers: HeaderMap,
+    Input(body): Input<Button>,
+) -> Response {
+    input(&app, &headers, button_command(&body.name)).await
 }
 
-async fn clipboard(State(app): Shared, Input(body): Input<Clipboard>) -> StatusCode {
-    run(&app, paste_command(body.text)).await
+async fn clipboard(
+    Extension(app): Shared,
+    headers: HeaderMap,
+    Input(body): Input<Clipboard>,
+) -> Response {
+    input(&app, &headers, paste_command(body.text)).await
 }
 
-async fn codec(State(app): Shared) -> Response {
+async fn codec(Extension(app): Shared) -> Response {
     match app.hub.codec() {
         Some(codec) => Json(json!({ "codec": codec })).into_response(),
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -189,7 +230,7 @@ impl futures_core::Stream for Pictures {
 }
 
 /// `?h264=1`: this page cannot decode HEVC.
-async fn stream(State(app): Shared, RawQuery(query): RawQuery) -> Response {
+async fn stream(Extension(app): Shared, RawQuery(query): RawQuery) -> Response {
     let h264 = query.as_deref() == Some("h264=1");
     let body = Body::from_stream(Pictures(app.hub.subscribe(h264)));
     ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
@@ -209,13 +250,13 @@ fn answered(response: Option<impl IntoResponse>) -> Response {
     }
 }
 
-async fn screenshot(State(app): Shared) -> Response {
+async fn screenshot(Extension(app): Shared) -> Response {
     let png = ask(&app, Ask::Screenshot).await;
     answered(png.map(|png| ([(header::CONTENT_TYPE, "image/png")], png)))
 }
 
-async fn copied(State(app): Shared) -> Response {
-    copied_unless(&app, &session::PASTEBOARD).await
+async fn copied(Extension(app): Shared) -> Response {
+    copied_unless(&app, app.hub.pasteboard()).await
 }
 
 /// Refused if a secret was on the pasteboard at any point while the iPhone was answering.
@@ -226,17 +267,18 @@ async fn copied_unless(app: &App, guard: &PasteboardGuard) -> Response {
     answered(text.map(|text| Json(json!({ "text": text }))))
 }
 
-async fn language(State(app): Shared) -> Response {
+async fn language(Extension(app): Shared) -> Response {
     let language = ask(&app, Ask::Language).await;
     answered(language.map(|language| Json(json!({ "language": language }))))
 }
 
-async fn info(State(app): Shared) -> Response {
-    Json(json!({ "link": app.link })).into_response()
+async fn info(Extension(app): Shared) -> Response {
+    let busy = app.hub.person().busy();
+    Json(json!({ "link": app.link, "busy": busy })).into_response()
 }
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
-async fn quality(State(app): Shared, Input(body): Input<Quality>) -> StatusCode {
+async fn quality(Extension(app): Shared, Input(body): Input<Quality>) -> StatusCode {
     if !app.hub.set_light(body.light) {
         return StatusCode::NO_CONTENT;
     }
@@ -244,7 +286,7 @@ async fn quality(State(app): Shared, Input(body): Input<Quality>) -> StatusCode 
     run(&app, Some(Command::Restart)).await
 }
 
-async fn restart(State(app): Shared, Json(_): Json<serde_json::Value>) -> StatusCode {
+async fn restart(Extension(app): Shared, Json(_): Json<serde_json::Value>) -> StatusCode {
     run(&app, Some(Command::Restart)).await
 }
 
@@ -285,27 +327,45 @@ fn file(kind: &'static str, content: &'static str) -> impl IntoResponse {
     )
 }
 
-async fn auth(State(app): Shared, request: Request, next: Next) -> Response {
-    let login = (request.method() == Method::GET && request.uri().path() == "/")
+/// Which iPhone a request is for: by path, or at the root by its token.
+fn find(apps: &Apps, id: Option<&str>, token: &str) -> Option<Arc<App>> {
+    let apps = apps.read().unwrap_or_else(PoisonError::into_inner);
+    let matches = |app: &&Arc<App>| same(token, &app.token);
+    match id {
+        Some(id) => apps.get(id).filter(matches).cloned(),
+        None => apps.values().find(matches).cloned(),
+    }
+}
+
+async fn auth(State(apps): State<Apps>, mut request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let (id, page) = match path.strip_prefix("/d/") {
+        Some(rest) => {
+            let (id, page) = rest.split_once('/').unwrap_or((rest, ""));
+            (Some(id), page)
+        }
+        None => (None, path.trim_start_matches('/')),
+    };
+    let login = (request.method() == Method::GET && page.is_empty())
         .then(|| request.uri().query()?.strip_prefix("t="))
         .flatten();
     if let Some(token) = login {
-        if !same(token, &app.token) {
+        let Some(app) = find(&apps, id, token) else {
             return StatusCode::UNAUTHORIZED.into_response();
-        }
-        let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
+        };
+        let home = format!("/d/{}/", app.id);
+        let cookie = format!("{COOKIE}={token}; Path={home}; HttpOnly; SameSite=Strict");
         return (
             StatusCode::SEE_OTHER,
-            [
-                (header::SET_COOKIE, cookie.as_str()),
-                (header::LOCATION, "/"),
-            ],
+            [(header::SET_COOKIE, cookie), (header::LOCATION, home)],
         )
             .into_response();
     }
-    if !cookie_token(request.headers()).is_some_and(|t| same(t, &app.token)) {
+    let app = cookie_tokens(request.headers()).find_map(|token| find(&apps, id, token));
+    let Some(app) = app else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
+    request.extensions_mut().insert(app);
     let mut response = next.run(request).await;
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -314,26 +374,32 @@ async fn auth(State(app): Shared, request: Request, next: Next) -> Response {
     response
 }
 
-pub fn router(app: Arc<App>) -> Router {
-    PAGES
-        .iter()
-        .fold(Router::new(), |router, &(path, kind, content)| {
-            router.route(path, get(move || async move { file(kind, content) }))
+/// Every route under `/d/{id}/` and, as in 1.x, at the root.
+pub(crate) fn router(apps: Apps) -> Router {
+    ["", "/d/{id}"]
+        .into_iter()
+        .fold(Router::new(), |router, prefix| {
+            let at = |path: &str| format!("{prefix}{path}");
+            PAGES
+                .iter()
+                .fold(router, |router, &(path, kind, content)| {
+                    router.route(&at(path), get(move || async move { file(kind, content) }))
+                })
+                .route(&at("/codec"), get(codec))
+                .route(&at("/stream.bin"), get(stream))
+                .route(&at("/touch"), post(touch))
+                .route(&at("/key"), post(key))
+                .route(&at("/button"), post(button))
+                .route(&at("/clipboard"), post(clipboard).get(copied))
+                .route(&at("/restart"), post(restart))
+                .route(&at("/quality"), post(quality))
+                .route(&at("/screenshot"), get(screenshot))
+                .route(&at("/language"), get(language))
+                .route(&at("/info"), get(info))
+                .route(&at("/take"), post(take))
         })
-        .route("/codec", get(codec))
-        .route("/stream.bin", get(stream))
-        .route("/touch", post(touch))
-        .route("/key", post(key))
-        .route("/button", post(button))
-        .route("/clipboard", post(clipboard).get(copied))
-        .route("/restart", post(restart))
-        .route("/quality", post(quality))
-        .route("/screenshot", get(screenshot))
-        .route("/language", get(language))
-        .route("/info", get(info))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .layer(middleware::from_fn_with_state(app.clone(), auth))
-        .with_state(app)
+        .layer(middleware::from_fn_with_state(apps, auth))
 }
 
 #[cfg(test)]
@@ -375,9 +441,10 @@ mod tests {
     #[test]
     fn token_is_read_from_the_cookie_header() {
         let mut headers = HeaderMap::new();
-        assert_eq!(cookie_token(&headers), None);
-        headers.insert(header::COOKIE, "a=1; xiosrc=no; iosrc=yes".parse().unwrap());
-        assert_eq!(cookie_token(&headers), Some("yes"));
+        assert_eq!(cookie_tokens(&headers).next(), None);
+        let cookies = "a=1; xiosrc=no; iosrc=yes; iosrc=too";
+        headers.insert(header::COOKIE, cookies.parse().unwrap());
+        assert_eq!(cookie_tokens(&headers).collect::<Vec<_>>(), ["yes", "too"]);
     }
 
     #[test]
@@ -398,7 +465,8 @@ mod tests {
     }
 
     fn app(asks: mpsc::Sender<Ask>) -> Shared {
-        State(Arc::new(App {
+        Extension(Arc::new(App {
+            id: String::new(),
             token: String::new(),
             link: "usb",
             hub: Hub::new(),

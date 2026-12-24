@@ -5,6 +5,7 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +27,12 @@ fn lease() -> String {
         .sign(format!("ares-connect-lease-v1\n{payload}").as_bytes());
     format!("{payload}.{}", B64.encode(signature.to_bytes()))
 }
+
+/// Two registered iPhones with the same name, and one with its own.
+const SEVERAL: &str = r#"{"devices":[
+    {"id":"aaaaaaaa","udid":"test-udid","name":"Ana"},
+    {"id":"bbbbbbbb","udid":"test-udid-b","name":"Beto"},
+    {"id":"cccccccc","udid":"test-udid-c","name":"ana"}]}"#;
 
 struct Server {
     home: PathBuf,
@@ -49,6 +56,10 @@ impl Server {
         std::fs::create_dir_all(&home).unwrap();
         let config = json!({"mode":"network","host":"127.0.0.1","port":9,"udid":"test-udid"});
         std::fs::write(home.join("agent.json"), config.to_string()).unwrap();
+        Server::spawn(home, signed_in, agent)
+    }
+
+    fn spawn(home: PathBuf, signed_in: bool, agent: &str) -> (Server, Value) {
         if signed_in {
             let account = json!({"client_id":"c","access_token":"a","refresh_token":"r",
                 "access_expires":now() + 3600,"lease":lease()});
@@ -88,6 +99,18 @@ impl Server {
         self.send(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}));
         let line = self.lines.next().expect("server closed").unwrap();
         serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
+    }
+
+    /// Whether it failed, and the text of the answer.
+    fn call(&mut self, name: &str, arguments: Value) -> (bool, String) {
+        let result = self.request("tools/call", json!({"name": name, "arguments": arguments}));
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        (result["isError"] == true, text.to_owned())
+    }
+
+    /// Settings with several iPhones, read by every call.
+    fn several(&self) {
+        std::fs::write(self.home.join("agent.json"), SEVERAL).unwrap();
     }
 }
 
@@ -175,9 +198,12 @@ fn signed_out_every_tool_asks_to_sign_in() {
         ),
         ("list_secrets", json!({})),
         ("type_secret", json!({"name": "PIN"})),
+        ("list_devices", json!({})),
     ];
     assert_eq!(calls.len(), golden["tools"].as_array().unwrap().len());
     let (mut server, _) = Server::start();
+    // Even with no way to tell which iPhone.
+    server.several();
     for (name, arguments) in calls {
         let result = server.request("tools/call", json!({"name": name, "arguments": arguments}));
         assert_eq!(result["isError"], true, "{name}");
@@ -229,7 +255,7 @@ fn cancelling_type_secret_closes_the_connection_to_the_app() {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let mut read = Vec::new();
-    while !read.ends_with(br#"{"name":"PIN"}"#) {
+    while !read.ends_with(br#"{"device":"default","name":"PIN"}"#) {
         let mut part = [0; 256];
         let got = request.read(&mut part).unwrap();
         assert!(got > 0, "closed before the whole request");
@@ -241,4 +267,159 @@ fn cancelling_type_secret_closes_the_connection_to_the_app() {
     );
     let closed = request.read(&mut [0; 1]);
     assert!(matches!(closed, Ok(0)), "still open: {closed:?}");
+}
+
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn with_several_iphones_none_is_guessed() {
+    let (mut server, _) = Server::launch(true);
+    server.several();
+    let (failed, text) = server.call("press_button", json!({"button": "home"}));
+    assert!(failed);
+    for named in ["Ana (aaaaaaaa)", "Beto (bbbbbbbb)", "ana (cccccccc)"] {
+        assert!(text.contains(named), "{text}");
+    }
+    let (failed, text) = server.call("list_apps", json!({"device": "Carla"}));
+    assert!(failed && text.contains("no hay ningún iPhone"), "{text}");
+    let (failed, text) = server.call("list_apps", json!({"device": "ANA"}));
+    assert!(failed && text.contains("varios iPhone se llaman"), "{text}");
+    assert!(!text.contains("bbbbbbbb"), "{text}");
+}
+
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn coordinates_belong_to_the_screenshot_of_that_iphone() {
+    let app = FakeApp::start();
+    let (mut server, _) = Server::with_agent(true, &app.url);
+    server.several();
+    let (failed, text) = server.call("tap", json!({"x": 1, "y": 1, "device": "beto"}));
+    assert!(
+        failed && text.contains("toma una screenshot antes"),
+        "{text}"
+    );
+    assert!(app.posts().is_empty());
+}
+
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn list_devices_says_who_is_connected_and_busy() {
+    let app = FakeApp::start();
+    let (mut server, _) = Server::with_agent(true, &app.url);
+    server.several();
+    // Without the key the app cannot be asked, as when it is closed.
+    let (_, text) = server.call("list_devices", json!({}));
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        listed[0],
+        json!({"id": "aaaaaaaa", "name": "Ana", "connected": null, "busy": null})
+    );
+    std::fs::write(server.home.join("access.key"), "key").unwrap();
+    let (_, text) = server.call("list_devices", json!({}));
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        listed[0],
+        json!({"id": "aaaaaaaa", "name": "Ana", "connected": true, "busy": "person"})
+    );
+    assert_eq!(listed[2]["connected"], false);
+    assert!(!text.contains("test-udid"), "{text}");
+}
+
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn two_assistants_take_turns_on_one_iphone_but_not_on_two() {
+    let app = FakeApp::start();
+    let (mut first, _) = Server::with_agent(true, &app.url);
+    first.several();
+    std::fs::write(first.home.join("access.key"), "key").unwrap();
+    let (mut second, _) = Server::spawn(first.home.clone(), true, &app.url);
+    let home = |device| json!({"button": "home", "device": device});
+    let (failed, text) = first.call("press_button", home("aaaaaaaa"));
+    assert!(!failed, "{text}");
+    let (failed, text) = second.call("press_button", home("aaaaaaaa"));
+    assert!(failed);
+    assert_eq!(
+        text,
+        "otro asistente o la persona está usando Ana; inténtalo más tarde o usa otro iPhone"
+    );
+    let (failed, text) = second.call("press_button", home("bbbbbbbb"));
+    assert!(!failed, "{text}");
+    assert_eq!(app.posts(), ["/d/aaaaaaaa/button", "/d/bbbbbbbb/button"]);
+
+    // A person takes control.
+    let until = (now() + 60) * 1000;
+    std::fs::write(first.home.join("locks/aaaaaaaa.person"), until.to_string()).unwrap();
+    let (failed, text) = first.call("press_button", home("aaaaaaaa"));
+    assert!(failed);
+    assert_eq!(
+        text,
+        "la persona tomó el control de Ana; no sigas hasta que te lo pida"
+    );
+}
+
+/// A 2.0 app streaming the first two iPhones of `SEVERAL`.
+struct FakeApp {
+    url: String,
+    posts: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeApp {
+    fn start() -> FakeApp {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let posts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = posts.clone();
+        std::thread::spawn(move || {
+            let device = |id, stage, busy| {
+                json!({"id": id, "stage": stage, "busy": busy,
+                       "viewer_port": port, "viewer_token": "tok"})
+            };
+            let status = json!({"stage": "multiple", "devices": [
+                device("aaaaaaaa", "streaming", Some("person")),
+                device("bbbbbbbb", "streaming", None),
+                device("cccccccc", "no_device", None),
+            ]})
+            .to_string();
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(value) = lower.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                let (method, rest) = first.split_once(' ').unwrap();
+                let reply = if method == "GET" {
+                    status.as_str()
+                } else {
+                    seen.lock()
+                        .unwrap()
+                        .push(rest.split(' ').next().unwrap().to_owned());
+                    ""
+                };
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .unwrap();
+            }
+        });
+        FakeApp {
+            url: format!("http://127.0.0.1:{port}"),
+            posts,
+        }
+    }
+
+    fn posts(&self) -> Vec<String> {
+        self.posts.lock().unwrap().clone()
+    }
 }
