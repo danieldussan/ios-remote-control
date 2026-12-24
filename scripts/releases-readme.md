@@ -1,0 +1,179 @@
+# Ares Connect
+
+Descargas de Ares Connect · Ares Connect downloads. [Español](#español) · [English](#english)
+
+## Español
+
+### Qué es
+
+Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Incluye un servidor MCP para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
+
+**Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
+
+Probado por una persona: **solo Linux**. La versión de Windows se compila pero nadie la ha probado. No hay versión publicada para macOS.
+
+### Requisitos
+
+| | |
+|---|---|
+| Cuenta | Suscripción activa de Ares. |
+| iPhone | **iOS 27 o superior** con el modo desarrollador activo (la app te ayuda a activarlo). |
+| Linux | x86_64, `webkit2gtk-4.1` y `gtk3`. Para USB: `usbmuxd`. |
+| Windows | x86_64. Para USB: iTunes o "Apple Devices". |
+| Acceso remoto | [Tailscale](https://tailscale.com) en ambos dispositivos, con HTTPS habilitado en tu tailnet. |
+
+### Instalación
+
+**Linux** (recomendada; usa el WebKitGTK de tu sistema, sin root, en `~/.local`):
+
+```bash
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-linux.sh | bash
+```
+
+También hay `.deb` y `.AppImage` en la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest). El `.AppImage` trae su propio WebKit y puede fallar en distros rodantes con Wayland.
+
+**Windows:** descarga `ares-connect-windows-x86_64.exe` de la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest). No está firmado: SmartScreen mostrará un aviso.
+
+Cada release incluye `SHA256SUMS` para comprobar las descargas.
+
+### Actualización
+
+La app avisa cuando hay una versión nueva.
+
+| Instalación | Cómo actualizar |
+|---|---|
+| Windows y AppImage | Botón **Actualizar** del aviso: descarga, instala y reinicia. |
+| `install-linux.sh` | `curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-linux.sh \| bash -s update` |
+| `.deb` | Descarga el nuevo e instálalo. |
+
+Para desinstalar la instalación de `install-linux.sh`, usa el mismo comando con `uninstall`.
+
+### Iniciar sesión
+
+Abre la app y pulsa **Iniciar sesión**: se abre el navegador, entras con tu cuenta de Ares y vuelves a la app. Se hace desde el propio computador, no por acceso remoto. Sin interfaz: `ares-connect-agent login` (`account` muestra el estado y `logout` cierra la sesión).
+
+#### Sin conexión
+
+Si el computador se queda sin conexión con el servicio, Ares Connect sigue funcionando hasta **72 horas** desde la última comprobación. Después necesita conectarse de nuevo.
+
+### Primer uso
+
+1. Conecta el iPhone por USB, desbloquéalo y toca **Confiar**.
+2. Si el modo desarrollador está apagado, pulsa **Activar** y sigue los pasos.
+3. Toca, desliza y escribe en el visor. Pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo controlas.
+
+Sin cable: en **Conexión** elige *Red / Tailscale*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
+
+### Acceso remoto
+
+En **Conexión → Acceso remoto** pulsa **Activar acceso remoto**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).
+
+### Problemas frecuentes
+
+| Síntoma | Qué hacer |
+|---|---|
+| "Falta el servicio USB de Apple" | Instala `usbmuxd` (Linux) o iTunes / "Apple Devices" (Windows). |
+| `does not offer ... displayservice` | Pulsa **Reiniciar la conexión** en el visor. |
+| El vídeo se corta cada pocos segundos | La pantalla del iPhone se apaga: Bloqueo automático en "Nunca". |
+| El vídeo va a saltos | Activa **Modo ligero**. |
+| No se alcanza el iPhone (modo red) | Tailscale activo en el iPhone y pantalla encendida. |
+| `access denied` al activar el acceso remoto | Ejecuta una vez `sudo tailscale set --operator=$USER`. |
+| Un puerto ya está en uso | Cambia `viewer_port` en `~/.config/ares-connect/agent.json`. |
+
+### Que tu IA lo controle (MCP)
+
+Registra el servidor MCP en Claude Code como `iphone` (usa el agente de la app; si no hay app, lo descarga). Con `bash -s uninstall` se quita. La IA ve todo lo que hay en la pantalla: no apruebes acciones automáticamente si hay chats o bancos abiertos.
+
+```bash
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-mcp.sh | bash
+```
+
+## English
+
+### What it is
+
+A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. It ships an MCP server so your AI can control the phone while you watch, and remote access from another device on your private network.
+
+**It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
+
+Tested by a person: **Linux only**. The Windows version is built but nobody has tried it. No macOS version is published.
+
+### Requirements
+
+| | |
+|---|---|
+| Account | Active Ares subscription. |
+| iPhone | **iOS 27 or later** with Developer Mode on (the app helps you enable it). |
+| Linux | x86_64, `webkit2gtk-4.1` and `gtk3`. For USB: `usbmuxd`. |
+| Windows | x86_64. For USB: iTunes or "Apple Devices". |
+| Remote access | [Tailscale](https://tailscale.com) on both devices, with HTTPS enabled on your tailnet. |
+
+### Install
+
+**Linux** (recommended; uses your system's WebKitGTK, no root, installs to `~/.local`):
+
+```bash
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-linux.sh | bash
+```
+
+A `.deb` and an `.AppImage` are on the [download page](https://github.com/danieldussan/ares-connect-releases/releases/latest). The `.AppImage` bundles its own WebKit and can fail on rolling distros under Wayland.
+
+**Windows:** download `ares-connect-windows-x86_64.exe` from the [download page](https://github.com/danieldussan/ares-connect-releases/releases/latest). It is not signed: SmartScreen will warn you.
+
+Every release has a `SHA256SUMS` file to check your downloads.
+
+### Update
+
+The app tells you when there is a new version.
+
+| Installed with | How to update |
+|---|---|
+| Windows and AppImage | The **Update** button: downloads, installs and restarts. |
+| `install-linux.sh` | `curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-linux.sh \| bash -s update` |
+| `.deb` | Download the new one and install it. |
+
+To uninstall an `install-linux.sh` install, run the same command with `uninstall`.
+
+### Sign in
+
+Open the app and press **Sign in**: your browser opens, you sign in with your Ares account and go back to the app. This is done on the computer itself, not through remote access. Without the window: `ares-connect-agent login` (`account` shows the state, `logout` signs out).
+
+#### Offline
+
+If the computer cannot reach the service, Ares Connect keeps working for **72 hours** from the last check. After that it needs to connect again.
+
+### First use
+
+1. Plug the iPhone in over USB, unlock it and tap **Trust**.
+2. If Developer Mode is off, press **Enable** and follow the steps.
+3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it.
+
+Without a cable: in **Connection** choose *Network / Tailscale*, press **Pair over USB** (once), pick your iPhone and save.
+
+### Remote access
+
+In **Connection → Remote access** press **Enable remote access**. On the other device, with Tailscale on the same account, open the address the app shows and scan the QR code or paste the access key. It uses `tailscale serve` (your tailnet only, never Funnel).
+
+### Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| "Apple USB service missing" | Install `usbmuxd` (Linux) or iTunes / "Apple Devices" (Windows). |
+| `does not offer ... displayservice` | Press the restart-connection button in the viewer. |
+| Video drops every few seconds | The iPhone's screen turns off: set Auto-Lock to "Never". |
+| Video stutters | Turn on **Modo ligero** (light mode). |
+| Can't reach the iPhone (network mode) | Tailscale running on the iPhone, screen on. |
+| `access denied` when enabling remote access | Run once: `sudo tailscale set --operator=$USER`. |
+| A port is already in use | Change `viewer_port` in `~/.config/ares-connect/agent.json`. |
+
+### Let your AI control it (MCP)
+
+Registers the MCP server in Claude Code as `iphone` (it uses the app's agent; without the app it downloads it). `bash -s uninstall` removes it. The AI sees everything on the screen: do not auto-approve actions while chats or banking apps are open.
+
+```bash
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-mcp.sh | bash
+```
+
+## Licencia · License
+
+Software propietario, todos los derechos reservados · Proprietary software, all rights reserved. Third-party licences: `THIRD-PARTY-NOTICES.txt`.
