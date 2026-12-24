@@ -85,6 +85,14 @@ async fn version() -> Response {
     Json(json!({ "name": "ares-connect", "version": version })).into_response()
 }
 
+/// Where an assistant finds this agent. Nothing for an AppImage: its files move on every run.
+async fn mcp_command() -> Response {
+    let command = std::env::current_exe()
+        .ok()
+        .filter(|_| std::env::var_os("APPIMAGE").is_none());
+    Json(json!({ "command": command.map(|path| path.display().to_string()) })).into_response()
+}
+
 async fn follow(mut socket: WebSocket, shared: Arc<Shared>) {
     let mut snapshots = shared.subscribe();
     loop {
@@ -301,6 +309,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/check", get(async || ok()))
         .route("/api/status", get(status))
+        .route("/api/mcp", get(mcp_command))
         .route("/api/logs", get(logs))
         .route("/api/connection", get(connection))
         .route("/api/tailscale/peers", get(peers))

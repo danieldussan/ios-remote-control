@@ -187,7 +187,21 @@ const T = {
   },
   update_t: { es: 'Versión {version} disponible', en: 'Version {version} available', pt: 'Versão {version} disponível' },
   update: { es: 'Actualizar', en: 'Update', pt: 'Atualizar' },
-  later: { es: 'Después', en: 'Later', pt: 'Depois' }
+  later: { es: 'Después', en: 'Later', pt: 'Depois' },
+  ai: { es: 'Conectar tu IA', en: 'Connect your AI', pt: 'Conectar sua IA' },
+  ai_d: {
+    es: 'Tu asistente puede ver la pantalla del iPhone, tocar, escribir y abrir apps (MCP). No se instala nada en el teléfono.',
+    en: 'Your assistant can see the iPhone screen, tap, type and open apps (MCP). Nothing is installed on the phone.',
+    pt: 'Seu assistente pode ver a tela do iPhone, tocar, digitar e abrir apps (MCP). Nada é instalado no telefone.'
+  },
+  ai_which: { es: '¿Qué asistente usas?', en: 'Which assistant do you use?', pt: 'Qual assistente você usa?' },
+  ai_terminal: { es: 'Ejecuta esto en una terminal:', en: 'Run this in a terminal:', pt: 'Execute isto em um terminal:' },
+  ai_file: { es: 'Añade esto a este archivo (si ya tiene "mcpServers", agrega solo "iphone"):', en: 'Add this to this file (if it already has "mcpServers", add only "iphone"):', pt: 'Adicione isto a este arquivo (se já tiver "mcpServers", adicione só "iphone"):' },
+  ai_config: { es: 'Añade esta configuración en tu cliente MCP:', en: 'Add this configuration to your MCP client:', pt: 'Adicione esta configuração no seu cliente MCP:' },
+  ai_installer: { es: 'Con esta instalación, ejecuta este comando en una terminal (registra Claude Code):', en: 'With this install, run this command in a terminal (registers Claude Code):', pt: 'Com esta instalação, execute este comando em um terminal (registra o Claude Code):' },
+  ai_then: { es: 'Reinicia el asistente, deja esta app abierta para ver lo que hace y pídele, por ejemplo:', en: 'Restart the assistant, keep this app open to watch it and ask, for example:', pt: 'Reinicie o assistente, deixe este app aberto para ver o que ele faz e peça, por exemplo:' },
+  ai_example: { es: 'Mira la pantalla de mi iPhone y dime qué notificaciones hay.', en: 'Look at my iPhone screen and tell me which notifications there are.', pt: 'Olhe a tela do meu iPhone e diga quais notificações há.' },
+  ai_privacy: { es: 'La IA ve todo lo que hay en pantalla. No apruebes sus acciones automáticamente si hay chats o bancos abiertos.', en: 'The AI sees everything on screen. Do not auto-approve its actions while chats or banking apps are open.', pt: 'A IA vê tudo na tela. Não aprove as ações automaticamente com chats ou bancos abertos.' }
 } as const;
 
 export type Key = keyof typeof T;

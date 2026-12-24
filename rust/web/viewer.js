@@ -25,9 +25,9 @@ if (window.parent !== window) {
   addEventListener("message", ({ source, data }) => {
     if (source === window.parent && data?.iosrc === "device") $("#title").textContent = data.name;
   });
-  $("#settings").hidden = false;
-  $("#settings").addEventListener("click", () =>
-    window.parent.postMessage({ iosrc: "settings" }, "*"),
-  );
+  for (const [id, iosrc] of [["#settings", "settings"], ["#ai", "ai"]]) {
+    $(id).hidden = false;
+    $(id).addEventListener("click", () => window.parent.postMessage({ iosrc }, "*"));
+  }
   window.parent.postMessage({ iosrc: "ready" }, "*");
 }

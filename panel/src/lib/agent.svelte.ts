@@ -106,6 +106,7 @@ export const api = {
   setConnection: (c: { mode: string; host?: string | null; port?: number }) => send<Connection>('/api/connection', c, 'PUT'),
   peers: () => get<Peer[]>('/api/tailscale/peers'),
   pair: (host: string | null, port: number) => send<Connection>('/api/pair-network', { host, port }),
+  mcp: () => get<{ command: string | null }>('/api/mcp'),
   remote: () => get<RemoteInfo>('/api/remote'),
   enableRemote: () => send<RemoteInfo>('/api/remote/enable'),
   disableRemote: () => send<RemoteInfo>('/api/remote/disable'),
