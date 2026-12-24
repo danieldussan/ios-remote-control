@@ -18,7 +18,7 @@ El MCP es el mismo binario que usa la app (`ares-connect-agent mcp`). En Linux y
 curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-mcp.sh | bash
 ```
 
-El script usa el agente de la app instalada. Si no hay app, descarga el de la última release a `~/.local/bin/ares-connect-agent` y comprueba su SHA-256 (hoy solo hay binarios para Linux x86_64 y Windows; en macOS necesitas la app, que aún no se publica). Después lo registra en Claude Code como `iphone`, para todos tus proyectos; sin Claude Code, imprime la configuración para pegar. Abre una sesión nueva y comprueba con `/mcp`.
+El script usa el agente de la app instalada. Si no hay app, descarga el de la última release a `~/.local/bin/ares-connect-agent` y comprueba su SHA-256 (hay binarios para Linux x86_64, Windows x86_64 y macOS con Apple Silicon). Después lo registra en Claude Code como `iphone`, para todos tus proyectos; sin Claude Code, imprime la configuración para pegar. Abre una sesión nueva y comprueba con `/mcp`.
 
 | Acción | Comando |
 |---|---|

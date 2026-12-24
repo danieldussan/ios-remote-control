@@ -10,7 +10,7 @@ Una app de escritorio que muestra la pantalla de un iPhone en directo y permite 
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 
-Probado por una persona: **solo Linux**. La versión de Windows se compila pero nadie la ha probado. No hay versión publicada para macOS.
+Probado por una persona: **solo Linux**. Las versiones de Windows y macOS se compilan pero nadie las ha probado.
 
 ### Requisitos
 
@@ -20,6 +20,7 @@ Probado por una persona: **solo Linux**. La versión de Windows se compila pero 
 | iPhone | **iOS 27 o superior** con el modo desarrollador activo (la app te ayuda a activarlo). |
 | Linux | x86_64, `webkit2gtk-4.1` y `gtk3`. Para USB: `usbmuxd`. |
 | Windows | x86_64. Para USB: iTunes o "Apple Devices". |
+| macOS | Apple Silicon (M1 o posterior). |
 | Acceso remoto | [Tailscale](https://tailscale.com) en ambos dispositivos, con HTTPS habilitado en tu tailnet. |
 
 ### Instalación
@@ -34,6 +35,12 @@ También hay `.deb` y `.AppImage` en la [página de descargas](https://github.co
 
 **Windows:** descarga `ares-connect-windows-x86_64.exe` de la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest). No está firmado: SmartScreen mostrará un aviso.
 
+**macOS:** descarga `ares-connect-darwin-aarch64.dmg`, abre el archivo y arrastra Ares Connect a Aplicaciones. No está firmada por Apple y macOS la bloquea; ejecuta una vez en la Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Ares Connect.app"
+```
+
 Cada release incluye `SHA256SUMS` para comprobar las descargas.
 
 ### Actualización
@@ -42,7 +49,7 @@ La app avisa cuando hay una versión nueva.
 
 | Instalación | Cómo actualizar |
 |---|---|
-| Windows y AppImage | Botón **Actualizar** del aviso: descarga, instala y reinicia. |
+| Windows, macOS y AppImage | Botón **Actualizar** del aviso: descarga, instala y reinicia. |
 | `install-linux.sh` | `curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-linux.sh \| bash -s update` |
 | `.deb` | Descarga el nuevo e instálalo. |
 
@@ -115,7 +122,7 @@ A desktop app that shows an iPhone's screen live and lets you tap, swipe, type a
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
-Tested by a person: **Linux only**. The Windows version is built but nobody has tried it. No macOS version is published.
+Tested by a person: **Linux only**. The Windows and macOS versions are built but nobody has tried them.
 
 ### Requirements
 
@@ -125,6 +132,7 @@ Tested by a person: **Linux only**. The Windows version is built but nobody has 
 | iPhone | **iOS 27 or later** with Developer Mode on (the app helps you enable it). |
 | Linux | x86_64, `webkit2gtk-4.1` and `gtk3`. For USB: `usbmuxd`. |
 | Windows | x86_64. For USB: iTunes or "Apple Devices". |
+| macOS | Apple Silicon (M1 or later). |
 | Remote access | [Tailscale](https://tailscale.com) on both devices, with HTTPS enabled on your tailnet. |
 
 ### Install
@@ -139,6 +147,12 @@ A `.deb` and an `.AppImage` are on the [download page](https://github.com/daniel
 
 **Windows:** download `ares-connect-windows-x86_64.exe` from the [download page](https://github.com/danieldussan/ares-connect-releases/releases/latest). It is not signed: SmartScreen will warn you.
 
+**macOS:** download `ares-connect-darwin-aarch64.dmg`, open it and drag Ares Connect to Applications. It is not signed by Apple and macOS blocks it; run once in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Ares Connect.app"
+```
+
 Every release has a `SHA256SUMS` file to check your downloads.
 
 ### Update
@@ -147,7 +161,7 @@ The app tells you when there is a new version.
 
 | Installed with | How to update |
 |---|---|
-| Windows and AppImage | The **Update** button: downloads, installs and restarts. |
+| Windows, macOS and AppImage | The **Update** button: downloads, installs and restarts. |
 | `install-linux.sh` | `curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-linux.sh \| bash -s update` |
 | `.deb` | Download the new one and install it. |
 

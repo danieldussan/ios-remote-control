@@ -14,7 +14,7 @@ A desktop app that shows an iPhone's screen live and lets you tap, swipe, type a
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
-Tested by a person: **Linux only**. The Windows version is built but nobody has tried it. No macOS version is published.
+Tested by a person: **Linux only**. The Windows and macOS versions are built but nobody has tried them.
 
 ## Requirements
 

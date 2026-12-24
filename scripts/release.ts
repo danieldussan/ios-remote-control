@@ -1,5 +1,5 @@
 // Release steps of .github/workflows/release.yml:
-//   bun scripts/release.ts check [TAG] | matrix [--test] | collect PLATFORM OUT | manifest DIR VERSION NOTES
+//   bun scripts/release.ts check [TAG] | matrix | collect PLATFORM OUT | manifest DIR VERSION NOTES
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -7,10 +7,8 @@ import { join, resolve } from "node:path";
 const RELEASES = "https://github.com/danieldussan/ares-connect-releases/releases";
 const APP = "desktop/src-tauri";
 
-/** The one place that says what is released. Add a platform here once a person has tested it. */
-const ENABLED = ["linux", "windows"] as const;
-/** Built only by a manual run, so that somebody can try them. Never published. */
-const TRIAL = ["darwin"] as const;
+/** The one place that says what is released. Add a platform here once the owner wants it released. */
+const ENABLED = ["linux", "windows", "darwin"] as const;
 
 const PLATFORMS = {
   linux: {
@@ -40,9 +38,8 @@ const PLATFORMS = {
 };
 export type Platform = keyof typeof PLATFORMS;
 
-export function matrix(test = false) {
-  const names = test ? [...ENABLED, ...TRIAL] : ENABLED;
-  return { include: names.map((name) => ({ name, os: PLATFORMS[name].os, bundles: PLATFORMS[name].bundles })) };
+export function matrix() {
+  return { include: ENABLED.map((name) => ({ name, os: PLATFORMS[name].os, bundles: PLATFORMS[name].bundles })) };
 }
 
 /** What would make the release wrong, before anything is compiled. */
@@ -124,7 +121,7 @@ async function main([command, ...args]: string[]) {
     const problems = preflight(root, args[0]);
     if (problems.length) throw new Error(problems.join("\n"));
   } else if (command === "matrix") {
-    const line = `matrix=${JSON.stringify(matrix(args[0] === "--test"))}\n`;
+    const line = `matrix=${JSON.stringify(matrix())}\n`;
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, line);
     process.stdout.write(line);
   } else if (command === "collect" && args.length === 2 && args[0]! in PLATFORMS) {
@@ -132,7 +129,7 @@ async function main([command, ...args]: string[]) {
   } else if (command === "manifest" && args.length === 3) {
     manifest(args[0]!, args[1]!, readFileSync(args[2]!, "utf8").trim());
   } else {
-    throw new Error("usage: release.ts check [TAG] | matrix [--test] | collect PLATFORM OUT | manifest DIR VERSION NOTES");
+    throw new Error("usage: release.ts check [TAG] | matrix | collect PLATFORM OUT | manifest DIR VERSION NOTES");
   }
 }
 

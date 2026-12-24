@@ -14,7 +14,7 @@ Una app de escritorio que muestra la pantalla de un iPhone en directo y permite 
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 
-Probado por una persona: **solo Linux**. La versión de Windows se compila pero nadie la ha probado. No hay versión publicada para macOS.
+Probado por una persona: **solo Linux**. Las versiones de Windows y macOS se compilan pero nadie las ha probado.
 
 ## Requisitos
 

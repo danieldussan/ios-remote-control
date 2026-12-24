@@ -37,11 +37,7 @@ describe("preflight", () => {
 });
 
 test("only the enabled platforms are built", () => {
-  expect(matrix().include.map((p) => p.name)).toEqual(["linux", "windows"]);
-});
-
-test("a manual run also builds the platforms still to be tried", () => {
-  expect(matrix(true).include.map((p) => p.name)).toEqual(["linux", "windows", "darwin"]);
+  expect(matrix().include.map((p) => p.name)).toEqual(["linux", "windows", "darwin"]);
 });
 
 test("collect gives the bundles their public names", async () => {
