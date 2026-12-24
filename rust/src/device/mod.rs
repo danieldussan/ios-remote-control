@@ -1,7 +1,8 @@
 //! Connection to one iPhone and the three things done with it.
 
 pub mod ddi;
-pub mod input;
+mod h264;
+mod input;
 pub mod lockdown;
 mod offer;
 pub mod pairing;
@@ -35,6 +36,8 @@ pub struct Device {
     tunnel: tunnel::Tunnel,
     /// Video bits per second for the next stream; `None` leaves the offer as is.
     pub bitrate_cap: Option<u64>,
+    /// Ask for H.264 in the next stream, for a viewer that cannot decode HEVC.
+    pub h264: bool,
 }
 
 impl Device {
@@ -53,6 +56,7 @@ impl Device {
         Ok(Device {
             tunnel,
             bitrate_cap: None,
+            h264: false,
         })
     }
 
@@ -113,6 +117,7 @@ impl Device {
             &mut self.tunnel.adapter,
             &mut self.tunnel.handshake,
             self.bitrate_cap,
+            self.h264,
         ))
         .await
     }

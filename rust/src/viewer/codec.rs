@@ -1,4 +1,4 @@
-//! Just enough Annex-B HEVC parsing: the WebCodecs codec string and the pictures of a replay file.
+//! Just enough Annex-B parsing: the WebCodecs codec string and the pictures of a replay file (HEVC).
 
 use crate::device::AccessUnit;
 
@@ -35,8 +35,24 @@ fn nals(data: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
-/// `hev1.<space><profile>.<compat>.<tier><level>.<constraints>` from the SPS of a picture.
+/// `avc1.PPCCLL` from an H.264 SPS. An HEVC NAL header starts on an even byte, so an
+/// odd one with type 7 can only be H.264.
+fn h264_codec_string(annexb: &[u8]) -> Option<String> {
+    let sps = nals(annexb)
+        .into_iter()
+        .find(|n| n[0] & 0x9f == 0x07 && n[0] & 1 == 1)?;
+    let &[_, profile, compat, level, ..] = sps else {
+        return None;
+    };
+    Some(format!("avc1.{profile:02X}{compat:02X}{level:02X}"))
+}
+
+/// The WebCodecs codec of a key picture: `avc1.*`, or
+/// `hev1.<space><profile>.<compat>.<tier><level>.<constraints>` from the SPS.
 pub fn codec_string(annexb: &[u8]) -> Option<String> {
+    if let Some(codec) = h264_codec_string(annexb) {
+        return Some(codec);
+    }
     let sps = nals(annexb).into_iter().find(|n| kind(n) == SPS)?;
     let mut zeros = 0;
     let rbsp: Vec<u8> = sps
@@ -115,6 +131,12 @@ mod tests {
     fn codec_string_comes_from_the_sps() {
         let data = annexb(&[&[0x40, 0x01, 0x0c], &SPS_NAL]);
         assert_eq!(codec_string(&data).as_deref(), Some("hev1.1.6.L150.90"));
+    }
+
+    #[test]
+    fn h264_codec_string_comes_from_the_sps() {
+        let data = annexb(&[&[0x27, 0x64, 0x00, 0x33], &[0x25, 0xaa]]);
+        assert_eq!(codec_string(&data).as_deref(), Some("avc1.640033"));
     }
 
     #[test]

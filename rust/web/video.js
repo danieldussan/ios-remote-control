@@ -38,17 +38,29 @@ function draw(frame) {
 }
 
 // No description: the server sends Annex-B.
-async function createDecoder(abort) {
+async function createDecoder(abort, h264) {
   const config = { codec: (await codec(abort.signal)).codec, optimizeForLatency: true };
-  if (!(await VideoDecoder.isConfigSupported(config)).supported) throw new Stop("unsupported");
+  if (!(await VideoDecoder.isConfigSupported(config)).supported) {
+    if (!h264 || !config.codec.startsWith("hev1")) throw new Stop("unsupported");
+    // HEVC still in flight while the agent switches. A recording never does, hence the message.
+    setState("unsupported");
+    return null;
+  }
   // A new subscription starts on a key frame, so reconnecting is the recovery.
   const decoder = new VideoDecoder({ output: draw, error: () => abort.abort() });
   decoder.configure(config);
   return decoder;
 }
 
+// Without HEVC the agent is asked for H.264 along with the stream.
+async function needsH264() {
+  const hevc = await VideoDecoder.isConfigSupported({ codec: "hev1.1.6.L150.90" });
+  return !hevc.supported;
+}
+
 async function play(abort) {
-  const response = await fetch("stream.bin", { signal: abort.signal });
+  const h264 = await needsH264();
+  const response = await fetch(h264 ? "stream.bin?h264=1" : "stream.bin", { signal: abort.signal });
   if (response.status === 401) throw new Stop("expired");
   if (!response.ok) throw new Error("stream");
   const reader = response.body.getReader();
@@ -72,7 +84,7 @@ async function play(abort) {
         buffer = buffer.subarray(4 + size);
         if (type === 2) {
           if (decoder?.state === "configured") decoder.close();
-          decoder = await createDecoder(abort);
+          decoder = await createDecoder(abort, h264);
         }
         if (!decoder) continue;
         decoder.decode(

@@ -10,7 +10,7 @@ use std::{
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, FromRequest, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, RawQuery, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -188,8 +188,10 @@ impl futures_core::Stream for Pictures {
     }
 }
 
-async fn stream(State(app): Shared) -> Response {
-    let body = Body::from_stream(Pictures(app.hub.subscribe()));
+/// `?h264=1`: this page cannot decode HEVC.
+async fn stream(State(app): Shared, RawQuery(query): RawQuery) -> Response {
+    let h264 = query.as_deref() == Some("h264=1");
+    let body = Body::from_stream(Pictures(app.hub.subscribe(h264)));
     ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
 }
 

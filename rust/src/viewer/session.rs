@@ -41,12 +41,16 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 struct Subscriber {
     queue: mpsc::Sender<Bytes>,
     need_key: bool,
+    /// This page cannot decode HEVC.
+    h264: bool,
 }
 
 #[derive(Clone)]
 pub struct Hub {
     subscribers: Arc<Mutex<Vec<Subscriber>>>,
     codec: Arc<watch::Sender<Option<String>>>,
+    /// When a viewer that needs H.264 was last seen.
+    h264_seen: Arc<Mutex<Option<Instant>>>,
 }
 
 /// Lower ceilings did not make pictures any smaller over mobile data.
@@ -55,6 +59,10 @@ const LIGHT_BITRATE: u64 = 600_000;
 /// Smaller pictures for a slow link. Outside the `Hub`, which is rebuilt after every dropped
 /// link, exactly when this matters.
 static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// How long H.264 outlives the last viewer that needs it: every change of codec cuts the
+/// picture for everyone, and a page reload or a short network drop must not cause two.
+const H264_GRACE: Duration = Duration::from_secs(10);
 
 fn frame(kind: u8, payload: &[u8]) -> Bytes {
     let mut out = Vec::with_capacity(payload.len() + 5);
@@ -75,6 +83,7 @@ impl Hub {
         Hub {
             subscribers: Arc::default(),
             codec: Arc::new(watch::channel(None).0),
+            h264_seen: Arc::default(),
         }
     }
 
@@ -93,6 +102,22 @@ impl Hub {
         LIGHT.swap(light, Ordering::Relaxed) != light
     }
 
+    /// The iPhone sends one stream to every viewer, so one that cannot decode HEVC
+    /// decides for all of them.
+    pub fn needs_h264(&self, now: Instant) -> bool {
+        let mut subscribers = self.lock();
+        subscribers.retain(|sub| !sub.queue.is_closed());
+        let mut seen = self
+            .h264_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if subscribers.iter().any(|sub| sub.h264) {
+            *seen = Some(now);
+            return true;
+        }
+        seen.is_some_and(|at| now - at < H264_GRACE)
+    }
+
     pub fn codec(&self) -> Option<String> {
         self.codec.borrow().clone()
     }
@@ -102,11 +127,12 @@ impl Hub {
         let _ = self.codec.subscribe().wait_for(Option::is_some).await;
     }
 
-    pub fn subscribe(&self) -> mpsc::Receiver<Bytes> {
+    pub fn subscribe(&self, h264: bool) -> mpsc::Receiver<Bytes> {
         let (queue, pictures) = mpsc::channel(QUEUE);
         self.lock().push(Subscriber {
             queue,
             need_key: true,
+            h264,
         });
         pictures
     }
@@ -309,7 +335,7 @@ enum Event {
     Act(Step),
 }
 
-/// Returns only on failure. `healthy` is set once a key picture arrives.
+/// Returns when the viewers need the other codec, which takes a new connection, or on failure.
 async fn video(device: &mut Device, slot: &mut Option<Stream>, hub: &Hub) -> anyhow::Result<()> {
     let mut wait = KeyWait::default();
     let mut have_key = false;
@@ -324,6 +350,9 @@ async fn video(device: &mut Device, slot: &mut Option<Stream>, hub: &Hub) -> any
                 tokio::select! {
                     unit = &mut next => break Event::Picture(unit),
                     _ = tick.tick() => {
+                        if hub.needs_h264(Instant::now()) != device.h264 {
+                            return Ok(());
+                        }
                         let wanted = !have_key || last.elapsed() >= SILENCE || hub.wants_key();
                         let step = wait.poll(wanted, Instant::now());
                         if step != Step::Idle {
@@ -426,6 +455,7 @@ pub async fn live(
 ) -> anyhow::Result<Ended> {
     hub.reset();
     device.bitrate_cap = hub.light().then_some(LIGHT_BITRATE);
+    device.h264 = hub.needs_h264(Instant::now());
     let (stream, mut input) = tokio::select! {
         opened = discarding(commands, open(device)) => opened?,
         _ = stop.wait_for(|stop| *stop) => return Ok(Ended::Stopped),
@@ -475,6 +505,24 @@ pub async fn replay(
 }
 
 #[cfg(test)]
+mod codec_choice_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_viewer_without_hevc_decides_and_leaves_a_grace_period() {
+        let hub = Hub::new();
+        let start = Instant::now();
+        let _modern = hub.subscribe(false);
+        assert!(!hub.needs_h264(start));
+        let old = hub.subscribe(true);
+        assert!(hub.needs_h264(start));
+        drop(old);
+        assert!(hub.needs_h264(start + H264_GRACE / 2));
+        assert!(!hub.needs_h264(start + H264_GRACE));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -497,7 +545,7 @@ mod tests {
     #[test]
     fn a_new_subscriber_gets_nothing_until_a_key_picture() {
         let hub = Hub::new();
-        let mut queue = hub.subscribe();
+        let mut queue = hub.subscribe(false);
         assert!(hub.wants_key());
         hub.publish(&unit(false));
         hub.publish(&unit(true));
@@ -510,7 +558,7 @@ mod tests {
     #[test]
     fn overflow_drops_deltas_until_a_key_picture() {
         let hub = Hub::new();
-        let mut queue = hub.subscribe();
+        let mut queue = hub.subscribe(false);
         hub.publish(&unit(true));
         for _ in 0..QUEUE {
             hub.publish(&unit(false));
@@ -527,7 +575,7 @@ mod tests {
     #[test]
     fn closed_subscribers_are_forgotten() {
         let hub = Hub::new();
-        drop(hub.subscribe());
+        drop(hub.subscribe(false));
         assert!(!hub.wants_key());
         assert!(hub.lock().is_empty());
     }
@@ -535,7 +583,7 @@ mod tests {
     #[test]
     fn reset_makes_everyone_rebuild() {
         let hub = Hub::new();
-        let mut queue = hub.subscribe();
+        let mut queue = hub.subscribe(false);
         hub.publish(&unit(true));
         hub.reset();
         hub.publish(&unit(false));
@@ -599,7 +647,7 @@ mod tests {
     #[tokio::test]
     async fn restart_in_replay_makes_every_page_rebuild() {
         let hub = Hub::new();
-        let mut queue = hub.subscribe();
+        let mut queue = hub.subscribe(false);
         let (commands, mut requests) = mpsc::channel(4);
         let (stop, mut stopped) = watch::channel(false);
         let page = async {
