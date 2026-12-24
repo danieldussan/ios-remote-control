@@ -256,6 +256,28 @@ summary::after {
   border-top: 1px solid var(--border);
 }
 
+/* ---- on-screen keyboard ---- */
+
+/* Focusable, so it cannot be hidden; 16px keeps the browser from zooming into it. */
+#soft-keys {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+}
+
+/* A computer already types with its own keyboard. */
+@media not (pointer: coarse) {
+  #keyboard-open {
+    display: none;
+  }
+}
+
 /* ---- narrow screens ---- */
 
 @media (max-width: 860px) {
