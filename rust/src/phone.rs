@@ -117,7 +117,8 @@ impl Phone {
         let link = match link {
             Some(link) => link,
             None => link.insert(Link {
-                device: Device::connect(&target).await?,
+                // Boxed: the futures of `idevice` are too large to nest on a stack.
+                device: Box::pin(Device::connect(&target)).await?,
                 target,
             }),
         };
