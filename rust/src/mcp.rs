@@ -67,6 +67,26 @@ enum Key {
     Right,
     Up,
     Down,
+    #[serde(rename = "0")]
+    Digit0,
+    #[serde(rename = "1")]
+    Digit1,
+    #[serde(rename = "2")]
+    Digit2,
+    #[serde(rename = "3")]
+    Digit3,
+    #[serde(rename = "4")]
+    Digit4,
+    #[serde(rename = "5")]
+    Digit5,
+    #[serde(rename = "6")]
+    Digit6,
+    #[serde(rename = "7")]
+    Digit7,
+    #[serde(rename = "8")]
+    Digit8,
+    #[serde(rename = "9")]
+    Digit9,
 }
 
 fn default_count() -> i64 {
@@ -255,6 +275,16 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
             Key::Right => "right",
             Key::Up => "up",
             Key::Down => "down",
+            Key::Digit0 => "0",
+            Key::Digit1 => "1",
+            Key::Digit2 => "2",
+            Key::Digit3 => "3",
+            Key::Digit4 => "4",
+            Key::Digit5 => "5",
+            Key::Digit6 => "6",
+            Key::Digit7 => "7",
+            Key::Digit8 => "8",
+            Key::Digit9 => "9",
         };
         let count = count.clamp(1, 100) as u32;
         self.ok(self

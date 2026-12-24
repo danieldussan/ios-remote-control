@@ -229,17 +229,7 @@ impl Phone {
     }
 
     pub async fn press_key(&self, name: &str, count: u32) -> anyhow::Result<()> {
-        let usage = match name {
-            "enter" => 0x28,
-            "escape" => 0x29,
-            "backspace" => 0x2a,
-            "tab" => 0x2b,
-            "right" => 0x4f,
-            "left" => 0x50,
-            "down" => 0x51,
-            "up" => 0x52,
-            _ => None.context("unknown key")?,
-        };
+        let usage = key_usage(name).context("unknown key")?;
         let mut gesture = self.gesture().await?;
         let result = gesture.press(&[usage], count).await;
         gesture.finish(result).await
@@ -258,5 +248,39 @@ impl Phone {
         }
         .await;
         gesture.finish(result).await
+    }
+}
+
+/// USB HID keyboard usage of a key name.
+fn key_usage(name: &str) -> Option<u8> {
+    Some(match name {
+        "enter" => 0x28,
+        "escape" => 0x29,
+        "backspace" => 0x2a,
+        "tab" => 0x2b,
+        "right" => 0x4f,
+        "left" => 0x50,
+        "down" => 0x51,
+        "up" => 0x52,
+        // Digits reach fields that refuse a paste, such as the passcode screen.
+        "0" => 0x27,
+        _ => match name.as_bytes() {
+            [digit @ b'1'..=b'9'] => 0x1e + (digit - b'1'),
+            _ => return None,
+        },
+    })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::key_usage;
+
+    #[test]
+    fn digits_map_to_the_keyboard_usages() {
+        assert_eq!(key_usage("1"), Some(0x1e));
+        assert_eq!(key_usage("9"), Some(0x26));
+        assert_eq!(key_usage("0"), Some(0x27));
+        assert_eq!(key_usage("enter"), Some(0x28));
+        assert_eq!(key_usage("10"), None);
     }
 }
