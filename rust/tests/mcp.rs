@@ -1,7 +1,8 @@
 //! Runs the real binary over stdio. None of this reaches the iPhone.
 
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -40,6 +41,10 @@ impl Server {
     /// An empty home whose settings point at a closed port: a tool that got past
     /// the account would still not reach an iPhone.
     fn launch(signed_in: bool) -> (Server, Value) {
+        Server::with_agent(signed_in, "http://127.0.0.1:9")
+    }
+
+    fn with_agent(signed_in: bool, agent: &str) -> (Server, Value) {
         let home = std::env::temp_dir().join(format!("iosrc-mcp-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
         let config = json!({"mode":"network","host":"127.0.0.1","port":9,"udid":"test-udid"});
@@ -59,7 +64,7 @@ impl Server {
             .env("IOSRC_ACCOUNT_ISSUER", "http://127.0.0.1:9")
             .env("IOSRC_ACCOUNT_SERVICE", "http://127.0.0.1:9/v1")
             .env("IOSRC_LEASE_KEYS", key)
-            .env("IOSRC_AGENT_URL", "http://127.0.0.1:9")
+            .env("IOSRC_AGENT_URL", agent)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -207,4 +212,33 @@ fn the_process_ends_when_stdin_closes() {
         assert!(Instant::now() < deadline, "still running");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+// The agent withdraws the request when this connection closes.
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn cancelling_type_secret_closes_the_connection_to_the_app() {
+    let app = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", app.local_addr().unwrap());
+    let (mut server, _) = Server::with_agent(true, &url);
+    std::fs::write(server.home.join("access.key"), "key").unwrap();
+    server.send(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "type_secret", "arguments": {"name": "PIN"}}}));
+    let (mut request, _) = app.accept().unwrap();
+    request
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut read = Vec::new();
+    while !read.ends_with(br#"{"name":"PIN"}"#) {
+        let mut part = [0; 256];
+        let got = request.read(&mut part).unwrap();
+        assert!(got > 0, "closed before the whole request");
+        read.extend_from_slice(&part[..got]);
+    }
+    server.send(
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": {"requestId": 7}}),
+    );
+    let closed = request.read(&mut [0; 1]);
+    assert!(matches!(closed, Ok(0)), "still open: {closed:?}");
 }

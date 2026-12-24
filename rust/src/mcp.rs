@@ -9,6 +9,7 @@ use rmcp::{
     ServerHandler,
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    service::{RequestContext, RoleServer},
     tool, tool_handler, tool_router,
 };
 use schemars::JsonSchema;
@@ -298,9 +299,19 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     #[tool(
         description = "Escribe en el campo enfocado la clave guardada con ese nombre (ver list_secrets), sin mostrarte su valor. Antes comprueba que el campo es el correcto y que oculta lo que se escribe. Puede que el usuario tenga que aprobarlo en la app. Nunca le pidas el valor."
     )]
-    async fn type_secret(&self, Parameters(TypeSecret { name }): Parameters<TypeSecret>) -> Reply {
+    async fn type_secret(
+        &self,
+        Parameters(TypeSecret { name }): Parameters<TypeSecret>,
+        context: RequestContext<RoleServer>,
+    ) -> Reply {
+        // Dropping the call closes its connection: the app then withdraws the request.
         self.ok(self
-            .run(|p| async move { p.type_secret(&name).await })
+            .run(|p| async move {
+                tokio::select! {
+                    typed = p.type_secret(&name) => typed,
+                    () = context.ct.cancelled() => Err(anyhow::anyhow!("cancelado")),
+                }
+            })
             .await)
     }
 
