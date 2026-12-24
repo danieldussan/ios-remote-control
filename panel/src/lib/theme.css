@@ -91,7 +91,8 @@ button:active:not(:disabled),
 .button:active {
   transform: scale(0.98);
 }
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   opacity: 0.5;
   cursor: default;
 }

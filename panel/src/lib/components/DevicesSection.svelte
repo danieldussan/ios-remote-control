@@ -129,7 +129,8 @@
       {/each}
     </ul>
   {/if}
-  <button bind:this={search} disabled={loading.busy} onclick={load}>{t(lang, loading.busy ? 'searching' : 'search_again')}</button>
+  <!-- Not `disabled`: that drops the focus a removal has just put here. -->
+  <button bind:this={search} aria-disabled={loading.busy} onclick={() => loading.busy || load()}>{t(lang, loading.busy ? 'searching' : 'search_again')}</button>
 
   {#if action.error}
     {#if action.code === 'limit' && list}

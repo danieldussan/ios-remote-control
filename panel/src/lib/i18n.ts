@@ -69,6 +69,7 @@ export const T = {
     en: 'Over the network, use the same Wi-Fi as this computer: mobile data often fails. Or plug in the cable.',
     pt: 'Pela rede, use o mesmo Wi-Fi deste computador: com dados móveis costuma falhar. Ou conecte o cabo.'
   },
+  err_bad_connection: { es: 'Para usar la red, primero empareja por USB e indica la dirección.', en: 'To use the network, pair over USB first and enter the address.', pt: 'Para usar a rede, pareie por USB primeiro e informe o endereço.' },
   action_failed: { es: 'No se pudo completar. Vuelve a intentarlo.', en: "That didn't work. Try again.", pt: 'Não deu certo. Tente novamente.' },
   technical: { es: 'Detalles técnicos', en: 'Technical details', pt: 'Detalhes técnicos' },
   retry: { es: 'Reintentar', en: 'Retry', pt: 'Tentar novamente' },

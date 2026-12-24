@@ -405,6 +405,35 @@ summary::after {
   }
 }
 
+header .narrow-icon {
+  display: none;
+}
+
+/* Inside the app on a phone: icons, so the name of the iPhone keeps its room. */
+@media (max-width: 520px) {
+  header .narrow-icon {
+    display: block;
+  }
+
+  /* Still read by screen readers. */
+  .narrow-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* Two lines, so the end that tells repeated names apart is not cut. */
+  .brand h1 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* A phone has no F keys to list. */
 @media (max-width: 760px) and (pointer: coarse) {
   #help-open {

@@ -782,12 +782,15 @@ async fn iphones_are_added_renamed_set_up_and_removed() {
         (200, &json!(10), &json!([]))
     );
     assert_eq!(list["devices"][0]["id"], "a1b2c3d4");
+    // A UDID alone is not a pairing.
+    assert_eq!(list["devices"][0]["paired"], false);
 
     let (status, added) = json_call(&app, "POST", "/api/devices", json!({"udid": "0000-B"})).await;
     assert_eq!(
         (status, &added["mode"], &added["udid"]),
         (200, &json!("usb"), &json!("0000-B"))
     );
+    assert_eq!(added["paired"], false);
     let one = format!("/api/devices/{}", added["id"].as_str().unwrap());
 
     let again = json_call(&app, "POST", "/api/devices", json!({"udid": "0000-B"})).await;

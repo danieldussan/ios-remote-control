@@ -70,8 +70,8 @@
 
     {#if mode !== 'usb'}
       <p class="status">
-        <span class="dot" class:on={!!conn.udid} aria-hidden="true"></span>
-        {conn.udid ? `${t(lang, 'paired')}: ${conn.name ?? conn.udid}` : t(lang, 'not_paired')}
+        <span class="dot" class:on={conn.paired} aria-hidden="true"></span>
+        {conn.paired ? `${t(lang, 'paired')}: ${conn.name ?? conn.udid}` : t(lang, 'not_paired')}
       </p>
       <p class="hint">{name ? t(lang, 'pair_hint_named').replace('{name}', () => name) : t(lang, 'pair_hint')}</p>
       <button type="button" disabled={action.busy} onclick={pair}>{t(lang, 'pair')}</button>

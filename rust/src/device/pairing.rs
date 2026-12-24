@@ -1,7 +1,10 @@
 //! The pymobiledevice3 RemotePairing record: reused, and written in the same
 //! format when pairing anew. Never logged.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -60,11 +63,24 @@ pub fn from_record(record: &plist::Dictionary, hostname: &str) -> anyhow::Result
     })
 }
 
+fn record_in(home: &Path, udid: &str) -> PathBuf {
+    home.join(".pymobiledevice3")
+        .join(format!("remote_{udid}.plist"))
+}
+
 fn record_path(udid: &str) -> anyhow::Result<PathBuf> {
     let home = std::env::home_dir().context("no home folder")?;
-    Ok(home
-        .join(".pymobiledevice3")
-        .join(format!("remote_{udid}.plist")))
+    Ok(record_in(&home, udid))
+}
+
+/// Whether there is a record that the network mode can use. Not checked against the iPhone.
+pub fn is_paired(udid: &str) -> bool {
+    std::env::home_dir().is_some_and(|home| paired_in(&home, udid))
+}
+
+fn paired_in(home: &Path, udid: &str) -> bool {
+    let record = plist::from_file::<_, plist::Dictionary>(record_in(home, udid));
+    record.is_ok_and(|record| from_record(&record, "").is_ok())
 }
 
 fn read_record(udid: &str) -> Option<plist::Dictionary> {
@@ -222,6 +238,26 @@ mod tests {
         let read = from_record(&record, "other").unwrap();
         assert_eq!(read.identifier, file.identifier);
         assert_eq!(read.private_key_bytes(), file.private_key_bytes());
+    }
+
+    #[test]
+    fn paired_means_a_record_that_can_be_used() {
+        let home = std::env::temp_dir().join(format!("iosrc-pair-{}", Uuid::new_v4()));
+        assert!(!paired_in(&home, "U"));
+        let path = record_in(&home, "U");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not a record").unwrap();
+        assert!(!paired_in(&home, "U"));
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let file = RpPairingFile {
+            e_public_key: key.verifying_key(),
+            e_private_key: key,
+            identifier: "id".into(),
+            alt_irk: None,
+        };
+        plist::to_file_xml(&path, &to_record(&file)).unwrap();
+        assert!(paired_in(&home, "U"));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

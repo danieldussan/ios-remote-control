@@ -50,7 +50,7 @@ Same auth and origin rules. All writes are `open_only`.
 
 | Route | Body → answer |
 |---|---|
-| `GET /api/devices` | → `{ "devices": [Config entry], "found": [{ "udid", "name": string or null }], "limit": 10 }`; `found` = on the cable and not registered |
+| `GET /api/devices` | → `{ "devices": [Config entry + `paired`], "found": [{ "udid", "name": string or null }], "limit": 10 }`; `found` = on the cable and not registered |
 | `POST /api/devices` | `{ "udid" }` → the new entry, mode `usb` |
 | `PATCH /api/devices/{id}` | `{ "name" }` → entry |
 | `DELETE /api/devices/{id}` | → `{ "ok": true }`; the pairing record stays on disk |
@@ -60,6 +60,8 @@ Same auth and origin rules. All writes are `open_only`.
 | `POST /api/secret/type` | `{ "name", "device"? }`; `device` is required with several |
 
 `POST /api/secret/type`: the header `x-ares-actor: ai` says the caller holds the iPhone's lock. Without it the agent takes the lock until the value is typed, or answers `ai_busy`. `take` while the approval waits withdraws the request (`person_control`).
+
+Every entry answered by these routes adds `paired`: a usable pairing record of its `udid` is on disk. It is not stored in `agent.json`.
 
 Errors are `{ "detail", "code" }`: `unknown_device` 404, `limit` 409, `duplicate` 409, `bad_name` 400 (name: 1 to 64 characters), `device_required` 400, `person_control` 409, `ai_busy` 423.
 Removed: `/api/connection`, `/api/pair-network`, `/api/activate`, `/api/restart` (only the panel used them, and it ships inside the agent).

@@ -11,7 +11,7 @@ export const hasList = (devices: DeviceState[] | undefined): boolean => (devices
 export function deviceName(device: DeviceState, devices: DeviceState[], fallback: string): string {
   const name = device.name ?? fallback;
   const repeated = devices.some((d) => d.id !== device.id && (d.name ?? fallback) === name);
-  return repeated ? `${name} · ${(device.device?.udid ?? device.id).slice(-4)}` : name;
+  return repeated ? `${name} · ${(device.device?.udid || device.id).slice(-4)}` : name;
 }
 
 export type ConnectionState = 'connected' | 'connecting' | 'attention' | 'disconnected';

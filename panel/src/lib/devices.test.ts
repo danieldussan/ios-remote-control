@@ -16,7 +16,7 @@ const at = (id: string, name: string | null, udid?: string): DeviceState => ({
   name,
   stage: 'streaming',
   video: true,
-  ...(udid && { device: { name: 'x', model: 'x', ios: '27.0', udid } })
+  ...(udid !== undefined && { device: { name: 'x', model: 'x', ios: '27.0', udid } })
 });
 
 test('the golden status gives the view of each iPhone', () => {
@@ -43,6 +43,12 @@ test('a missing name gets the fallback and repeated names the end of the UDID', 
   deepEqual(
     unnamed.map((d) => deviceName(d, unnamed, 'New')),
     ['New · 1111', 'New · 2222']
+  );
+  // An empty UDID is no UDID.
+  const blank = [at('aaaa1111', 'Ana', ''), at('bbbb2222', 'Ana', '')];
+  deepEqual(
+    blank.map((d) => deviceName(d, blank, 'New')),
+    ['Ana · 1111', 'Ana · 2222']
   );
 });
 

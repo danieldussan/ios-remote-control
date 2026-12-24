@@ -33,7 +33,7 @@ export type RemoteInfo = {
   key: string;
   operator_hint: string;
 };
-export type DeviceConfig = { id: string; name: string | null; udid: string | null; mode: 'usb' | 'network' | 'auto'; host: string | null; port: number };
+export type DeviceConfig = { id: string; name: string | null; udid: string | null; mode: 'usb' | 'network' | 'auto'; host: string | null; port: number; paired: boolean };
 export type DeviceList = { devices: DeviceConfig[]; found: { udid: string; name: string | null }[]; limit: number };
 export type Peer = { name: string; ip: string; online: boolean };
 

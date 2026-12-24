@@ -48,9 +48,24 @@ fn needs_usb(detail: impl std::fmt::Display) -> Response {
     refused(StatusCode::CONFLICT, "needs_usb", detail)
 }
 
+/// An entry as the panel sees it. A UDID alone is not a pairing, so that is said apart.
+#[derive(serde::Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    entry: Entry,
+    paired: bool,
+}
+
+impl From<Entry> for Listed {
+    fn from(entry: Entry) -> Listed {
+        let paired = entry.udid.as_deref().is_some_and(pairing::is_paired);
+        Listed { entry, paired }
+    }
+}
+
 fn saved(done: Result<Entry, registry::Error>) -> Response {
     match done {
-        Ok(entry) => Json(entry).into_response(),
+        Ok(entry) => Json(Listed::from(entry)).into_response(),
         Err(e) => registry_error(e),
     }
 }
@@ -103,6 +118,7 @@ pub async fn list(State(api): Ctx) -> Response {
         true => Vec::new(),
         false => found(devices.clone()).await,
     };
+    let devices: Vec<Listed> = devices.into_iter().map(Listed::from).collect();
     Json(json!({ "devices": devices, "found": found, "limit": MAX_DEVICES })).into_response()
 }
 
