@@ -236,6 +236,27 @@ async fn tap(device: &mut Device, x: u16, y: u16, out: &str) -> anyhow::Result<(
 }
 
 /// S1: a tap with no media stream at all.
+/// Wakes a locked iPhone and swipes up, with no stream. Types nothing.
+async fn wake(target: &Target, out: &str) -> anyhow::Result<()> {
+    let mut device = Device::connect(target).await?;
+    let mut input = device.input().await?;
+    let mut shot = async |step: &str| -> anyhow::Result<()> {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        std::fs::write(format!("{out}-{step}.png"), device.screenshot().await?)?;
+        Ok(())
+    };
+    shot("0").await?;
+    input.button("home").await?;
+    shot("1").await?;
+    for step in 0..=20u16 {
+        input.touch(true, 32768, 64500 - step * 2200).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(12)).await;
+    }
+    input.touch(false, 32768, 20500).await?;
+    shot("2").await?;
+    Ok(())
+}
+
 async fn input_idle(target: &Target, x: u16, y: u16, out: &str) -> anyhow::Result<()> {
     let mut device = connect(target).await?;
     let mut input = device.input().await?;
@@ -598,6 +619,7 @@ async fn main() -> anyhow::Result<()> {
         "tap",
         "input-idle",
         "input-audio",
+        "wake",
         "many",
         "on-demand",
     ];
@@ -642,6 +664,7 @@ async fn main() -> anyhow::Result<()> {
         bail!("{command} takes one iPhone\n{USAGE}");
     };
     match command.as_str() {
+        "wake" => return wake(&target, &out).await,
         "input-idle" => return input_idle(&target, x, y, &out).await,
         "input-audio" => return input_audio(&target, x, y, &out).await,
         "on-demand" => {

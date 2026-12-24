@@ -1,8 +1,8 @@
 # Status: multi-device
 
-- [ ] Owner: OK for the spike's live steps (`tasks/01-spike.md`)
+- [x] Owner: OK for the spike's live steps
 - [x] Contract commit (`rust/tests/golden/status.json`)
-- [ ] 01 spike, decision written in `spike.md`
+- [x] 01 spike, decision written in `spike.md`
 - [ ] 02a core: config, USB by UDID, lock
 - [ ] 02b sessions: thread per iPhone, video on demand, one viewer server
 - [ ] 02c API and secrets
