@@ -10,8 +10,8 @@ use keyring_core::{Entry, Error, api::CredentialStoreApi};
 use crate::{config, secret::Secret};
 
 const SERVICE: &str = "app.aresbot.connect";
-/// Lower case, so no secret can have this name.
-const BYPASS: &str = "bypass";
+/// `-` is in no secret name, so this is none even where case is ignored (Windows).
+const BYPASS: &str = "bypass-mode";
 const NAME_LIMIT: usize = 64;
 pub const VALUE_LIMIT: usize = 1024;
 
@@ -187,6 +187,18 @@ pub(crate) mod tests {
         /// Accepts a write and keeps nothing.
         forgets: bool,
         broken: bool,
+        /// Ignores case in names, as Windows does.
+        folds_case: bool,
+    }
+
+    impl Memory {
+        fn key(&self, name: &str) -> String {
+            if self.folds_case {
+                name.to_ascii_lowercase()
+            } else {
+                name.into()
+            }
+        }
     }
 
     impl KeyStore for Memory {
@@ -196,7 +208,7 @@ pub(crate) mod tests {
             }
             if !self.forgets {
                 let value = value.expose().to_string();
-                self.values.lock().unwrap().insert(name.into(), value);
+                self.values.lock().unwrap().insert(self.key(name), value);
             }
             Ok(())
         }
@@ -204,20 +216,29 @@ pub(crate) mod tests {
             if self.broken {
                 return Err(Unusable);
             }
-            let value = self.values.lock().unwrap().get(name).cloned();
+            let value = self.values.lock().unwrap().get(&self.key(name)).cloned();
             Ok(value.map(Secret::new))
         }
         fn delete(&self, name: &str) -> Result<(), Unusable> {
             if self.broken {
                 return Err(Unusable);
             }
-            self.values.lock().unwrap().remove(name);
+            self.values.lock().unwrap().remove(&self.key(name));
             Ok(())
         }
     }
 
     pub(crate) fn memory(names: PathBuf) -> Vault {
         Vault::new(Box::new(Memory::default()), names)
+    }
+
+    /// Every call fails, as a locked keyring does.
+    pub(crate) fn locked(names: PathBuf) -> Vault {
+        let store = Memory {
+            broken: true,
+            ..Memory::default()
+        };
+        Vault::new(Box::new(store), names)
     }
 
     fn folder() -> PathBuf {
@@ -284,6 +305,24 @@ pub(crate) mod tests {
         assert!(vault.names().is_empty() && !valid_name(BYPASS));
         vault.keep_bypass(false).unwrap();
         assert!(!vault.bypass().unwrap());
+    }
+
+    #[test]
+    fn no_secret_is_the_bypass_in_a_store_that_ignores_case() {
+        let store = Memory {
+            folds_case: true,
+            ..Memory::default()
+        };
+        let dir = folder();
+        let vault = vault(&store, &dir);
+        vault.save("BYPASS", Secret::new("x".into())).unwrap();
+        assert!(!vault.bypass().unwrap());
+        vault.keep_bypass(true).unwrap();
+        vault.remove("BYPASS").unwrap();
+        assert!(vault.bypass().unwrap());
+        vault.save("BYPASS", Secret::new("x".into())).unwrap();
+        vault.keep_bypass(false).unwrap();
+        assert_eq!(value(&vault, "BYPASS").as_deref(), Some("x"));
     }
 
     #[test]
