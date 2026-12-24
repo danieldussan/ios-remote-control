@@ -46,8 +46,6 @@ El modo de red no necesita `usbmuxd`, pero sí un emparejamiento previo por USB.
 
 Descarga el instalador de tu sistema desde [Releases](../../releases): `.deb` o `.AppImage` (Linux), `.exe` (Windows), `.dmg` (macOS, Apple Silicon).
 
-> Las releases publicadas hasta la v0.1.2 todavía traen el agente anterior en Python. El agente en Rust llega con la próxima; mientras tanto, compila desde el repositorio.
-
 > Las apps no están firmadas: macOS mostrará el aviso de Gatekeeper y Windows el de SmartScreen.
 
 **Linux, instalación nativa** (recomendada fuera de Debian/Ubuntu, p. ej. Arch o Fedora): usa el WebKitGTK de tu sistema y deja lanzador, iconos y el comando `ios-remote-control` en tu usuario, sin root.
@@ -145,7 +143,6 @@ Comandos del agente: `ios-agent serve [--port N] [--replay ARCHIVO]` (`--replay`
 rust/       Agente en Rust: protocolo del iPhone, API, visor (web/), acceso remoto y MCP
 panel/      Panel web SvelteKit 5 (estático; va dentro del agente)
 desktop/    App Tauri 2 (ventana + sidecar)
-agent/      Agente anterior en Python; ya no se empaqueta y se eliminará
 assets/     Icono (SVG fuente y PNG 1024)
 scripts/    Compilar, instalar la app e instalar el MCP
 .github/    CI y release

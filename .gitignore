@@ -1,7 +1,5 @@
 .venv/
 __pycache__/
-agent/dist/
-agent/build/
 agent/*.spec
 panel/node_modules/
 panel/build/

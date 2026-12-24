@@ -11,8 +11,6 @@ Exceptions:
 
 - Versions published under the MIT License before this change remain
   available under that license. This notice does not revoke it.
-- The `agent/` directory (legacy Python agent) is not covered by this notice
-  and keeps its previous terms.
 - Third-party components keep their own licenses.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
