@@ -63,6 +63,12 @@ const T = {
     en: 'Try again. If it persists, unplug the iPhone and plug it back in.',
     pt: 'Tente novamente. Se continuar, desconecte e conecte o iPhone de novo.'
   },
+  link_cut_t: { es: 'Se cortó la conexión con el iPhone', en: 'The connection to the iPhone dropped', pt: 'A conexão com o iPhone caiu' },
+  link_cut_d: {
+    es: 'Por red, usa el mismo Wi-Fi que este equipo: con datos móviles suele fallar. O conecta el cable.',
+    en: 'Over the network, use the same Wi-Fi as this computer: mobile data often fails. Or plug in the cable.',
+    pt: 'Pela rede, use o mesmo Wi-Fi deste computador: com dados móveis costuma falhar. Ou conecte o cabo.'
+  },
   action_failed: { es: 'No se pudo completar. Vuelve a intentarlo.', en: "That didn't work. Try again.", pt: 'Não deu certo. Tente novamente.' },
   technical: { es: 'Detalles técnicos', en: 'Technical details', pt: 'Detalhes técnicos' },
   retry: { es: 'Reintentar', en: 'Retry', pt: 'Tentar novamente' },
