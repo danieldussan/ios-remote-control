@@ -1,4 +1,4 @@
-// Screenshot, clipboard, rotation, keyboard language and restart.
+// Screenshot, clipboard, keyboard language and restart.
 import { switchKeyboard } from "./input.js";
 import { request, send } from "./remote.js";
 import { $, busy, done, failed } from "./ui.js";
@@ -86,19 +86,6 @@ function setupClipboard() {
   });
 }
 
-// ---- rotation ----
-
-function setupRotation() {
-  for (const direction of ["left", "right"]) {
-    const button = $(`#rotate-${direction}`);
-    button.addEventListener("click", () =>
-      busy(button, async () => {
-        if (!(await request("rotate", { direction }))) failed("No se pudo girar el iPhone.");
-      }),
-    );
-  }
-}
-
 // ---- keyboard ----
 
 function languageName(code) {
@@ -163,7 +150,6 @@ export function setupTools() {
   screenshot("#shot-copy", copy, "No se pudo copiar la captura.");
   $("#shot-copy").hidden = !window.ClipboardItem;
   setupClipboard();
-  setupRotation();
   setupRestart();
   $("#switch-keyboard").addEventListener("click", async () => {
     if (await switchKeyboard()) done("Cambio de teclado enviado.");

@@ -20,8 +20,6 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use idevice::core_device::RotationDirection;
-
 use super::{
     session::{self, Command, Hub},
     side::Ask,
@@ -224,29 +222,6 @@ async fn language(State(app): Shared) -> Response {
     answered(language.map(|language| Json(json!({ "language": language }))))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Direction {
-    Left,
-    Right,
-}
-
-#[derive(Deserialize)]
-struct Rotate {
-    direction: Direction,
-}
-
-async fn rotate(State(app): Shared, Json(body): Json<Rotate>) -> StatusCode {
-    let direction = match body.direction {
-        Direction::Left => RotationDirection::Left,
-        Direction::Right => RotationDirection::Right,
-    };
-    match ask(&app, |reply| Ask::Rotate(direction, reply)).await {
-        Some(()) => StatusCode::NO_CONTENT,
-        None => StatusCode::SERVICE_UNAVAILABLE,
-    }
-}
-
 async fn info(State(app): Shared) -> Response {
     Json(json!({ "link": app.link })).into_response()
 }
@@ -336,7 +311,6 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/key", post(key))
         .route("/button", post(button))
         .route("/clipboard", post(clipboard).get(copied))
-        .route("/rotate", post(rotate))
         .route("/restart", post(restart))
         .route("/quality", post(quality))
         .route("/screenshot", get(screenshot))
@@ -410,7 +384,7 @@ mod tests {
                 match ask {
                     Ask::Copied(reply) => drop(reply.send(None)),
                     Ask::Language(reply) => drop(reply.send("es-CO".into())),
-                    Ask::Screenshot(_) | Ask::Rotate(..) => {}
+                    Ask::Screenshot(_) => {}
                 }
             }
         });

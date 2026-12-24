@@ -4,7 +4,6 @@
 use std::{future::pending, time::Duration};
 
 use anyhow::Context;
-use idevice::core_device::RotationDirection;
 use tokio::{
     sync::{mpsc, oneshot},
     time::timeout,
@@ -21,7 +20,6 @@ pub enum Ask {
     Copied(oneshot::Sender<Option<String>>),
     /// System language of the iPhone, such as `es-CO`.
     Language(oneshot::Sender<String>),
-    Rotate(RotationDirection, oneshot::Sender<()>),
 }
 
 impl Ask {
@@ -30,7 +28,6 @@ impl Ask {
             Ask::Screenshot(reply) => reply.is_closed(),
             Ask::Copied(reply) => reply.is_closed(),
             Ask::Language(reply) => reply.is_closed(),
-            Ask::Rotate(_, reply) => reply.is_closed(),
         }
     }
 }
@@ -41,10 +38,6 @@ async fn answer(device: &mut Device, ask: Ask) -> anyhow::Result<()> {
         Ask::Screenshot(reply) => drop(reply.send(device.screenshot().await?)),
         Ask::Copied(reply) => drop(reply.send(device.copied_text().await?)),
         Ask::Language(reply) => drop(reply.send(device.language().await?)),
-        Ask::Rotate(direction, reply) => {
-            device.rotate(direction).await?;
-            let _ = reply.send(());
-        }
     }
     Ok(())
 }

@@ -12,10 +12,7 @@ pub mod tunnel;
 use anyhow::{Context, anyhow};
 use idevice::{
     RsdService,
-    core_device::{
-        ImageFormat, OrientationServiceClient, PasteboardServiceClient, RotationDirection,
-        ScreenCaptureServiceClient,
-    },
+    core_device::{ImageFormat, PasteboardServiceClient, ScreenCaptureServiceClient},
     lockdown::LockdownClient,
 };
 
@@ -94,20 +91,6 @@ impl Device {
             .await
             .map_err(|e| anyhow!("pasteboard: {e}"))?;
         Ok(snapshot.text())
-    }
-
-    pub async fn rotate(&mut self, direction: RotationDirection) -> anyhow::Result<()> {
-        let mut client = OrientationServiceClient::connect_rsd(
-            &mut self.tunnel.adapter,
-            &mut self.tunnel.handshake,
-        )
-        .await
-        .map_err(|e| anyhow!("orientation service: {e}"))?;
-        client
-            .rotate(direction)
-            .await
-            .map_err(|e| anyhow!("rotate: {e}"))?;
-        Ok(())
     }
 
     /// System language. The keyboard layout in use is not exposed by the iPhone.
