@@ -105,4 +105,4 @@ El MCP usa la que tengas elegida en la app: **Automático**, **USB** o **Red / T
 - La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
 - No puede desbloquear el iPhone ni usar Face ID.
 - No gira la pantalla; en horizontal está sin probar.
-- iOS no guarda los huecos entre iconos al escribir la pantalla de inicio. `move_to_folder` puede rehacerlos arrastrando, comparando capturas (sin OCR y sin gastar IA), pero viene **desactivado** porque esa detección aún no se ha validado en un iPhone real: se activa con la variable `IOSRC_RESTORE_GAPS=1` en el servidor MCP. Desactivado, la respuesta avisa de que los huecos no se restauraron.
+- iOS no guarda los huecos entre iconos al escribir la pantalla de inicio. `move_to_folder` puede rehacerlos arrastrando, comparando capturas (sin OCR y sin gastar IA), pero viene **desactivado**: se activa con la variable `IOSRC_RESTORE_GAPS=1` en el servidor MCP. La detección solo se ha probado en un iPhone, por USB, y omite las páginas con widgets. La respuesta avisa de lo que no pudo rehacer.
