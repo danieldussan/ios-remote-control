@@ -570,7 +570,7 @@ async fn two_processes_make_exactly_one_renewal() {
     let fake = fake().await;
     fake.seed("access-1", 0, None);
     let run = || {
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_ios-agent"))
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_ares-connect-agent"))
             .arg("account")
             .env("IOSRC_CONFIG", fake.dir.join("agent.json"))
             .env("IOSRC_ACCOUNT_ISSUER", &fake.settings.issuer)

@@ -50,7 +50,7 @@ impl Server {
             std::fs::write(home.join("account.json"), account.to_string()).unwrap();
         }
         let key = B64.encode(SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes());
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ios-agent"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ares-connect-agent"))
             .arg("mcp")
             .env("IOSRC_CONFIG", home.join("agent.json"))
             .env("HOME", &home)
@@ -176,7 +176,7 @@ fn signed_out_every_tool_asks_to_sign_in() {
         assert_eq!(result["isError"], true, "{name}");
         assert_eq!(
             result["content"][0]["text"],
-            "Ares Connect: inicia sesión en la app o ejecuta `ios-agent login`.",
+            "Ares Connect: inicia sesión en la app o ejecuta `ares-connect-agent login`.",
             "{name}"
         );
     }

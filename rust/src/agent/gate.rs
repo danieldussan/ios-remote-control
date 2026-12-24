@@ -26,7 +26,7 @@ pub fn refusal(status: &Status) -> Option<String> {
     let why = match status.state {
         State::Active { .. } => return None,
         State::SignedOut | State::SigningIn => {
-            "inicia sesión en la app o ejecuta `ios-agent login`."
+            "inicia sesión en la app o ejecuta `ares-connect-agent login`."
         }
         State::Checking => {
             "aún se está comprobando tu cuenta; inténtalo de nuevo en unos segundos."

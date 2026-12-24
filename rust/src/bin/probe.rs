@@ -27,7 +27,7 @@ fn config() -> anyhow::Result<Config> {
             let base = std::env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-            Some(base.join("ios-remote-control/agent.json"))
+            Some(base.join("ares-connect/agent.json"))
         })
         .context("cannot locate agent.json")?;
     let text = std::fs::read_to_string(path).context("cannot read agent.json")?;

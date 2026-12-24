@@ -13,7 +13,7 @@ use idevice::{
 use tokio::time::timeout;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const LABEL: &str = "ios-agent";
+const LABEL: &str = "ares-connect-agent";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceError {

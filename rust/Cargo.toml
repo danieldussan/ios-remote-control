@@ -1,5 +1,5 @@
 [package]
-name = "ios-agent"
+name = "ares-connect-agent"
 version = "0.2.2"
 edition = "2024"
 license-file = "../LICENSE"
