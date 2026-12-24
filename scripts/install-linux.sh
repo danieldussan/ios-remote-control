@@ -1,28 +1,64 @@
 #!/usr/bin/env bash
-# Instala la app ya compilada en Linux (cualquier distro: Arch, Fedora, Debian...).
+# Instala la app en Linux (cualquier distro: Arch, Fedora, Debian...).
+# Uso: install-linux.sh [install|update|uninstall]
 #
-#   scripts/install-linux.sh                 # solo tu usuario  -> ~/.local   (sin root)
-#   sudo scripts/install-linux.sh --system   # todo el sistema  -> /usr/local
-#   scripts/install-linux.sh --uninstall     # quitarla
+#   curl -fsSL <release>/install-linux.sh | bash                  # tu usuario -> ~/.local (sin root)
+#   curl -fsSL <release>/install-linux.sh | sudo bash -s -- --system   # todo el sistema -> /usr/local
 #
-# Opciones: --prefix DIR (otro destino)  --from DIR (carpeta con los binarios)
-# Primero hay que compilar:  scripts/build-desktop.sh --bundles deb
+# Opciones: --system  --prefix DIR  --from DIR (carpeta con los binarios)  --uninstall
+# Dentro del repo usa lo compilado (scripts/build-desktop.sh --bundles deb); sin eso, y siempre
+# con `update`, descarga la ultima release y comprueba su SHA-256.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PREFIX="${HOME}/.local"
-FROM="$ROOT/desktop/src-tauri/target/release"
-ICONS="$ROOT/desktop/src-tauri/icons"
-UNINSTALL=0
+BASE="${IOSRC_RELEASE_URL:-https://github.com/danieldussan/ares-connect-releases/releases/latest/download}"
+ASSET=ares-connect-linux-x86_64.tar.gz
+
+die() { echo "$*" >&2; exit 1; }
+
+usage() { echo "uso: install-linux.sh [install|update|uninstall] [--system] [--prefix DIR] [--from DIR]"; }
+
+sha256() { sha256sum "$1" | awk '{print $1}'; }
+
+fetch() {
+  curl -fsSL "$BASE/$1" -o "$2" || die "No se pudo descargar $BASE/$1"
+}
+
+# Deja el paquete verificado en $FROM. No toca nada del destino si algo falla.
+download() {
+  local tmp want
+  [ "$(uname -s) $(uname -m)" = "Linux x86_64" ] || die "Solo hay paquete para Linux x86_64."
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064 # la ruta se fija ahora, no al salir
+  trap "rm -r '$tmp'" EXIT
+  fetch "$ASSET" "$tmp/$ASSET"
+  fetch SHA256SUMS "$tmp/SHA256SUMS"
+  want="$(awk -v f="$ASSET" '$2 == f || $2 == "*" f {print $1}' "$tmp/SHA256SUMS")"
+  [ -n "$want" ] && [ "$(sha256 "$tmp/$ASSET")" = "$want" ] || die "El SHA-256 de $ASSET no coincide: no se instala."
+  tar -xzf "$tmp/$ASSET" -C "$tmp"
+  FROM="$tmp"
+  ICONS="$tmp/icons"
+}
+
+# Las llaves hacen que bash lea todo antes de ejecutar: con `curl | bash`, una descarga cortada
+# no deja la instalacion a medias.
+{
+ROOT="" PREFIX="${HOME}/.local" FROM="" ICONS="" ACTION=install
+
+# Con `curl | bash` no hay archivo de script ni repo.
+if [ -f "${BASH_SOURCE[0]:-}" ]; then
+  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  ICONS="$ROOT/desktop/src-tauri/icons"
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    install | update | uninstall) ACTION="$1" ;;
     --system) PREFIX=/usr/local ;;
     --prefix) PREFIX="$2"; shift ;;
     --from) FROM="$2"; shift ;;
-    --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
-    *) echo "opcion desconocida: $1" >&2; exit 2 ;;
+    --uninstall) ACTION=uninstall ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "opcion desconocida: $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
@@ -47,15 +83,22 @@ refresh() {
   command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$ICON_DIR" 2>/dev/null || true
 }
 
-if [ "$UNINSTALL" = 1 ]; then
+if [ "$ACTION" = uninstall ]; then
   remove_copy ares-connect "$APP" "$AGENT" ares-connect
   refresh
   echo "Desinstalada de $PREFIX"
   exit 0
 fi
 
+if [ -z "$FROM" ]; then
+  if [ "$ACTION" = install ] && [ -n "$ROOT" ] && [ -x "$ROOT/desktop/src-tauri/target/release/$APP" ]; then
+    FROM="$ROOT/desktop/src-tauri/target/release"
+  else
+    download
+  fi
+fi
 for f in "$APP" "$AGENT"; do
-  [ -x "$FROM/$f" ] || { echo "Falta $FROM/$f. Compila antes: scripts/build-desktop.sh --bundles deb" >&2; exit 1; }
+  [ -x "$FROM/$f" ] || die "Falta $FROM/$f"
 done
 
 # El agente (sidecar) tiene que estar junto al ejecutable de la app.
@@ -96,3 +139,5 @@ echo "  Lanzador:  buscala como \"Ares Connect\" en tu menu de aplicaciones"
 echo "  Terminal:  $BIN"
 case ":$PATH:" in *":$PREFIX/bin:"*) ;; *) echo "  (aviso: $PREFIX/bin no esta en tu PATH; el lanzador funciona igual)";; esac
 command -v usbmuxd >/dev/null || echo "  (aviso: para el modo USB instala el paquete usbmuxd)"
+exit 0
+}

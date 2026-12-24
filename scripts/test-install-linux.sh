@@ -38,4 +38,39 @@ grep -qx 'Name=Ares Connect' "$PREFIX/share/applications/ares-connect.desktop" |
 run --uninstall
 [ -z "$(find "$PREFIX" ! -type d ! -name '*.cache')" ] && [ ! -e "$PREFIX/lib/ares-connect" ] || fail "uninstall deja archivos"
 for f in "${KEPT[@]}"; do [ -f "$f" ] || fail "se borraron los ajustes: $f"; done
+# Sin binarios locales: descarga el .tar.gz, por `curl ... | bash` y sin el repo alrededor.
+release() { # mark
+  local dir="$TMP/pkg-$1" name=ares-connect-linux-x86_64.tar.gz
+  mkdir -p "$dir/icons" "$TMP/release"
+  echo "$1" >"$dir/ares-connect"; echo "$1" >"$dir/ares-connect-agent"; echo png >"$dir/icons/32x32.png"
+  chmod 755 "$dir/ares-connect" "$dir/ares-connect-agent"
+  tar -czf "$TMP/release/$name" -C "$dir" ares-connect ares-connect-agent icons
+  (cd "$TMP/release" && sha256sum "$name" >SHA256SUMS)
+}
+piped() { # prefix action...
+  local prefix="$1"
+  shift
+  (cd "$TMP" && IOSRC_RELEASE_URL="file://$TMP/release" bash -s -- --prefix "$prefix" "$@" \
+    <"$ROOT/scripts/install-linux.sh" >"$TMP/out" 2>&1)
+}
+DL="$TMP/downloaded"
+AGENT="$DL/lib/ares-connect/ares-connect-agent"
+
+release one
+piped "$DL" || fail "descarga: $(cat "$TMP/out")"
+grep -qx one "$AGENT" || fail "no instala lo descargado"
+[ -f "$DL/share/icons/hicolor/32x32/apps/ares-connect.png" ] || fail "faltan los iconos descargados"
+
+release two
+piped "$DL" update || fail "update: $(cat "$TMP/out")"
+grep -qx two "$AGENT" || fail "update no reemplaza"
+
+echo "$(printf '0%.0s' {1..64})  ares-connect-linux-x86_64.tar.gz" >"$TMP/release/SHA256SUMS"
+piped "$DL" update && fail "acepta un hash distinto"
+grep -qx two "$AGENT" || fail "el hash malo cambia lo instalado"
+piped "$TMP/badsum" && fail "instala con un hash distinto"
+[ ! -e "$TMP/badsum" ] || fail "el hash malo deja archivos"
+
+piped "$DL" uninstall || fail "uninstall descargado"
+[ -z "$(find "$DL" ! -type d ! -name '*.cache')" ] || fail "uninstall descargado deja archivos"
 echo "install-linux: ok"
