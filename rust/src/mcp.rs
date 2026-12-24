@@ -308,7 +308,7 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     #[tool(
         description = "Mete apps (por nombre) en una carpeta; la crea en `page` si no existe. No hace falta arrastrar.
 
-Escribir compacta los huecos entre iconos; con el extra \"ocr\" se anotan antes y se rehacen
+Escribir compacta los huecos entre iconos; con IOSRC_RESTORE_GAPS=1 se anotan antes y se rehacen
 arrastrando. Recorre las paginas, asi que tarda un rato. Lee la respuesta: dice que no pudo rehacer.
 "
     )]

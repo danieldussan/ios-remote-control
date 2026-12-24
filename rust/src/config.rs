@@ -63,7 +63,11 @@ pub fn path() -> PathBuf {
     }
     env("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env("HOME").unwrap_or_default()).join(".config"))
+        .unwrap_or_else(|| {
+            // Windows has no HOME. Same order as the desktop app, which reads the access key.
+            let home = env("HOME").or_else(|| env("USERPROFILE"));
+            PathBuf::from(home.unwrap_or_default()).join(".config")
+        })
         .join("ios-remote-control")
         .join("agent.json")
 }
