@@ -11,6 +11,7 @@ use tokio::{
 
 use super::{
     devmode::{Backend, Event, State, Wizard},
+    gate,
     state::{Shared, Snapshot},
 };
 use crate::{
@@ -105,18 +106,40 @@ impl<B: Backend> Supervisor<B> {
     }
 
     /// Restarts the flow on every change of settings, until `shutdown`.
-    pub async fn run(&self, mut shutdown: watch::Receiver<bool>) {
+    pub async fn run(&self, shutdown: watch::Receiver<bool>) {
         let mut held = Held::default();
+        let flow = async |config: &Config, stop: &watch::Sender<bool>| {
+            self.flow(config, stop, &mut held).await
+        };
+        self.gated(shutdown, flow).await;
+    }
+
+    /// Runs `flow` only while the account is open.
+    async fn gated(
+        &self,
+        mut shutdown: watch::Receiver<bool>,
+        mut flow: impl AsyncFnMut(&Config, &watch::Sender<bool>),
+    ) {
+        let mut account = self.shared.watch_account();
         while !*shutdown.borrow() {
+            if !gate::is_open(&account.borrow_and_update()) {
+                self.shared.publish(Snapshot::stage("account"));
+                tokio::select! {
+                    _ = account.wait_for(gate::is_open) => {}
+                    _ = shutdown.wait_for(|down| *down) => {}
+                }
+                continue;
+            }
             let config = Config::load(&self.config_path);
             let (stop, _) = watch::channel(false);
             let interrupt = async {
                 tokio::select! {
                     () = self.shared.reconfigure.notified() => {}
+                    _ = account.wait_for(|status| !gate::is_open(status)) => {}
                     _ = shutdown.wait_for(|down| *down) => {}
                 }
             };
-            until(self.flow(&config, &stop, &mut held), interrupt, &stop).await;
+            until(flow(&config, &stop), interrupt, &stop).await;
         }
     }
 
@@ -284,7 +307,13 @@ impl<B: Backend> Supervisor<B> {
                     Some(device) => device,
                     // Reconnects without replaying what was pressed meanwhile.
                     None => {
-                        session::discarding(&mut viewer.commands, Device::connect(target)).await?
+                        let connect =
+                            session::discarding(&mut viewer.commands, Device::connect(target));
+                        // Told to stop while reconnecting: the viewer must still be closed.
+                        tokio::select! {
+                            connected = connect => connected?,
+                            _ = stopped.wait_for(|stop| *stop) => return Ok(()),
+                        }
                     }
                 };
                 let ended = session::live(
@@ -382,9 +411,82 @@ mod tests {
 
     use super::*;
     use crate::{
+        account::{self, Status},
         agent::devmode::tests::{Answer, Script},
         device::lockdown::DeviceError,
     };
+
+    fn status(state: account::State) -> Status {
+        Status {
+            state,
+            contact_url: None,
+        }
+    }
+
+    fn active(grace_until: Option<u64>) -> Status {
+        status(account::State::Active { grace_until })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closed_at_start_never_looks_for_an_iphone() {
+        let supervisor = supervisor(on("27.2"));
+        let (_keep, shutdown) = watch::channel(false);
+        let run = supervisor.run(shutdown);
+        assert!(timeout(Duration::from_secs(60), run).await.is_err());
+        assert!(supervisor.wizard.backend.calls.borrow().is_empty());
+        assert_eq!(supervisor.shared.snapshot().stage, "account");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn opening_starts_the_flow() {
+        let supervisor = supervisor(on("18.1"));
+        let (_keep, shutdown) = watch::channel(false);
+        let open = async {
+            sleep(Duration::from_secs(10)).await;
+            supervisor.shared.set_account(active(None));
+            sleep(Duration::from_secs(1)).await;
+        };
+        tokio::select! {
+            () = supervisor.run(shutdown) => unreachable!("nothing shut it down"),
+            () = open => {}
+        }
+        assert_eq!(supervisor.shared.snapshot().stage, "unsupported");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_leaving_active_ends_the_stream_and_frees_the_viewer_port() {
+        let supervisor = supervisor(Script::default());
+        supervisor.shared.set_account(active(None));
+        let (_keep, shutdown) = watch::channel(false);
+        let port = Cell::new(0);
+        let started = Cell::new(0);
+        let flow = async |_: &Config, stop: &watch::Sender<bool>| {
+            let viewer = Viewer::bind(0, "replay").await.unwrap();
+            port.set(viewer.port);
+            started.set(started.get() + 1);
+            let _ = stop.subscribe().wait_for(|stop| *stop).await;
+            viewer.close().await;
+        };
+        let reachable = async || TcpStream::connect(("127.0.0.1", port.get())).await.is_ok();
+        let script = async {
+            sleep(Duration::from_secs(1)).await;
+            supervisor.shared.set_account(active(Some(5)));
+            sleep(Duration::from_secs(1)).await;
+            assert!(reachable().await);
+            assert_eq!(started.get(), 1);
+            supervisor
+                .shared
+                .set_account(status(account::State::SignedOut));
+            sleep(Duration::from_secs(1)).await;
+            assert!(!reachable().await);
+            assert_eq!(started.get(), 1);
+            assert_eq!(supervisor.shared.snapshot().stage, "account");
+        };
+        tokio::select! {
+            () = supervisor.gated(shutdown, flow) => unreachable!("nothing shut it down"),
+            () = script => {}
+        }
+    }
 
     fn supervisor(script: Script) -> Supervisor<Script> {
         Supervisor::new(script, Arc::default(), PathBuf::new())

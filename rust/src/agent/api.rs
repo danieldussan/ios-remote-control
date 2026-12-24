@@ -11,14 +11,15 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use qrcode::{EcLevel, QrCode, render::svg};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{auth, panel, remote, state::Shared};
+use super::{account_api, auth, panel, remote, state::Shared};
 use crate::{
+    account::Account,
     config::{Config, Mode},
     device::{lockdown, pairing},
     viewer::http::same,
@@ -28,6 +29,9 @@ const BODY_LIMIT: usize = 16 * 1024;
 
 pub struct Api {
     pub shared: Arc<Shared>,
+    pub account: Account,
+    /// Shows the sign-in page; a test puts its own.
+    pub open_browser: fn(&str),
     pub config_path: PathBuf,
     pub key: String,
     pub port: u16,
@@ -74,6 +78,11 @@ async fn activate(State(api): Ctx) -> Response {
 async fn restart(State(api): Ctx) -> Response {
     api.shared.restart.notify_waiters();
     ok()
+}
+
+async fn version() -> Response {
+    let version = env!("CARGO_PKG_VERSION");
+    Json(json!({ "name": "ares-connect", "version": version })).into_response()
 }
 
 async fn follow(mut socket: WebSocket, shared: Arc<Shared>) {
@@ -269,21 +278,38 @@ async fn remote_qr(State(api): Ctx) -> Response {
 }
 
 pub fn router(api: Arc<Api>) -> Router {
+    // Whatever makes the iPhone or remote access act. A new control route goes here.
+    let control = Router::new()
+        .route("/api/activate", post(activate))
+        .route("/api/restart", post(restart))
+        .route("/api/pair-network", post(pair_network))
+        .route("/api/remote/enable", post(remote_enable))
+        .route("/api/connection", put(set_connection))
+        .route_layer(middleware::from_fn_with_state(
+            api.clone(),
+            account_api::open_only,
+        ));
+    // The browser comes back to 127.0.0.1 of this computer.
+    let local = Router::new()
+        .route("/api/account/login", post(account_api::login))
+        .route("/api/account/logout", post(account_api::logout))
+        .route("/api/account/check", post(account_api::check))
+        .route_layer(middleware::from_fn(account_api::local_only));
     Router::new()
+        .route("/api/version", get(version))
+        .route("/api/account", get(account_api::status))
         .route("/api/auth/login", post(login))
         .route("/api/auth/check", get(async || ok()))
         .route("/api/status", get(status))
         .route("/api/logs", get(logs))
-        .route("/api/activate", post(activate))
-        .route("/api/restart", post(restart))
-        .route("/api/connection", get(connection).put(set_connection))
+        .route("/api/connection", get(connection))
         .route("/api/tailscale/peers", get(peers))
-        .route("/api/pair-network", post(pair_network))
         .route("/api/remote", get(remote_status))
-        .route("/api/remote/enable", post(remote_enable))
         .route("/api/remote/disable", post(remote_disable))
         .route("/api/remote/qr", get(remote_qr))
         .route("/ws", get(socket))
+        .merge(control)
+        .merge(local)
         .fallback(panel::file)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(api.clone(), auth::guard))

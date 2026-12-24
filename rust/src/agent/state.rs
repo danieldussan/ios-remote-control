@@ -8,7 +8,11 @@ use std::{
 use serde::Serialize;
 use tokio::sync::{Notify, watch};
 
-use crate::device::lockdown::DeviceInfo;
+use super::gate;
+use crate::{
+    account::{self, Status},
+    device::lockdown::DeviceInfo,
+};
 
 const LOG_LINES: usize = 200;
 
@@ -50,6 +54,9 @@ pub struct Snapshot {
     pub viewer_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer_url: Option<String>,
+    /// Filled in by `Shared`, never by who publishes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<Status>,
 }
 
 impl Snapshot {
@@ -63,6 +70,7 @@ impl Snapshot {
 
 pub struct Shared {
     snapshot: watch::Sender<Snapshot>,
+    account: watch::Sender<Status>,
     logs: Mutex<VecDeque<String>>,
     /// Kept until the wizard is ready for it.
     pub activate: Notify,
@@ -79,8 +87,17 @@ impl Default for Shared {
 
 impl Shared {
     pub fn new() -> Shared {
+        let account = Status {
+            state: account::State::Checking,
+            contact_url: None,
+        };
+        let starting = Snapshot {
+            account: Some(account.clone()),
+            ..Snapshot::stage("starting")
+        };
         Shared {
-            snapshot: watch::channel(Snapshot::stage("starting")).0,
+            snapshot: watch::channel(starting).0,
+            account: watch::Sender::new(account),
             logs: Mutex::default(),
             activate: Notify::new(),
             restart: Notify::new(),
@@ -89,7 +106,35 @@ impl Shared {
     }
 
     pub fn publish(&self, snapshot: Snapshot) {
-        self.snapshot.send_replace(snapshot);
+        self.compose(|current| *current = snapshot);
+    }
+
+    pub fn set_account(&self, status: Status) {
+        let status = gate::public(status);
+        let changed = self.account.send_if_modified(|current| {
+            let changed = *current != status;
+            *current = status;
+            changed
+        });
+        if changed {
+            self.compose(|_| {});
+        }
+    }
+
+    /// The only place where the account is put into a snapshot.
+    fn compose(&self, change: impl FnOnce(&mut Snapshot)) {
+        self.snapshot.send_modify(|snapshot| {
+            change(snapshot);
+            snapshot.account = Some(self.account.borrow().clone());
+        });
+    }
+
+    pub fn account(&self) -> Status {
+        self.account.borrow().clone()
+    }
+
+    pub fn watch_account(&self) -> watch::Receiver<Status> {
+        self.account.subscribe()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -130,7 +175,32 @@ mod tests {
         assert_eq!(shared.logs()[0], "5");
         assert_eq!(
             serde_json::to_string(&shared.snapshot()).unwrap(),
-            r#"{"stage":"starting"}"#
+            r#"{"stage":"starting","account":{"state":"checking"}}"#
         );
+    }
+
+    #[test]
+    fn every_snapshot_carries_the_account_and_a_change_of_it_alone_is_sent() {
+        let shared = Shared::new();
+        let mut snapshots = shared.subscribe();
+        let inactive = |url: &str| Status {
+            state: account::State::Inactive,
+            contact_url: Some(url.into()),
+        };
+        shared.set_account(inactive("http://example.test"));
+        assert!(snapshots.has_changed().unwrap());
+        assert_eq!(snapshots.borrow_and_update().stage, "starting");
+
+        shared.publish(Snapshot::stage("account"));
+        let account = shared.snapshot().account.unwrap();
+        assert_eq!(account.state, account::State::Inactive);
+        assert_eq!(account.contact_url, None, "not https");
+
+        shared.set_account(inactive("https://example.test"));
+        let account = shared.snapshot().account.unwrap();
+        assert_eq!(account.contact_url.as_deref(), Some("https://example.test"));
+        snapshots.borrow_and_update();
+        shared.set_account(inactive("https://example.test"));
+        assert!(!snapshots.has_changed().unwrap(), "same status, no message");
     }
 }
