@@ -15,6 +15,9 @@ Otra idea que tengo es poder integrar un chatbox en la aplicacion que use las su
 - At most 10 iPhones for everyone. No limit by plan; the account service does not change.
 - Existing single-iPhone installs keep working without doing anything.
 
+## Added by the owner during the spike (2026-12-24)
+"lo importante para cuando se bloquean es tener el PIN del telefono para poder desbloquearlo y hacer lo que pida el usuario sin que el usuario tenga que manipular manualmente"
+
 ## Not in 2.0
 Headless service, cron jobs, alerts, AI chat, UI toolkit change. Also left out: thumbnails, several videos in a grid, actions on many iPhones at once. Viewer sharpness already shipped in 1.0.2.
 
@@ -30,3 +33,4 @@ Headless service, cron jobs, alerts, AI chat, UI toolkit change. Also left out: 
 9. iPhones can be added (USB, then optionally network), renamed and removed. An eleventh is refused with a message.
 10. The approval to type a secret names the iPhone, and approving it for one does not approve it for another.
 11. Remote access from a phone lists and switches iPhones too, with the same two published ports.
+12. An iPhone with automatic unlock turned on (off by default, per iPhone) is unlocked by the agent when an action finds it locked. The PIN stays in the OS key store, never reaches the AI, the logs or the MCP, and is typed at most once per lock: a failed attempt is reported and not retried.

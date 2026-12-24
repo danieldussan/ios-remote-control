@@ -7,6 +7,7 @@
 - [ ] 02b sessions: thread per iPhone, video on demand, one viewer server
 - [ ] 02c API and secrets
 - [ ] 02d MCP
+- [ ] 02e automatic unlock (spec 12): task file pending; needs a live check of how to detect a locked iPhone and reach the keypad
 - [ ] 03a panel
 - [ ] 03b viewer page and docs
 - [ ] Merge, QA with `serve --replay FILE --devices 3` (wide, 390 px, light, dark)
