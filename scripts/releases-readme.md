@@ -6,7 +6,7 @@ Descargas de Ares Connect · Ares Connect downloads. [Español](#español) · [E
 
 ### Qué es
 
-Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Incluye un servidor MCP para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
+Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor MCP para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 
@@ -79,6 +79,8 @@ Si el computador se queda sin conexión con el servicio, Ares Connect sigue func
 
 Sin cable: en **Conexión** elige *Red / Tailscale*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
 
+**Varios iPhone:** en **Conexión → Tus iPhone**, añade cada uno conectándolo por cable. Cada iPhone tiene su propia conexión.
+
 ### Acceso remoto
 
 En **Conexión → Acceso remoto** pulsa **Activar acceso remoto**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).
@@ -126,7 +128,7 @@ Reinicia el asistente después de registrarlo.
 
 ### What it is
 
-A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. It ships an MCP server so your AI can control the phone while you watch, and remote access from another device on your private network.
+A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an MCP server so your AI can control the phone while you watch, and remote access from another device on your private network.
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
@@ -198,6 +200,8 @@ If the computer cannot reach the service, Ares Connect keeps working for **72 ho
 3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it.
 
 Without a cable: in **Connection** choose *Network / Tailscale*, press **Pair over USB** (once), pick your iPhone and save.
+
+**Several iPhones:** in **Connection → Your iPhones**, add each one by plugging it in. Each iPhone has its own connection.
 
 ### Remote access
 

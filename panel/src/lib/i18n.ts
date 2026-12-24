@@ -233,6 +233,45 @@ export const T = {
   request_t: { es: '¿Escribir {name}?', en: 'Type {name}?', pt: 'Digitar {name}?' },
   request_d: { es: 'Se escribirá en el campo que está seleccionado ahora en el iPhone. Si ese campo muestra su texto, la IA podrá leerlo.', en: 'It will be typed in the field selected on the iPhone now. If that field shows its text, the AI can read it.', pt: 'Será digitado no campo selecionado agora no iPhone. Se esse campo mostrar o texto, a IA poderá lê-lo.' },
   request_window: { es: 'Responde en la ventana de Ares Connect del computador.', en: 'Answer in the Ares Connect window on the computer.', pt: 'Responda na janela do Ares Connect no computador.' },
+  request_t_on: { es: '¿Escribir {name} en {device}?', en: 'Type {name} on {device}?', pt: 'Digitar {name} no {device}?' },
+  iphones: { es: 'Tus iPhone', en: 'Your iPhones', pt: 'Seus iPhones' },
+  iphone_new: { es: 'iPhone nuevo', en: 'New iPhone', pt: 'Novo iPhone' },
+  state_connected: { es: 'Conectado', en: 'Connected', pt: 'Conectado' },
+  state_connecting: { es: 'Conectando…', en: 'Connecting…', pt: 'Conectando…' },
+  state_attention: { es: 'Requiere atención', en: 'Needs attention', pt: 'Requer atenção' },
+  state_disconnected: { es: 'Sin conexión', en: 'Not connected', pt: 'Sem conexão' },
+  ai_busy: { es: 'IA', en: 'AI', pt: 'IA' },
+  add: { es: 'Añadir', en: 'Add', pt: 'Adicionar' },
+  rename: { es: 'Renombrar', en: 'Rename', pt: 'Renomear' },
+  rename_save: { es: 'Guardar nombre', en: 'Save name', pt: 'Salvar nome' },
+  remove: { es: 'Quitar', en: 'Remove', pt: 'Remover' },
+  remove_confirm: {
+    es: '¿Quitar {name}? Dejará de aparecer aquí. Puedes volver a añadirlo por cable.',
+    en: 'Remove {name}? It will no longer show here. You can add it again over USB.',
+    pt: 'Remover {name}? Ele deixará de aparecer aqui. Você pode adicioná-lo de novo pelo cabo.'
+  },
+  found_t: { es: 'Conectados por cable', en: 'Plugged in by cable', pt: 'Conectados por cabo' },
+  found_empty: {
+    es: 'No hay iPhones nuevos por cable. Conecta uno, desbloquéalo y vuelve a buscar.',
+    en: 'No new iPhones on the cable. Plug one in, unlock it and search again.',
+    pt: 'Não há iPhones novos no cabo. Conecte um, desbloqueie e busque de novo.'
+  },
+  search_again: { es: 'Buscar de nuevo', en: 'Search again', pt: 'Buscar de novo' },
+  searching: { es: 'Buscando…', en: 'Searching…', pt: 'Buscando…' },
+  limit_reached: {
+    es: 'Llegaste al máximo de {limit} iPhones. Quita uno para añadir otro.',
+    en: 'You reached the limit of {limit} iPhones. Remove one to add another.',
+    pt: 'Você atingiu o máximo de {limit} iPhones. Remova um para adicionar outro.'
+  },
+  err_unknown_device: { es: 'Ese iPhone ya no está en la lista.', en: 'That iPhone is no longer on the list.', pt: 'Esse iPhone não está mais na lista.' },
+  err_duplicate: { es: 'Ese iPhone ya está añadido.', en: 'That iPhone is already added.', pt: 'Esse iPhone já foi adicionado.' },
+  err_bad_name: { es: 'El nombre debe tener entre 1 y 64 caracteres.', en: 'The name must be 1 to 64 characters long.', pt: 'O nome deve ter entre 1 e 64 caracteres.' },
+  connection_of: { es: 'Conexión de {name}', en: 'Connection of {name}', pt: 'Conexão de {name}' },
+  pair_hint_named: {
+    es: 'Una sola vez, con {name} conectado por cable. Después podrás conectar sin él.',
+    en: 'Once, with {name} plugged in. Afterwards you can connect without the cable.',
+    pt: 'Uma única vez, com {name} no cabo. Depois você conecta sem ele.'
+  },
   allow: { es: 'Permitir', en: 'Allow', pt: 'Permitir' },
   deny: { es: 'Denegar', en: 'Deny', pt: 'Negar' }
 } as const;

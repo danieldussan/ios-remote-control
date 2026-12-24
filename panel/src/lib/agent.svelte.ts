@@ -1,3 +1,5 @@
+import { viewerUrl } from './devices';
+
 export type Device = { name: string; model: string; ios: string; udid: string };
 export type Snapshot = {
   stage: string;
@@ -12,8 +14,16 @@ export type Snapshot = {
   account?: Account;
   /** Absent on an older agent. */
   secrets?: Secrets;
+  /** `stage` is `multiple` with several: each one carries its own. */
+  devices?: DeviceState[];
 };
-export type Secrets = { owner: boolean; bypass: boolean; unsaved?: number; pending?: { id: string; name: string } };
+export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
+  id: string;
+  name: string | null;
+  video: boolean;
+  busy?: 'ai' | 'person';
+};
+export type Secrets = { owner: boolean; bypass: boolean; unsaved?: number; pending?: { id: string; name: string; device?: string; device_name?: string | null } };
 export type Account = { state: string; grace_until?: number; contact_url?: string; local?: boolean };
 export type RemoteInfo = {
   tailscale: { dns_name: string; ip: string | null } | null;
@@ -23,7 +33,8 @@ export type RemoteInfo = {
   key: string;
   operator_hint: string;
 };
-export type Connection = { mode: 'usb' | 'network' | 'auto'; host: string | null; port: number; udid: string | null; name: string | null };
+export type DeviceConfig = { id: string; name: string | null; udid: string | null; mode: 'usb' | 'network' | 'auto'; host: string | null; port: number };
+export type DeviceList = { devices: DeviceConfig[]; found: { udid: string; name: string | null }[]; limit: number };
 export type Peer = { name: string; ip: string; online: boolean };
 
 class Agent {
@@ -60,12 +71,8 @@ class Agent {
     return true;
   }
 
-  /** URL del visor: local en el mismo equipo; por HTTPS (tailscale serve) desde otro dispositivo. */
-  viewerSrc(): string | null {
-    const s = this.snap;
-    if (!s.viewer_token || !s.viewer_port) return s.viewer_url ?? null;
-    const base = this.isLocal ? `http://127.0.0.1:${s.viewer_port}` : `https://${location.hostname}:${this.remoteViewerPort}`;
-    return `${base}/?t=${encodeURIComponent(s.viewer_token)}`;
+  viewerSrc(device: DeviceState | undefined): string | null {
+    return viewerUrl(device, { isLocal: this.isLocal, hostname: location.hostname, remotePort: this.remoteViewerPort });
   }
 
   stop() {
@@ -111,17 +118,22 @@ const get = <T>(url: string) => fetch(url).then((r) => j<T>(r));
 const send = <T>(url: string, body?: unknown, method = 'POST') =>
   fetch(url, { method, ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }).then((r) => j<T>(r));
 
+const device = (id: string, path = '') => `/api/devices/${encodeURIComponent(id)}${path}`;
+
 export const api = {
-  connection: () => get<Connection>('/api/connection'),
-  setConnection: (c: { mode: string; host?: string | null; port?: number }) => send<Connection>('/api/connection', c, 'PUT'),
+  devices: () => get<DeviceList>('/api/devices'),
+  addDevice: (udid: string) => send<DeviceConfig>('/api/devices', { udid }),
+  renameDevice: (id: string, name: string) => send<DeviceConfig>(device(id), { name }, 'PATCH'),
+  removeDevice: (id: string) => send<unknown>(device(id), undefined, 'DELETE'),
+  setConnection: (id: string, c: { mode: string; host?: string | null; port?: number }) => send<DeviceConfig>(device(id, '/connection'), c, 'PUT'),
   peers: () => get<Peer[]>('/api/tailscale/peers'),
-  pair: (host: string | null, port: number) => send<Connection>('/api/pair-network', { host, port }),
+  pair: (id: string, host: string | null, port: number) => send<DeviceConfig>(device(id, '/pair'), { host, port }),
   mcp: () => get<{ command: string | null }>('/api/mcp'),
   remote: () => get<RemoteInfo>('/api/remote'),
   enableRemote: () => send<RemoteInfo>('/api/remote/enable'),
   disableRemote: () => send<RemoteInfo>('/api/remote/disable'),
-  activate: () => send<unknown>('/api/activate'),
-  restart: () => send<unknown>('/api/restart'),
+  activate: (id: string) => send<unknown>(device(id, '/activate')),
+  restart: (id: string) => send<unknown>(device(id, '/restart')),
   account: () => get<Account>('/api/account'),
   accountLogin: () => send<{ url: string }>('/api/account/login'),
   accountLogout: () => send<Account>('/api/account/logout'),

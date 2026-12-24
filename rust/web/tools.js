@@ -2,7 +2,7 @@
 import { lang, t } from "./i18n.js";
 import { switchKeyboard } from "./input.js";
 import { request, send } from "./remote.js";
-import { $, busy, done, failed } from "./ui.js";
+import { $, busy, done, failed, showAiBusy, showLink, state } from "./ui.js";
 
 // ---- screenshot ----
 
@@ -122,6 +122,31 @@ function setupRestart() {
   );
 }
 
+// ---- an AI using the iPhone ----
+
+async function askInfo() {
+  if (document.hidden || state() === "expired") return;
+  const response = await request("info");
+  if (!response) return;
+  const info = await response.json();
+  showLink(info.link);
+  showAiBusy(info.busy === "ai");
+}
+
+function setupAiNotice() {
+  askInfo();
+  setInterval(askInfo, 3000);
+  document.addEventListener("visibilitychange", askInfo);
+  const button = $("#take");
+  button.addEventListener("click", () =>
+    busy(button, async () => {
+      if (!(await request("take", {}))) return failed(t("take_failed"));
+      showAiBusy(false);
+      done(t("taken"));
+    }),
+  );
+}
+
 // ---- light mode ----
 
 const LIGHT = "iosrc-light";
@@ -144,6 +169,7 @@ function setupLight() {
 }
 
 export function setupTools() {
+  setupAiNotice();
   setupLight();
   screenshot("#shot-save", save, t("shot_failed"));
   screenshot("#shot-copy", copy, t("shot_copy_failed"));

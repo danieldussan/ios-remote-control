@@ -5,7 +5,8 @@
   import { phases, type Status } from '$lib/view';
   import ErrorNote from './ErrorNote.svelte';
 
-  let { lang, view, phase, tip, control }: { lang: Lang; view: Status; phase?: string | null; tip: boolean; control: Action } = $props();
+  let { lang, view, id, phase, tip, control }: { lang: Lang; view: Status; id?: string; phase?: string | null; tip: boolean; control: Action } =
+    $props();
 
   const stepKey = { settings: 'step_settings', rebooting: 'step_reboot', locked: 'step_unlock', confirm: 'step_confirm' } as const;
   const current = $derived(phases.findIndex((p) => p === phase));
@@ -27,7 +28,7 @@
   {/if}
   {#if view.action}
     {@const action = view.action}
-    <button class="primary" disabled={control.busy} onclick={() => control.run(api[action])}>{t(lang, actionKey[action])}</button>
+    <button class="primary" disabled={control.busy} onclick={() => id && control.run(() => api[action](id))}>{t(lang, actionKey[action])}</button>
   {/if}
   {#if control.error}<ErrorNote {lang} raw={control.error} />{/if}
   {#if view.raw}

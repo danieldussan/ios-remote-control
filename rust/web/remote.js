@@ -1,14 +1,14 @@
 // What is sent to the iPhone: one request in flight and in order.
 import { t } from "./i18n.js";
-import { failed, setState } from "./ui.js";
+import { failed, setState, showAiBusy } from "./ui.js";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const queue = [];
 let sending = false;
 
-/** `fetch` that notices an expired session; resolves to null when there is no usable answer. */
-export async function request(path, body) {
+/** `fetch` that notices an expired session and an AI holding the iPhone. */
+async function ask(path, body) {
   const options = body && {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -16,6 +16,13 @@ export async function request(path, body) {
   };
   const response = await fetch(path, options).catch(() => null);
   if (response?.status === 401) setState("expired");
+  if (response?.status === 423) showAiBusy(true);
+  return response;
+}
+
+/** Resolves to null when there is no usable answer. */
+export async function request(path, body) {
+  const response = await ask(path, body);
   return response?.ok ? response : null;
 }
 
@@ -40,12 +47,14 @@ async function pump() {
     const item = queue.shift();
     if (item.pause) await sleep(item.pause);
     const started = performance.now();
-    const ok = Boolean(await request(item.path, item.body));
+    const response = await ask(item.path, item.body);
+    const ok = Boolean(response?.ok);
     settle(item, ok);
     if (!ok) {
       // Never replay: the server releases whatever stayed pressed.
       queue.splice(0).forEach((dropped) => settle(dropped, false));
-      failed(t("action_lost"));
+      // On 423 the notice already says why.
+      if (response?.status !== 423) failed(t("action_lost"));
     } else if (item.body.type === "contact") {
       await sleep(1000 / 60 - (performance.now() - started));
     }

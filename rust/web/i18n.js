@@ -79,6 +79,10 @@ export const TEXTS = {
   light_on: { es: "Modo ligero: imagen menos nítida y más fluida.", en: "Light mode: less sharp, smoother picture.", pt: "Modo leve: imagem menos nítida e mais fluida." },
   light_off: { es: "Calidad normal.", en: "Normal quality.", pt: "Qualidade normal." },
   keyboard_sent: { es: "Cambio de teclado enviado.", en: "Keyboard switch sent.", pt: "Troca de teclado enviada." },
+  ai_busy: { es: "La IA está usando este iPhone", en: "The AI is using this iPhone", pt: "A IA está usando este iPhone" },
+  take: { es: "Tomar el control", en: "Take control", pt: "Assumir o controle" },
+  taken: { es: "Ahora controlas tú.", en: "You are in control now.", pt: "Agora você está no controle." },
+  take_failed: { es: "La IA no soltó el iPhone. Vuelve a intentarlo.", en: "The AI did not let go of the iPhone. Try again.", pt: "A IA não liberou o iPhone. Tente novamente." },
   action_lost: { es: "El iPhone no recibió la acción.", en: "The iPhone did not get the action.", pt: "O iPhone não recebeu a ação." },
 };
 

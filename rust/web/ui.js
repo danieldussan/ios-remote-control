@@ -49,6 +49,8 @@ function toast(id, text) {
 export const done = (text) => toast("#done", text);
 export const failed = (text) => toast("#failed", text);
 
+export const showAiBusy = (busy) => ($("#ai-card").hidden = !busy);
+
 const LINKS = ["usb", "network", "replay"];
 export const showLink = (link) =>
   ($("#link").textContent = LINKS.includes(link) ? t(`link_${link}`) : "");
@@ -96,7 +98,7 @@ export function setupView() {
     full.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement))),
   );
   // Buttons never take the focus from the iPhone keyboard. Keyboard users still reach them.
-  const controls = "header button, .dock button, .panel button, summary";
+  const controls = "header button, .dock button, .panel button, #ai-card button, summary";
   for (const button of document.querySelectorAll(controls)) {
     button.addEventListener("mousedown", (event) => event.preventDefault());
   }
