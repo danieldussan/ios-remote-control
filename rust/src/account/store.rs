@@ -62,8 +62,10 @@ pub fn lock(path: &Path) -> anyhow::Result<File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).context("cannot create the settings folder")?;
     }
+    // `read`: Windows refuses to lock a file opened only for appending.
     let file = File::options()
         .create(true)
+        .read(true)
         .append(true)
         .open(path.with_extension("lock"))
         .context("cannot open the account lock")?;
