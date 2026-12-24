@@ -264,6 +264,7 @@ const PAGES: &[(&str, &str, &str)] = assets![
     "/viewer.css" "viewer.css" CSS,
     "/viewer.js" "viewer.js" JS,
     "/video.js" "video.js" JS,
+    "/fit.js" "fit.js" JS,
     "/remote.js" "remote.js" JS,
     "/input.js" "input.js" JS,
     "/keys.js" "keys.js" JS,
