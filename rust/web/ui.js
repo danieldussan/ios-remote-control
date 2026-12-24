@@ -1,13 +1,8 @@
 // Status, messages and everything about how the page looks.
+import { t } from "./i18n.js";
+
 export const $ = (selector) => document.querySelector(selector);
 
-const STATES = {
-  connecting: "Conectando…",
-  live: "En vivo",
-  reconnecting: "Reconectando…",
-  unsupported: "Este navegador no puede decodificar HEVC.",
-  expired: "Sesión caducada: abre de nuevo el enlace del visor.",
-};
 // Input would be refused in these.
 const OFFLINE = ["connecting", "reconnecting", "expired"];
 
@@ -17,8 +12,8 @@ export function setState(next) {
   // Nothing brings an expired session back without reloading.
   if (state() === next || state() === "expired") return;
   document.body.dataset.state = next;
-  $("#status").textContent = STATES[next];
-  $("#overlay").textContent = STATES[next];
+  $("#status").textContent = t(`state_${next}`);
+  if (next !== "live") $("#overlay-text").textContent = t(`help_${next}`);
   syncControls();
   document.dispatchEvent(new CustomEvent("viewerstate", { detail: next }));
 }
@@ -54,8 +49,9 @@ function toast(id, text) {
 export const done = (text) => toast("#done", text);
 export const failed = (text) => toast("#failed", text);
 
-const LINKS = { usb: "USB", network: "Tailscale", replay: "Grabación" };
-export const showLink = (link) => ($("#link").textContent = LINKS[link] ?? "");
+const LINKS = ["usb", "network", "replay"];
+export const showLink = (link) =>
+  ($("#link").textContent = LINKS.includes(link) ? t(`link_${link}`) : "");
 export const showFps = (fps) => ($("#fps").textContent = state() === "live" ? `${fps} fps` : "");
 
 // ---- zoom and fullscreen ----
@@ -75,10 +71,21 @@ export function toggleFullscreen() {
   const change = document.fullscreenElement
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen();
-  change.catch(() => failed("El navegador no permitió la pantalla completa."));
+  change.catch(() => failed(t("no_fullscreen")));
+}
+
+// Beside the iPhone on wide screens; closed under it on narrow ones.
+function setupPanels() {
+  const wide = matchMedia("(min-width: 761px)");
+  const fit = () => {
+    for (const panel of document.querySelectorAll("details.panel")) panel.open = wide.matches;
+  };
+  wide.addEventListener("change", fit);
+  fit();
 }
 
 export function setupView() {
+  setupPanels();
   $("#zoom-out").addEventListener("click", () => zoom(level - 1));
   $("#zoom-in").addEventListener("click", () => zoom(level + 1));
   $("#zoom-fit").addEventListener("click", () => zoom(ZOOMS.indexOf(1)));
@@ -89,7 +96,8 @@ export function setupView() {
     full.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement))),
   );
   // Buttons never take the focus from the iPhone keyboard. Keyboard users still reach them.
-  for (const button of document.querySelectorAll("header button, .dock button, .panel button")) {
+  const controls = "header button, .dock button, .panel button, summary";
+  for (const button of document.querySelectorAll(controls)) {
     button.addEventListener("mousedown", (event) => event.preventDefault());
   }
 }

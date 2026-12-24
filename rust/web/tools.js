@@ -1,4 +1,5 @@
 // Screenshot, clipboard, keyboard language and restart.
+import { lang, t } from "./i18n.js";
 import { switchKeyboard } from "./input.js";
 import { request, send } from "./remote.js";
 import { $, busy, done, failed } from "./ui.js";
@@ -22,13 +23,13 @@ async function save() {
   link.download = fileName();
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  done("Captura guardada.");
+  done(t("shot_saved"));
 }
 
 async function copy() {
   // The promise goes in the item so the click still counts when the PNG arrives.
   await navigator.clipboard.write([new ClipboardItem({ "image/png": capture() })]);
-  done("Captura copiada en este equipo.");
+  done(t("shot_copied"));
 }
 
 function screenshot(id, work, message) {
@@ -49,7 +50,7 @@ function setupClipboard() {
       // The server sets the iPhone pasteboard and presses Cmd+V. Kept on failure to retry.
       if (!(await send("clipboard", { text }))) return;
       if (input.value === text) input.value = "";
-      done("Enviado al iPhone.");
+      done(t("sent"));
     });
   });
   input.addEventListener("keydown", (event) => {
@@ -60,28 +61,26 @@ function setupClipboard() {
   const status = $("#copied-state");
   fetchButton.addEventListener("click", () =>
     busy(fetchButton, async () => {
-      status.textContent = "Leyendo el iPhone…";
+      status.textContent = t("reading");
       $("#copied-result").hidden = true;
       const response = await request("clipboard");
       if (!response) {
-        status.textContent = "No se pudo leer el iPhone. Vuelve a intentarlo.";
+        status.textContent = t("read_failed");
         return;
       }
       const { text } = await response.json();
       $("#copied").value = text ?? "";
       $("#copied-result").hidden = !text;
-      status.textContent = text
-        ? "Esto está copiado en el iPhone:"
-        : "El portapapeles del iPhone no tiene texto.";
+      status.textContent = text ? t("is_copied") : t("no_text");
     }),
   );
   $("#copy-here").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText($("#copied").value);
-      done("Copiado en este equipo.");
+      done(t("copied_here"));
     } catch {
       $("#copied").select();
-      failed("No se pudo copiar solo: el texto quedó seleccionado, usa Ctrl+C.");
+      failed(t("select_copy"));
     }
   });
 }
@@ -90,7 +89,7 @@ function setupClipboard() {
 
 function languageName(code) {
   try {
-    return `${new Intl.DisplayNames(["es"], { type: "language" }).of(code)} · ${code}`;
+    return `${new Intl.DisplayNames([lang], { type: "language" }).of(code)} · ${code}`;
   } catch {
     return code;
   }
@@ -102,11 +101,11 @@ let asking = false;
 async function askLanguage() {
   if (asking) return;
   asking = true;
-  $("#language").textContent = "Consultando…";
+  $("#language").textContent = t("asking");
   $("#language-retry").hidden = true;
   const response = await request("language");
   language = response && (await response.json()).language;
-  $("#language").textContent = language ? languageName(language) : "no disponible";
+  $("#language").textContent = language ? languageName(language) : t("unavailable");
   $("#language-retry").hidden = Boolean(language);
   asking = false;
 }
@@ -117,8 +116,8 @@ function setupRestart() {
   const button = $("#restart");
   button.addEventListener("click", () =>
     busy(button, async () => {
-      if (await request("restart", {})) done("Reiniciando la conexión…");
-      else failed("No se pudo reiniciar. Si sigue así, abre de nuevo el visor.");
+      if (await request("restart", {})) done(t("restarting"));
+      else failed(t("restart_failed"));
     }),
   );
 }
@@ -136,23 +135,23 @@ function setupLight() {
   button.addEventListener("click", () =>
     busy(button, async () => {
       const on = button.getAttribute("aria-pressed") !== "true";
-      if (!(await request("quality", { light: on }))) return failed("No se pudo cambiar el modo.");
+      if (!(await request("quality", { light: on }))) return failed(t("mode_failed"));
       localStorage.setItem(LIGHT, on ? "1" : "0");
       show(on);
-      done(on ? "Modo ligero: imagen menos nítida y más fluida." : "Calidad normal.");
+      done(on ? t("light_on") : t("light_off"));
     }),
   );
 }
 
 export function setupTools() {
   setupLight();
-  screenshot("#shot-save", save, "No se pudo tomar la captura.");
-  screenshot("#shot-copy", copy, "No se pudo copiar la captura.");
+  screenshot("#shot-save", save, t("shot_failed"));
+  screenshot("#shot-copy", copy, t("shot_copy_failed"));
   $("#shot-copy").hidden = !window.ClipboardItem;
   setupClipboard();
   setupRestart();
   $("#switch-keyboard").addEventListener("click", async () => {
-    if (await switchKeyboard()) done("Cambio de teclado enviado.");
+    if (await switchKeyboard()) done(t("keyboard_sent"));
   });
   $("#language-retry").addEventListener("click", askLanguage);
   document.addEventListener("viewerstate", ({ detail }) => {

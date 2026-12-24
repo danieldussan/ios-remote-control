@@ -1,4 +1,5 @@
 // What is sent to the iPhone: one request in flight and in order.
+import { t } from "./i18n.js";
 import { failed, setState } from "./ui.js";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,7 +45,7 @@ async function pump() {
     if (!ok) {
       // Never replay: the server releases whatever stayed pressed.
       queue.splice(0).forEach((dropped) => settle(dropped, false));
-      failed("El iPhone no recibió la acción.");
+      failed(t("action_lost"));
     } else if (item.body.type === "contact") {
       await sleep(1000 / 60 - (performance.now() - started));
     }

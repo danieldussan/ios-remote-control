@@ -246,9 +246,22 @@ const JS: &str = "text/javascript; charset=utf-8";
 /// The page, built into the binary.
 macro_rules! assets {
     ($($path:literal $name:literal $kind:ident),+) => {
-        [$(($path, $kind, include_str!(concat!("../../web/", $name)))),+]
+        &[$(($path, $kind, include_str!(concat!("../../web/", $name)))),+]
     };
 }
+
+const PAGES: &[(&str, &str, &str)] = assets![
+    "/" "index.html" HTML,
+    "/viewer.css" "viewer.css" CSS,
+    "/viewer.js" "viewer.js" JS,
+    "/video.js" "video.js" JS,
+    "/remote.js" "remote.js" JS,
+    "/input.js" "input.js" JS,
+    "/tools.js" "tools.js" JS,
+    "/ui.js" "ui.js" JS,
+    "/i18n.js" "i18n.js" JS,
+    "/layout.css" "layout.css" CSS
+];
 
 fn file(kind: &'static str, content: &'static str) -> impl IntoResponse {
     (
@@ -290,19 +303,9 @@ async fn auth(State(app): Shared, request: Request, next: Next) -> Response {
 }
 
 pub fn router(app: Arc<App>) -> Router {
-    let pages = assets![
-        "/" "index.html" HTML,
-        "/viewer.css" "viewer.css" CSS,
-        "/viewer.js" "viewer.js" JS,
-        "/video.js" "video.js" JS,
-        "/remote.js" "remote.js" JS,
-        "/input.js" "input.js" JS,
-        "/tools.js" "tools.js" JS,
-        "/ui.js" "ui.js" JS
-    ];
-    pages
-        .into_iter()
-        .fold(Router::new(), |router, (path, kind, content)| {
+    PAGES
+        .iter()
+        .fold(Router::new(), |router, &(path, kind, content)| {
             router.route(path, get(move || async move { file(kind, content) }))
         })
         .route("/codec", get(codec))
@@ -324,6 +327,30 @@ pub fn router(app: Arc<App>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_file_the_page_asks_for_is_served() {
+        let mut asked = Vec::new();
+        for &(path, _, content) in PAGES {
+            let marks: &[&str] = match path {
+                "/" => &["src=\"", "href=\""],
+                _ if path.ends_with(".js") => &["from \"./", "import \"./"],
+                _ => &[],
+            };
+            for mark in marks {
+                let names = content.split(mark).skip(1);
+                asked.extend(names.filter_map(|rest| rest.split('"').next()));
+            }
+        }
+        assert!(!asked.is_empty());
+        for name in asked {
+            let path = format!("/{name}");
+            assert!(
+                PAGES.iter().any(|page| page.0 == path),
+                "not served: {name}"
+            );
+        }
+    }
 
     #[test]
     fn tokens_compare_exactly() {
