@@ -52,6 +52,11 @@ const NOT_CONNECTED: Failure = (
     "not_connected",
     "el iPhone no está conectado",
 );
+const DEVICE_REQUIRED: Failure = (
+    StatusCode::BAD_REQUEST,
+    "device_required",
+    "hay varios iPhone: no se puede saber en cuál escribir",
+);
 const TYPING_FAILED: Failure = (
     StatusCode::BAD_GATEWAY,
     "typing_failed",
@@ -153,8 +158,13 @@ async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
     if !api.vault.names().iter().any(|known| known == name) {
         return Err(UNKNOWN);
     }
+    // Never one of several by guess, even if the others come and go meanwhile.
+    if api.shared.several() {
+        return Err(DEVICE_REQUIRED);
+    }
+    let device = api.shared.only().ok_or(NOT_CONNECTED)?;
     // Nobody is asked for nothing.
-    api.shared.typist().ok_or(NOT_CONNECTED)?;
+    device.typist().ok_or(NOT_CONNECTED)?;
     api.approvals.ask(name).await.map_err(refused)?;
     // The account may have closed while we waited.
     if gate::refusal(&api.shared.account()).is_some() {
@@ -164,7 +174,7 @@ async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
             "la cuenta ya no está activa",
         ));
     }
-    let typist = api.shared.typist().ok_or(NOT_CONNECTED)?;
+    let typist = device.typist().ok_or(NOT_CONNECTED)?;
     let key = name.to_string();
     let value = in_vault(api, move |vault| vault.get(&key)).await?;
     let (done, answer) = oneshot::channel();

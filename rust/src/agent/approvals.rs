@@ -123,6 +123,8 @@ impl Approvals {
                 asked: Pending {
                     id: id.clone(),
                     name: name.to_string(),
+                    device: None,
+                    device_name: None,
                 },
                 answer: sender,
             });

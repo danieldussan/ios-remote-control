@@ -76,12 +76,16 @@ async fn logs(State(api): Ctx) -> Response {
 }
 
 async fn activate(State(api): Ctx) -> Response {
-    api.shared.activate.notify_one();
+    if let Some(device) = api.shared.device(&first(&api).id) {
+        device.activate.notify_one();
+    }
     ok()
 }
 
 async fn restart(State(api): Ctx) -> Response {
-    api.shared.restart.notify_waiters();
+    if let Some(device) = api.shared.device(&first(&api).id) {
+        device.restart.notify_waiters();
+    }
     ok()
 }
 
@@ -189,7 +193,6 @@ async fn set_connection(State(api): Ctx, Json(asked): Json<Connection>) -> Respo
     if let Err(e) = saved {
         return registry_error(e);
     }
-    api.shared.reconfigure.notify_one();
     Json(api.registry.config()).into_response()
 }
 

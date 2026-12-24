@@ -65,7 +65,8 @@ fn taken(config: &Config, udid: &str, but: Option<&str>) -> bool {
 }
 
 pub struct Registry {
-    path: PathBuf,
+    /// `None`: kept in memory only.
+    path: Option<PathBuf>,
     config: Mutex<Config>,
     changed: watch::Sender<()>,
 }
@@ -99,11 +100,20 @@ impl Registry {
         if save {
             write(&path, &config)?;
         }
-        Ok(Registry {
+        Ok(Registry::of(Some(path), config))
+    }
+
+    /// Never reads or writes a file: for the fake iPhones of a replay.
+    pub fn in_memory(config: Config) -> Registry {
+        Registry::of(None, config)
+    }
+
+    fn of(path: Option<PathBuf>, config: Config) -> Registry {
+        Registry {
             path,
             config: Mutex::new(config),
             changed: watch::Sender::new(()),
-        })
+        }
     }
 
     /// Told after every change.
@@ -141,7 +151,9 @@ impl Registry {
         let mut next = current.clone();
         let done = edit(&mut next)?;
         if next != *current {
-            write(&self.path, &next).map_err(Error::Write)?;
+            if let Some(path) = &self.path {
+                write(path, &next).map_err(Error::Write)?;
+            }
             *current = next;
             self.changed.send_replace(());
         }

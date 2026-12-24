@@ -6,19 +6,27 @@ pub mod http;
 pub mod session;
 pub mod side;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, PoisonError, RwLock},
+};
 
 use anyhow::Context;
-use tokio::{
-    net::TcpListener,
-    sync::{mpsc, oneshot},
-    task::JoinHandle,
-    time::timeout,
-};
+use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle};
 use uuid::Uuid;
 
-const CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
+/// The viewers open now, by device id.
+pub(crate) type Apps = Arc<RwLock<HashMap<String, Arc<http::App>>>>;
 
+/// The one listener behind every viewer.
+pub struct Front {
+    pub port: u16,
+    apps: Apps,
+    server: JoinHandle<()>,
+}
+
+/// One session's viewer: its token lives as long as it. Dropping it ends its
+/// videos and refuses what is waiting.
 pub struct Viewer {
     pub port: u16,
     pub token: String,
@@ -27,8 +35,8 @@ pub struct Viewer {
     pub sender: mpsc::Sender<session::Request>,
     pub commands: mpsc::Receiver<session::Request>,
     pub asks: mpsc::Receiver<side::Ask>,
-    closing: oneshot::Sender<()>,
-    server: JoinHandle<()>,
+    id: String,
+    apps: Apps,
 }
 
 /// 122 random bits from the system.
@@ -36,10 +44,10 @@ pub fn random_token() -> String {
     Uuid::new_v4().simple().to_string()
 }
 
-impl Viewer {
+impl Front {
     /// Listens on `wanted`, or on a free port if it is taken: remote access only
     /// publishes the former.
-    pub async fn bind(wanted: u16, link: &'static str) -> anyhow::Result<Viewer> {
+    pub async fn bind(wanted: u16) -> anyhow::Result<Front> {
         let listener = match TcpListener::bind(("127.0.0.1", wanted)).await {
             Ok(listener) => listener,
             Err(_) => TcpListener::bind(("127.0.0.1", 0))
@@ -47,61 +55,171 @@ impl Viewer {
                 .context("cannot listen on 127.0.0.1")?,
         };
         let port = listener.local_addr()?.port();
-        let token = random_token();
-        let hub = session::Hub::new();
-        let (command_sender, commands) = mpsc::channel(session::QUEUE);
-        let (ask_sender, asks) = mpsc::channel(4);
-        let router = http::router(Arc::new(http::App {
-            token: token.clone(),
-            link,
-            hub: hub.clone(),
-            commands: command_sender.clone(),
-            asks: ask_sender,
-        }));
-        let (closing, closed) = oneshot::channel::<()>();
+        let apps = Apps::default();
+        let router = http::router(apps.clone());
         let server = tokio::spawn(async move {
-            let served = axum::serve(listener, router).with_graceful_shutdown(async {
-                let _ = closed.await;
-            });
-            if let Err(error) = served.await {
+            if let Err(error) = axum::serve(listener, router).await {
                 eprintln!("viewer server: {error}");
             }
         });
-        Ok(Viewer {
-            port,
-            token,
-            hub,
-            sender: command_sender,
-            commands,
-            asks,
-            closing,
-            server,
-        })
+        Ok(Front { port, apps, server })
     }
 
-    /// Ends the videos, refuses what is waiting and frees the port.
-    pub async fn close(mut self) {
-        self.hub.close();
-        drop((self.commands, self.asks));
-        let _ = self.closing.send(());
-        if timeout(CLOSE_TIMEOUT, &mut self.server).await.is_err() {
-            self.server.abort();
+    pub fn open(&self, id: &str, link: &'static str, kept: session::Kept) -> Viewer {
+        let token = random_token();
+        let hub = session::Hub::with(kept);
+        let (sender, commands) = mpsc::channel(session::QUEUE);
+        let (ask_sender, asks) = mpsc::channel(4);
+        let app = Arc::new(http::App {
+            id: id.into(),
+            token: token.clone(),
+            link,
+            hub: hub.clone(),
+            commands: sender.clone(),
+            asks: ask_sender,
+        });
+        let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
+        apps.insert(id.into(), app);
+        Viewer {
+            port: self.port,
+            token,
+            hub,
+            sender,
+            commands,
+            asks,
+            id: id.into(),
+            apps: self.apps.clone(),
         }
+    }
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Viewer {
+    pub fn url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/d/{}/?t={}",
+            self.port, self.id, self.token
+        )
+    }
+
+    pub fn close(self) {}
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
+        // A newer session of the same iPhone may have replaced it.
+        if apps
+            .get(&self.id)
+            .is_some_and(|app| app.token == self.token)
+        {
+            apps.remove(&self.id);
+        }
+        drop(apps);
+        self.hub.close();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::oneshot;
+
     use super::*;
+
+    const ID: &str = "a1b2c3d4";
+
+    async fn viewer() -> (Front, Viewer) {
+        let front = Front::bind(0).await.unwrap();
+        let viewer = front.open(ID, "replay", session::Kept::default());
+        (front, viewer)
+    }
+
+    /// Status of a request, and where it sends the browser.
+    async fn call(
+        port: u16,
+        method: &'static str,
+        path: String,
+        headers: Vec<(&'static str, String)>,
+        body: &'static str,
+    ) -> (u16, Option<String>, Option<String>) {
+        tokio::task::spawn_blocking(move || {
+            let http: ureq::Agent = ureq::Agent::config_builder()
+                .proxy(None)
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .build()
+                .into();
+            let mut request = ureq::http::Request::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            let answer = http.run(request.body(body).unwrap()).unwrap();
+            let header = |name| {
+                let value = answer.headers().get(name)?;
+                Some(value.to_str().ok()?.to_owned())
+            };
+            (
+                answer.status().as_u16(),
+                header("location"),
+                header("set-cookie"),
+            )
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn get(port: u16, path: &str, cookie: &str) -> u16 {
+        let headers = vec![("Cookie", cookie.to_owned())];
+        call(port, "GET", path.into(), headers, "").await.0
+    }
+
+    #[tokio::test]
+    async fn each_token_opens_only_its_own_iphone() {
+        let (front, a) = viewer().await;
+        let b = front.open("e5f60718", "usb", session::Kept::default());
+        let port = front.port;
+        let (ca, cb) = (format!("iosrc={}", a.token), format!("iosrc={}", b.token));
+        assert_eq!(get(port, "/d/a1b2c3d4/info", &ca).await, 200);
+        assert_eq!(get(port, "/d/e5f60718/info", &ca).await, 401);
+        assert_eq!(get(port, "/d/00000000/info", &ca).await, 401);
+        // A 1.x cookie of `Path=/` may come along with the right one.
+        let both = format!("iosrc=stale; {ca}; {cb}");
+        assert_eq!(get(port, "/d/a1b2c3d4/info", &both).await, 200);
+        assert_eq!(get(port, "/d/e5f60718/info", &both).await, 200);
+        assert_eq!(get(port, "/d/e5f60718/", &cb).await, 200);
+        // The 1.x paths at the root: the token says which iPhone.
+        assert_eq!(get(port, "/info", &cb).await, 200);
+        assert_eq!(get(port, "/info", "iosrc=stale").await, 401);
+        for path in [
+            format!("/?t={}", b.token),
+            format!("/d/e5f60718/?t={}", b.token),
+        ] {
+            let (status, location, cookie) = call(port, "GET", path, Vec::new(), "").await;
+            assert_eq!((status, location.as_deref()), (303, Some("/d/e5f60718/")));
+            assert!(cookie.unwrap().contains("Path=/d/e5f60718/;"));
+        }
+        let wrong = format!("/d/a1b2c3d4/?t={}", b.token);
+        assert_eq!(call(port, "GET", wrong, Vec::new(), "").await.0, 401);
+        b.close();
+        assert_eq!(get(port, "/info", &cb).await, 401);
+        assert_eq!(get(port, "/info", &ca).await, 200);
+    }
 
     #[tokio::test]
     async fn a_sender_kept_after_close_fails_at_once() {
-        let viewer = Viewer::bind(0, "replay").await.unwrap();
+        let (_front, viewer) = viewer().await;
         let sender = viewer.sender.clone();
         let (done, answer) = oneshot::channel();
         let command = session::Command::Restart;
         assert!(sender.try_send(session::Request { command, done }).is_ok());
-        viewer.close().await;
+        viewer.close();
         assert!(answer.await.is_err());
         assert!(sender.is_closed());
     }
@@ -110,27 +228,16 @@ mod tests {
     /// where it comes from, and then the type is what stops another local page.
     #[tokio::test]
     async fn input_without_a_content_type_is_only_taken_from_outside_a_browser() {
-        let mut viewer = Viewer::bind(0, "replay").await.unwrap();
-        let url = format!("http://127.0.0.1:{}/touch", viewer.port);
-        let cookie = format!("iosrc={}", viewer.token);
-        let post = move |origin: Option<&'static str>| {
-            let (url, cookie) = (url.clone(), cookie.clone());
-            tokio::task::spawn_blocking(move || {
-                let http: ureq::Agent = ureq::Agent::config_builder()
-                    .proxy(None)
-                    .http_status_as_error(false)
-                    .build()
-                    .into();
-                let mut request = http
-                    .post(url)
-                    .header("Cookie", cookie)
-                    .header("Content-Type", "application/x-www-form-urlencoded");
-                if let Some(origin) = origin {
-                    request = request.header("Origin", origin);
-                }
-                let answer = request.send(r#"{"type":"tap","x":1,"y":2}"#).unwrap();
-                answer.status().as_u16()
-            })
+        let (front, mut viewer) = viewer().await;
+        let (port, cookie) = (front.port, format!("iosrc={}", viewer.token));
+        let post = async |origin: Option<&'static str>| {
+            let mut headers = vec![
+                ("Cookie", cookie.clone()),
+                ("Content-Type", "application/x-www-form-urlencoded".into()),
+            ];
+            headers.extend(origin.map(|origin| ("Origin", origin.to_owned())));
+            let body = r#"{"type":"tap","x":1,"y":2}"#;
+            call(port, "POST", "/touch".into(), headers, body).await.0
         };
         let phone = async {
             while let Some(request) = viewer.commands.recv().await {
@@ -138,8 +245,8 @@ mod tests {
             }
         };
         let page = async {
-            assert_eq!(post(None).await.unwrap(), 204);
-            assert_eq!(post(Some("http://localhost:3000")).await.unwrap(), 415);
+            assert_eq!(post(None).await, 204);
+            assert_eq!(post(Some("http://localhost:3000")).await, 415);
         };
         tokio::select! {
             () = page => {}

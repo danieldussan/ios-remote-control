@@ -16,7 +16,7 @@ use ios_viewer::{
     agent::{
         api::{self, Api},
         approvals::Approvals,
-        state::Shared,
+        state::{DeviceState, Shared},
     },
     phone::Phone,
     registry::Registry,
@@ -67,6 +67,7 @@ impl KeyStore for Memory {
 struct App {
     base: String,
     shared: Arc<Shared>,
+    device: Arc<DeviceState>,
     dir: PathBuf,
     store: Memory,
     approvals: Arc<Approvals>,
@@ -100,6 +101,7 @@ async fn owned_app(owner: bool) -> App {
     let store = Memory::default();
     let names = dir.join("secret-names.json");
     let approvals = Arc::new(Approvals::new(shared.clone(), owner));
+    let device = shared.add("a1b2c3d4", None);
     let router = api::router(Arc::new(Api {
         vault: Arc::new(Vault::new(Box::new(store.clone()), names)),
         approvals: approvals.clone(),
@@ -114,6 +116,7 @@ async fn owned_app(owner: bool) -> App {
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     App {
         base: format!("http://127.0.0.1:{port}"),
+        device,
         shared,
         dir,
         store,
@@ -354,7 +357,7 @@ fn active(app: &App) {
 /// A viewer that records what it is told to type, or fails.
 fn typist(app: &App, works: bool) -> Arc<Mutex<Vec<String>>> {
     let (sender, mut commands) = mpsc::channel::<Request>(4);
-    app.shared.set_typist(Some(sender));
+    app.device.set_typist(Some(sender));
     let typed = Arc::new(Mutex::new(Vec::new()));
     let seen = typed.clone();
     tokio::spawn(async move {
@@ -640,4 +643,16 @@ async fn the_phone_of_the_mcp_server_lists_and_types_through_the_app() {
     let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9");
     let error = closed.secret_names().await.unwrap_err().to_string();
     assert!(error.starts_with("abre la app Ares Connect"), "{error}");
+}
+
+#[tokio::test]
+async fn with_several_iphones_no_secret_is_typed_on_a_guess() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    app.approvals.set_bypass(true);
+    let typed = typist(&app, true);
+    app.shared.add("e5f60718", None);
+    assert_eq!(type_now(&app, "PIN").await, said(400, "device_required"));
+    assert!(typed.lock().unwrap().is_empty());
 }

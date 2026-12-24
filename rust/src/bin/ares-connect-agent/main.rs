@@ -15,12 +15,13 @@ use ios_viewer::{
 };
 use rmcp::{ServiceExt, transport::stdio};
 
-const USAGE: &str = "uso: ares-connect-agent serve [--port N] [--replay FILE] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
+const USAGE: &str = "uso: ares-connect-agent serve [--port N] [--replay FILE [--devices 1..10]] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
 
 fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
     let mut options = agent::Options {
         port: 8765,
         replay: None,
+        devices: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -28,8 +29,15 @@ fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
         match *arg {
             "--port" => options.port = value.parse().context(USAGE)?,
             "--replay" => options.replay = Some((*value).into()),
+            "--devices" => {
+                let count = value.parse().ok().filter(|n| (1..=10).contains(n));
+                options.devices = Some(count.context(USAGE)?);
+            }
             _ => bail!(USAGE),
         }
+    }
+    if options.devices.is_some() && options.replay.is_none() {
+        bail!(USAGE);
     }
     Ok(options)
 }
