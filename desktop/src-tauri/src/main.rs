@@ -52,15 +52,15 @@ fn spawn_agent() -> std::io::Result<Child> {
         }
         return cmd.spawn();
     }
-    // Desarrollo: `uv run` dentro de ../../agent.
-    let dir = std::env::var("IOSRC_AGENT_DIR")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../agent").into());
-    Command::new("uv")
-        .args(["run", "python", "-m", "ios_agent", "serve"])
-        .current_dir(dir)
+    // Desarrollo: el agente compilado en ../../rust.
+    let dev = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rust/target/debug/ios-agent");
+    let missing = |_| std::io::Error::other("falta el agente: ejecuta `cargo build` en rust/");
+    Command::new(dev)
+        .arg("serve")
         .stdin(Stdio::piped())
         .env("IOSRC_EXIT_ON_STDIN_EOF", "1")
         .spawn()
+        .map_err(missing)
 }
 
 /// SIGTERM primero para que el agente cierre serve-web; kill si no responde.
