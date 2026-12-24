@@ -34,6 +34,16 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 uuid = { version = "1.18", features = ["v3", "v4"] }
 flate2 = "1.1.11"
 zeroize = "1"
+keyring-core = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

@@ -2,11 +2,14 @@
 
 mod account_api;
 pub mod api;
+pub mod approvals;
 pub mod auth;
 pub mod devmode;
 pub mod gate;
+pub mod owner;
 mod panel;
 pub mod remote;
+mod secret_api;
 pub mod state;
 pub mod supervisor;
 
@@ -19,8 +22,10 @@ use crate::{
     account::{Account, Settings},
     config,
     device::AccessUnit,
+    vault::{SystemStore, Vault},
     viewer::codec,
 };
+use approvals::Approvals;
 
 /// The desktop app waits 5 s before killing the agent.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1900);
@@ -41,14 +46,22 @@ fn recording(path: PathBuf) -> anyhow::Result<Vec<AccessUnit>> {
     Ok(units)
 }
 
+/// Whether the desktop app started us: it holds our stdin.
+fn owned_by_the_app() -> bool {
+    std::env::var_os("IOSRC_EXIT_ON_STDIN_EOF").is_some_and(|v| !v.is_empty())
+}
+
 /// Ctrl+C, SIGTERM or, when the desktop app asks for it, the end of stdin: the
-/// app holds that pipe, so it closes even if the app is killed.
-async fn stop_signal() -> anyhow::Result<()> {
+/// app holds that pipe, so it closes even if the app is killed. Until then, what
+/// comes through it is the owner speaking.
+async fn stop_signal(approvals: Arc<Approvals>, vault: Arc<Vault>) -> anyhow::Result<()> {
     let (closed, mut stdin_closed) = watch::channel(false);
-    if std::env::var_os("IOSRC_EXIT_ON_STDIN_EOF").is_some_and(|v| !v.is_empty()) {
+    if owned_by_the_app() {
         // A plain thread: a blocking read must not delay the exit.
         std::thread::spawn(move || {
-            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+            owner::read(std::io::stdin().lock(), |line| {
+                owner::heard(line, &approvals, &vault);
+            });
             let _ = closed.send(true);
         });
     } else {
@@ -70,6 +83,21 @@ async fn stop_signal() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Approvals do not outlive the account.
+async fn forget_when_closed(shared: Arc<state::Shared>, approvals: Arc<Approvals>) {
+    let mut account = shared.watch_account();
+    while account
+        .wait_for(|status| !gate::is_open(status))
+        .await
+        .is_ok()
+    {
+        approvals.reset();
+        if account.wait_for(gate::is_open).await.is_err() {
+            return;
+        }
+    }
+}
+
 /// Serves until told to stop; the caller should then exit the process.
 pub async fn serve(options: Options) -> anyhow::Result<()> {
     let units = options.replay.map(recording).transpose()?;
@@ -83,11 +111,26 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     // From the file alone: a valid lease opens at once, without the network.
     shared.set_account(account.status());
     tokio::spawn(gate::watch(account.clone(), shared.clone()));
+    let names = config_path.with_file_name("secret-names.json");
+    let vault = Arc::new(Vault::new(Box::new(SystemStore::default()), names));
+    let approvals = Arc::new(Approvals::new(shared.clone(), owned_by_the_app()));
+    if owned_by_the_app() {
+        let (vault, approvals) = (vault.clone(), approvals.clone());
+        // Not awaited: the key store may show a prompt.
+        tokio::task::spawn_blocking(move || {
+            if matches!(vault.bypass(), Ok(true)) {
+                approvals.restore();
+            }
+        });
+    }
+    tokio::spawn(forget_when_closed(shared.clone(), approvals.clone()));
     let router = api::router(Arc::new(api::Api {
         account,
         open_browser: gate::open_browser,
         shared: shared.clone(),
         config_path: config_path.clone(),
+        vault: vault.clone(),
+        approvals: approvals.clone(),
         key,
         port: listener.local_addr()?.port(),
         replay: units.is_some(),
@@ -109,7 +152,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     let mut flow = std::pin::pin!(flow);
     let signalled = tokio::select! {
         served = axum::serve(listener, router) => return served.context("HTTP server"),
-        signalled = stop_signal() => signalled,
+        signalled = stop_signal(approvals, vault) => signalled,
         () = &mut flow => return Ok(()),
     };
     // Open sockets are dropped with the process; the iPhone stream is closed first.

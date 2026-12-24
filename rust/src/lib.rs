@@ -8,5 +8,6 @@ pub mod mcp;
 pub mod phone;
 pub mod screen;
 pub mod secret;
+pub mod vault;
 pub mod viewer;
 pub mod viewer_client;

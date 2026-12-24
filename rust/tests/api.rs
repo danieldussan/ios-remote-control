@@ -1,23 +1,74 @@
 //! The account gate of the panel API. Gated routes are only called while closed,
 //! or when all they do is write a temporary file: nothing here reaches an iPhone.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 
 use ios_viewer::{
     account::{Account, Settings, State, Status},
     agent::{
         api::{self, Api},
+        approvals::Approvals,
         state::Shared,
     },
+    phone::Phone,
+    secret::Secret,
+    vault::{KeyStore, Unusable, Vault},
+    viewer::session::{Command, Request},
 };
 use serde_json::{Value, json};
+use tokio::{io::AsyncWriteExt, sync::mpsc, task::JoinHandle, time::sleep};
 
 const KEY: &str = "the-access-key";
+
+/// Never the key store of whoever runs the tests.
+#[derive(Clone, Default)]
+struct Memory {
+    values: Arc<Mutex<HashMap<String, String>>>,
+    broken: Arc<AtomicBool>,
+}
+
+impl Memory {
+    fn usable(&self) -> Result<(), Unusable> {
+        if self.broken.load(Relaxed) {
+            return Err(Unusable);
+        }
+        Ok(())
+    }
+}
+
+impl KeyStore for Memory {
+    fn set(&self, name: &str, value: &Secret) -> Result<(), Unusable> {
+        self.usable()?;
+        let value = value.expose().to_string();
+        self.values.lock().unwrap().insert(name.into(), value);
+        Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Option<Secret>, Unusable> {
+        self.usable()?;
+        let value = self.values.lock().unwrap().get(name).cloned();
+        Ok(value.map(Secret::new))
+    }
+    fn delete(&self, name: &str) -> Result<(), Unusable> {
+        self.usable()?;
+        self.values.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
 
 struct App {
     base: String,
     shared: Arc<Shared>,
     dir: PathBuf,
+    store: Memory,
+    approvals: Arc<Approvals>,
 }
 
 impl Drop for App {
@@ -27,6 +78,10 @@ impl Drop for App {
 }
 
 async fn app() -> App {
+    owned_app(true).await
+}
+
+async fn owned_app(owner: bool) -> App {
     let dir = std::env::temp_dir().join(format!("iosrc-api-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     // Ports nothing else uses, so that `remote/disable` finds nothing of ours.
@@ -41,7 +96,12 @@ async fn app() -> App {
     let shared = Arc::new(Shared::new());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let store = Memory::default();
+    let names = dir.join("secret-names.json");
+    let approvals = Arc::new(Approvals::new(shared.clone(), owner));
     let router = api::router(Arc::new(Api {
+        vault: Arc::new(Vault::new(Box::new(store.clone()), names)),
+        approvals: approvals.clone(),
         shared: shared.clone(),
         account,
         open_browser: |_| {},
@@ -55,6 +115,8 @@ async fn app() -> App {
         base: format!("http://127.0.0.1:{port}"),
         shared,
         dir,
+        store,
+        approvals,
     }
 }
 
@@ -66,13 +128,26 @@ impl App {
         headers: &[(&'static str, &'static str)],
         key: bool,
     ) -> (u16, Value) {
-        let url = format!("{}{path}", self.base);
         let body = match path {
             "/api/auth/login" => json!({ "key": KEY }),
             "/api/connection" => json!({"mode": "usb"}),
             _ => json!({}),
         }
         .to_string();
+        let (status, text) = self.send(method, path, headers, key, body).await;
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    }
+
+    /// The answer as it came.
+    async fn send(
+        &self,
+        method: &'static str,
+        path: &str,
+        headers: &[(&'static str, &'static str)],
+        key: bool,
+        body: String,
+    ) -> (u16, String) {
+        let url = format!("{}{path}", self.base);
         let headers = headers.to_vec();
         tokio::task::spawn_blocking(move || {
             let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -97,7 +172,7 @@ impl App {
                 101 => String::new(),
                 _ => reply.body_mut().read_to_string().unwrap(),
             };
-            (status, serde_json::from_str(&text).unwrap_or_default())
+            (status, text)
         })
         .await
         .unwrap()
@@ -111,7 +186,8 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 5] = [
+const GATED: [(&str, &str); 6] = [
+    ("POST", "/api/secret/type"),
     ("POST", "/api/activate"),
     ("POST", "/api/restart"),
     ("POST", "/api/pair-network"),
@@ -141,7 +217,7 @@ async fn control_routes_are_closed_without_an_active_account() {
     assert_eq!(app.call("POST", "/api/activate", &[], false).await.0, 401);
 
     app.set(State::Active { grace_until: None });
-    for (method, path) in [GATED[0], GATED[1], GATED[4]] {
+    for (method, path) in [GATED[1], GATED[2], GATED[5]] {
         assert_eq!(app.call(method, path, &[], true).await.0, 200, "{path}");
     }
 }
@@ -186,6 +262,15 @@ async fn account_actions_are_refused_through_remote_access() {
             assert_eq!(status, 403, "{path} {headers:?}");
             assert_eq!(body["code"], "local_only");
         }
+        for (method, path) in [
+            ("PUT", "/api/secrets/PIN"),
+            ("DELETE", "/api/secrets/PIN"),
+            ("POST", "/api/secret/type"),
+        ] {
+            let (status, body) = app.call(method, path, &headers, true).await;
+            assert_eq!(status, 403, "{method} {path} {headers:?}");
+            assert_eq!(body["code"], "local_only", "{method} {path}");
+        }
         let (status, body) = app.call("GET", "/api/account", &headers, true).await;
         assert_eq!((status, &body["local"]), (200, &json!(false)));
     }
@@ -221,6 +306,9 @@ async fn another_origin_cannot_act_or_watch() {
             ("POST", "/api/auth/login"),
             ("POST", "/api/activate"),
             ("PUT", "/api/connection"),
+            ("PUT", "/api/secrets/PIN"),
+            ("DELETE", "/api/secrets/PIN"),
+            ("POST", "/api/secret/type"),
         ] {
             let (status, body) = app.call(method, path, &origin, true).await;
             assert_eq!(status, 403, "{method} {path} {origin:?}");
@@ -256,4 +344,299 @@ async fn the_version_needs_no_key() {
         body,
         json!({"name": "ares-connect", "version": env!("CARGO_PKG_VERSION")})
     );
+}
+
+fn active(app: &App) {
+    app.set(State::Active { grace_until: None });
+}
+
+/// A viewer that records what it is told to type, or fails.
+fn typist(app: &App, works: bool) -> Arc<Mutex<Vec<String>>> {
+    let (sender, mut commands) = mpsc::channel::<Request>(4);
+    app.shared.set_typist(Some(sender));
+    let typed = Arc::new(Mutex::new(Vec::new()));
+    let seen = typed.clone();
+    tokio::spawn(async move {
+        while let Some(Request { command, done }) = commands.recv().await {
+            let Command::Secret(secret) = command else {
+                panic!("only secrets are typed here");
+            };
+            seen.lock().unwrap().push(secret.expose().to_string());
+            if works {
+                let _ = done.send(());
+            }
+        }
+    });
+    typed
+}
+
+async fn save(app: &App, name: &str, value: &str) -> (u16, Value) {
+    let path = format!("/api/secrets/{name}");
+    let body = json!({ "value": value }).to_string();
+    let (status, text) = app.send("PUT", &path, &[], true, body).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
+}
+
+fn typing(app: &App, name: &str) -> JoinHandle<(u16, String)> {
+    let url = format!("{}/api/secret/type", app.base);
+    let body = json!({ "name": name }).to_string();
+    tokio::task::spawn_blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut reply = agent
+            .post(url)
+            .header("Cookie", format!("iosrc_auth={KEY}"))
+            .send(body)
+            .unwrap();
+        let text = reply.body_mut().read_to_string().unwrap();
+        (reply.status().as_u16(), text)
+    })
+}
+
+fn code(answer: &(u16, String)) -> (u16, String) {
+    let body: Value = serde_json::from_str(&answer.1).unwrap();
+    (answer.0, body["code"].as_str().unwrap_or("ok").to_string())
+}
+
+async fn type_now(app: &App, name: &str) -> (u16, String) {
+    code(&typing(app, name).await.unwrap())
+}
+
+fn said(status: u16, code: &str) -> (u16, String) {
+    (status, code.to_string())
+}
+
+async fn until_pending(app: &App, waiting: bool) -> Option<String> {
+    for _ in 0..500 {
+        let pending = app.shared.snapshot().secrets.unwrap().pending;
+        if pending.is_some() == waiting {
+            return pending.map(|p| p.id);
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("pending never became {waiting}");
+}
+
+#[tokio::test]
+async fn secrets_are_saved_listed_and_removed() {
+    let app = app().await;
+    assert_eq!(save(&app, "PIN", "1234").await, (200, json!({"ok": true})));
+    assert_eq!(save(&app, "A_KEY", &"x".repeat(1024)).await.0, 200);
+    let (_, list) = app.call("GET", "/api/secrets", &[], true).await;
+    assert_eq!(list, json!({"names": ["A_KEY", "PIN"]}));
+    assert_eq!(app.call("GET", "/api/secrets", &[], false).await.0, 401);
+    for _ in 0..2 {
+        let answer = app.call("DELETE", "/api/secrets/A_KEY", &[], true).await;
+        assert_eq!(answer, (200, json!({"ok": true})));
+    }
+    let (_, list) = app.call("GET", "/api/secrets", &[], true).await;
+    assert_eq!(list, json!({"names": ["PIN"]}));
+
+    let (status, body) = save(&app, "pin", "1").await;
+    assert_eq!((status, &body["code"]), (400, &json!("bad_name")));
+    for value in [String::new(), "x".repeat(1025)] {
+        let (status, body) = save(&app, "PIN", &value).await;
+        assert_eq!((status, &body["code"]), (400, &json!("bad_value")));
+    }
+    app.store.broken.store(true, Relaxed);
+    let (status, body) = save(&app, "PIN", "1").await;
+    assert_eq!((status, &body["code"]), (500, &json!("key_store")));
+}
+
+#[tokio::test]
+async fn typing_needs_the_owner_to_allow_it() {
+    let app = app().await;
+    active(&app);
+    assert_eq!(type_now(&app, "PIN").await, said(404, "unknown_secret"));
+    save(&app, "PIN", "1234").await;
+    assert_eq!(type_now(&app, "PIN").await, said(503, "not_connected"));
+    assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+    let typed = typist(&app, true);
+
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    assert_eq!(type_now(&app, "PIN").await, said(409, "busy"));
+    app.approvals.decide(&id, false);
+    assert_eq!(code(&asked.await.unwrap()), said(403, "denied"));
+
+    // A new value asks again, denied or not.
+    save(&app, "OTHER", "5678").await;
+    let asked = typing(&app, "OTHER");
+    until_pending(&app, true).await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(56)).await;
+    tokio::time::resume();
+    assert_eq!(code(&asked.await.unwrap()), said(403, "no_answer"));
+    assert!(typed.lock().unwrap().is_empty());
+
+    let asked = typing(&app, "OTHER");
+    let id = until_pending(&app, true).await.unwrap();
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
+    assert_eq!(*typed.lock().unwrap(), ["5678"]);
+    assert!(app.shared.logs().contains(&"clave OTHER: escrita".into()));
+}
+
+#[tokio::test]
+async fn without_the_app_nothing_is_typed() {
+    let app = owned_app(false).await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    assert_eq!(type_now(&app, "PIN").await, said(409, "no_app"));
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_closed_while_waiting_types_nothing() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    app.set(State::SignedOut);
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(403, "account_required"));
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_client_that_goes_away_withdraws_its_request() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let address = app.base.strip_prefix("http://").unwrap();
+    let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+    let body = r#"{"name":"PIN"}"#;
+    let request = format!(
+        "POST /api/secret/type HTTP/1.1\r\nHost: {address}\r\nCookie: iosrc_auth={KEY}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+    until_pending(&app, true).await;
+    drop(client);
+    until_pending(&app, false).await;
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_value_is_never_given_back() {
+    const VALUE: &str = "hunter2-never-to-be-seen";
+    let app = app().await;
+    active(&app);
+    app.approvals.set_bypass(true);
+    let mut seen = Vec::new();
+    let body = json!({ "value": VALUE }).to_string();
+    let bodies = [
+        body.clone(),
+        format!("\"{VALUE}\""),
+        format!(r#"{{"value":["{VALUE}"]}}"#),
+        format!(r#"{{"value":{{"{VALUE}":1}}}}"#),
+        format!(r#"{{"value":"{VALUE}"#),
+        format!(r#"{{"name":"{VALUE}"}}"#),
+        json!({ "value": VALUE.repeat(50) }).to_string(),
+        VALUE.repeat(1000),
+    ];
+    let routes = [
+        ("GET", "/api/secrets"),
+        ("PUT", "/api/secrets/PIN"),
+        ("PUT", "/api/secrets/bad"),
+        ("POST", "/api/secret/type"),
+        ("GET", "/api/status"),
+        ("GET", "/api/logs"),
+        ("DELETE", "/api/secrets/OTHER"),
+    ];
+    for broken in [false, true] {
+        app.store.broken.store(false, Relaxed);
+        save(&app, "PIN", VALUE).await;
+        app.store.broken.store(broken, Relaxed);
+        for works in [true, false] {
+            typist(&app, works);
+            for body in &bodies {
+                for (method, path) in routes {
+                    seen.push(app.send(method, path, &[], true, body.clone()).await.1);
+                }
+            }
+            seen.push(typing(&app, "PIN").await.unwrap().1);
+        }
+    }
+    seen.push(serde_json::to_string(&app.shared.snapshot()).unwrap());
+    seen.extend(app.shared.logs());
+    for file in std::fs::read_dir(&app.dir).unwrap() {
+        seen.push(String::from_utf8_lossy(&std::fs::read(file.unwrap().path()).unwrap()).into());
+    }
+    for text in seen {
+        assert!(!text.contains("hunter2"), "{text}");
+    }
+    let logs = app.shared.logs();
+    assert!(
+        logs.contains(&"clave PIN: typing_failed".into()),
+        "{logs:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_route_approves_or_turns_the_bypass_on() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    let before = app.shared.snapshot().secrets.unwrap();
+    for path in ["approve", "allow", "decide", "bypass"] {
+        let path = format!("/api/secret/{path}");
+        let body = json!({"id": id, "allow": true, "on": true}).to_string();
+        for method in ["POST", "PUT", "DELETE"] {
+            app.send(method, &path, &[], true, body.clone()).await;
+        }
+    }
+    let url = app.base.strip_prefix("http://").unwrap();
+    let mut socket = tokio::net::TcpStream::connect(url).await.unwrap();
+    let upgrade = format!(
+        "GET /ws HTTP/1.1\r\nHost: {url}\r\nCookie: iosrc_auth={KEY}\r\nConnection: upgrade\r\n\
+         Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    );
+    socket.write_all(upgrade.as_bytes()).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    for line in [
+        format!(r#"{{"secret":"decide","id":"{id}","allow":true}}"#),
+        r#"{"secret":"bypass","on":true}"#.to_string(),
+    ] {
+        // A masked text frame; a mask of zeros leaves the text as it is.
+        let mut frame = vec![0x81, 0x80 | line.len() as u8, 0, 0, 0, 0];
+        frame.extend_from_slice(line.as_bytes());
+        socket.write_all(&frame).await.unwrap();
+    }
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(app.shared.snapshot().secrets.unwrap(), before);
+    assert!(typed.lock().unwrap().is_empty());
+    asked.abort();
+}
+
+#[tokio::test]
+async fn the_phone_of_the_mcp_server_lists_and_types_through_the_app() {
+    let app = app().await;
+    active(&app);
+    std::fs::write(app.dir.join("access.key"), KEY).unwrap();
+    let phone = Phone::new(app.dir.join("agent.json"), app.base.clone());
+    save(&app, "PIN", "1234").await;
+    assert_eq!(phone.secret_names().await.unwrap(), ["PIN"]);
+    let error = phone.type_secret("PIN").await.unwrap_err().to_string();
+    assert_eq!(error, "el iPhone no está conectado");
+    let typed = typist(&app, true);
+    app.approvals.set_bypass(true);
+    phone.type_secret("PIN").await.unwrap();
+    assert_eq!(*typed.lock().unwrap(), ["1234"]);
+
+    let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9");
+    let error = closed.secret_names().await.unwrap_err().to_string();
+    assert!(error.starts_with("abre la app Ares Connect"), "{error}");
 }

@@ -292,10 +292,12 @@ impl<B: Backend> Supervisor<B> {
 
         let ready = viewer.hub.clone();
         let announcement = streaming(&viewer, Some(mode), info);
+        let typist = viewer.sender.clone();
         let mut healthy = false;
         let announce = async {
             ready.ready().await;
             healthy = true;
+            self.shared.set_typist(Some(typist));
             self.shared.publish(announcement);
             pending::<()>().await
         };
@@ -342,6 +344,7 @@ impl<B: Backend> Supervisor<B> {
             () = side::run(Some(target), asks) => Err(anyhow!("unreachable")),
         };
         viewer.close().await;
+        self.shared.set_typist(None);
         match ended {
             // Once it has shown pictures, a failure is only a dropped stream.
             Err(error) if healthy => self.shared.log(&format!("{error:#}")),
@@ -373,6 +376,7 @@ impl<B: Backend> Supervisor<B> {
             };
             let announcement = streaming(&viewer, None, &device);
             let ready = viewer.hub.clone();
+            let typist = viewer.sender.clone();
             let (stop, mut stopped) = watch::channel(false);
             let source = session::replay(
                 &units,
@@ -382,6 +386,7 @@ impl<B: Backend> Supervisor<B> {
             );
             let announce = async {
                 ready.ready().await;
+                self.shared.set_typist(Some(typist));
                 self.shared.publish(announcement);
                 pending::<()>().await
             };
@@ -398,6 +403,7 @@ impl<B: Backend> Supervisor<B> {
                 () = side::run(None, &mut viewer.asks) => {}
             }
             viewer.close().await;
+            self.shared.set_typist(None);
             if !*shutdown.borrow() {
                 self.reconnecting().await;
             }

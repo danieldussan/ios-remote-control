@@ -168,6 +168,8 @@ fn signed_out_every_tool_asks_to_sign_in() {
             "move_to_folder",
             json!({"folder": "f", "apps": ["a"], "page": 1}),
         ),
+        ("list_secrets", json!({})),
+        ("type_secret", json!({"name": "PIN"})),
     ];
     assert_eq!(calls.len(), golden["tools"].as_array().unwrap().len());
     let (mut server, _) = Server::start();

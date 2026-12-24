@@ -18,11 +18,12 @@ use qrcode::{EcLevel, QrCode, render::svg};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{account_api, auth, panel, remote, state::Shared};
+use super::{account_api, approvals::Approvals, auth, panel, remote, secret_api, state::Shared};
 use crate::{
     account::Account,
     config::{Config, Mode},
     device::{lockdown, pairing},
+    vault::Vault,
     viewer::http::same,
 };
 
@@ -34,6 +35,8 @@ pub struct Api {
     /// Shows the sign-in page; a test puts its own.
     pub open_browser: fn(&str),
     pub config_path: PathBuf,
+    pub vault: Arc<Vault>,
+    pub approvals: Arc<Approvals>,
     pub key: String,
     pub port: u16,
     /// No iPhone behind this agent.
@@ -318,6 +321,18 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/account/login", post(account_api::login))
         .route("/api/account/logout", post(account_api::logout))
         .route("/api/account/check", post(account_api::check))
+        .route(
+            "/api/secrets/{name}",
+            put(secret_api::save).delete(secret_api::remove),
+        )
+        .route_layer(middleware::from_fn(account_api::local_only));
+    // Types on the iPhone, so both checks; the last layer answers first.
+    let typing = Router::new()
+        .route("/api/secret/type", post(secret_api::type_secret))
+        .route_layer(middleware::from_fn_with_state(
+            api.clone(),
+            account_api::open_only,
+        ))
         .route_layer(middleware::from_fn(account_api::local_only));
     Router::new()
         .route("/api/version", get(version))
@@ -325,6 +340,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/check", get(async || ok()))
         .route("/api/status", get(status))
+        .route("/api/secrets", get(secret_api::list))
         .route("/api/mcp", get(mcp_command))
         .route("/api/logs", get(logs))
         .route("/api/connection", get(connection))
@@ -335,6 +351,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/ws", get(socket))
         .merge(control)
         .merge(local)
+        .merge(typing)
         .fallback(panel::file)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(api.clone(), auth::guard))

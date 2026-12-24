@@ -17,11 +17,11 @@ struct Status {
 }
 
 /// Everything is local: an environment proxy must never see the cookie.
-fn http() -> ureq::Agent {
+pub(crate) fn http(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(5)))
+        .timeout_global(Some(timeout))
         .build()
         .into()
 }
@@ -39,7 +39,7 @@ impl Viewer {
         let url = format!("{agent_url}/api/status");
         let key = std::fs::read_to_string(key_path).ok()?;
         let cookie = format!("iosrc_auth={}", key.trim());
-        let http = http();
+        let http = http(Duration::from_secs(5));
         let client = http.clone();
         let body = tokio::task::spawn_blocking(move || {
             client
