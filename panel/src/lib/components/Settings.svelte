@@ -1,13 +1,20 @@
 <script lang="ts">
   import { agent } from '$lib/agent.svelte';
+  import { chosen } from '$lib/chosen.svelte';
+  import { deviceName, hasList } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import Assistant from './Assistant.svelte';
   import AccountSection from './AccountSection.svelte';
   import ConnectionForm from './ConnectionForm.svelte';
+  import DevicesSection from './DevicesSection.svelte';
   import Remote from './Remote.svelte';
   import SecretsSection from './SecretsSection.svelte';
 
   let { lang, ai = false, onclose }: { lang: Lang; ai?: boolean; onclose: () => void } = $props();
+
+  const devices = $derived(agent.snap.devices ?? []);
+  const id = $derived(chosen.device?.id);
+  const name = $derived(hasList(devices) && chosen.device ? deviceName(chosen.device, devices, t(lang, 'iphone_new')) : undefined);
 
   let dialog: HTMLDialogElement;
   $effect(() => dialog.showModal());
@@ -24,7 +31,12 @@
       <!-- The commands hold paths of the computer that runs the app. -->
       {#if agent.isLocal}<Assistant {lang} />{:else}<p class="hint">{t(lang, 'local_only')}</p>{/if}
     {:else}
-      <ConnectionForm {lang} onsaved={() => dialog.close()} />
+      {#if id}
+        {#key id}<ConnectionForm {lang} {id} {name} onsaved={() => dialog.close()} />{/key}
+      {:else}
+        <p class="muted" role="status">{t(lang, 'loading')}</p>
+      {/if}
+      <DevicesSection {lang} {devices} onadded={() => dialog.close()} />
       {#if agent.isLocal}<Remote {lang} />{/if}
       {#if agent.snap.secrets}<SecretsSection {lang} secrets={agent.snap.secrets} />{/if}
       {#if agent.snap.account}<AccountSection {lang} account={agent.snap.account} />{/if}

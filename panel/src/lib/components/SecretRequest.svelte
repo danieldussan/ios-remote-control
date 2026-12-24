@@ -1,5 +1,6 @@
 <script lang="ts">
   import { agent } from '$lib/agent.svelte';
+  import { deviceName, hasList } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import { Order } from '$lib/order.svelte';
   import { orderUrl, ownerNonce } from '$lib/secrets';
@@ -11,6 +12,20 @@
   const order = new Order();
   const pending = $derived(agent.online ? agent.snap.secrets?.pending : undefined);
   const id = $derived(pending?.id);
+  // With several iPhones the question says which one, whatever is on screen.
+  const target = $derived.by(() => {
+    const devices = agent.snap.devices;
+    if (!pending || !hasList(devices)) return;
+    const found = devices!.find((d) => d.id === pending.device);
+    return pending.device_name || (found && deviceName(found, devices!, t(lang, 'iphone_new')));
+  });
+  // Replacer functions: a `$` in a name is only text.
+  const title = $derived(
+    pending &&
+      t(lang, target ? 'request_t_on' : 'request_t')
+        .replace('{name}', () => pending.name)
+        .replace('{device}', () => target ?? '')
+  );
 
   let dialog: HTMLDialogElement;
   let deny = $state<HTMLButtonElement>();
@@ -56,7 +71,7 @@
   onclose={() => nonce && id && !dialog.open && dialog.showModal()}
 >
   {#if pending}
-    <h2 id="request-title">{t(lang, 'request_t').replace('{name}', pending.name)}</h2>
+    <h2 id="request-title">{title}</h2>
     <p id="request-text">{t(lang, 'request_d')}</p>
     {#if nonce}
       <div class="row">

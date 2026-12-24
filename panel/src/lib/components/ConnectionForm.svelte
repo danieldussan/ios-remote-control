@@ -1,14 +1,15 @@
 <script lang="ts">
   import { Action } from '$lib/action.svelte';
-  import { api, type Connection, type Peer } from '$lib/agent.svelte';
+  import { api, type DeviceConfig, type Peer } from '$lib/agent.svelte';
   import { t, type Lang } from '$lib/i18n';
+  import { deviceErrors } from '$lib/device-errors';
   import ErrorNote from './ErrorNote.svelte';
 
-  let { lang, onsaved }: { lang: Lang; onsaved: () => void } = $props();
+  let { lang, id, name, onsaved }: { lang: Lang; id: string; name?: string; onsaved: () => void } = $props();
 
-  let conn = $state<Connection | null>(null);
+  let conn = $state<DeviceConfig | null>(null);
   let peers = $state<Peer[]>([]);
-  let mode = $state<Connection['mode']>('usb');
+  let mode = $state<DeviceConfig['mode']>('usb');
   let host = $state('');
   let port = $state(49152);
   const loading = new Action();
@@ -21,7 +22,7 @@
   ] as const;
 
   async function load() {
-    const c = await loading.run(api.connection);
+    const c = await loading.run(async () => (await api.devices()).devices.find((d) => d.id === id));
     if (!c) return;
     conn = c;
     mode = c.mode;
@@ -36,7 +37,7 @@
   });
 
   async function pair() {
-    const c = await action.run(() => api.pair(host || null, port));
+    const c = await action.run(() => api.pair(id, host || null, port));
     if (!c) return;
     conn = c;
     host = c.host ?? host;
@@ -44,9 +45,11 @@
 
   async function save(e: Event) {
     e.preventDefault();
-    if (await action.run(() => api.setConnection({ mode, host: host || null, port }))) onsaved();
+    if (await action.run(() => api.setConnection(id, { mode, host: host || null, port }))) onsaved();
   }
 </script>
+
+{#if name}<h3>{t(lang, 'connection_of').replace('{name}', () => name)}</h3>{/if}
 
 {#if loading.error}
   <ErrorNote {lang} raw={loading.error} />
@@ -70,7 +73,7 @@
         <span class="dot" class:on={!!conn.udid} aria-hidden="true"></span>
         {conn.udid ? `${t(lang, 'paired')}: ${conn.name ?? conn.udid}` : t(lang, 'not_paired')}
       </p>
-      <p class="hint">{t(lang, 'pair_hint')}</p>
+      <p class="hint">{name ? t(lang, 'pair_hint_named').replace('{name}', () => name) : t(lang, 'pair_hint')}</p>
       <button type="button" disabled={action.busy} onclick={pair}>{t(lang, 'pair')}</button>
 
       {#if peers.length}
@@ -91,12 +94,13 @@
       </details>
     {/if}
 
-    {#if action.error}<ErrorNote {lang} raw={action.error} />{/if}
+    {#if action.error}<ErrorNote {lang} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
     <button class="primary" disabled={action.busy}>{t(lang, 'save')}</button>
   </form>
 {/if}
 
 <style>
+  h3 { overflow-wrap: anywhere; }
   form, fieldset { display: flex; flex-direction: column; gap: var(--s-3); }
   fieldset { gap: var(--s-2); border: 0; margin: 0; padding: 0; min-width: 0; }
   legend { padding: 0; margin-bottom: var(--s-2); font-size: 0.875rem; font-weight: 600; }
