@@ -5,48 +5,58 @@ El agente incluye un servidor [MCP](https://modelcontextprotocol.io). Tu IA pued
 ## Antes de empezar
 
 1. iPhone con iOS 27+ y modo desarrollador activo.
-2. Emparejado con este equipo. Si la app iOS Remote Control ya muestra tu pantalla, está listo.
+2. Emparejado con este equipo. Si la app Ares Connect ya muestra tu pantalla, está listo.
+3. Suscripción activa de Ares y sesión iniciada (ver [Iniciar sesión](#iniciar-sesión)).
 
 Tras reiniciar el iPhone, abre la app una vez: monta la DeveloperDiskImage que el MCP necesita.
 
 ## Instalación
 
-El MCP es el mismo binario que usa la app (`ios-agent mcp`): no hace falta Python ni `uv`. En Linux y macOS:
+El MCP es el mismo binario que usa la app (`ares-connect-agent mcp`). En Linux y macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/danieldussan/ios-remote-control/main/scripts/install-mcp.sh | bash
+curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest/download/install-mcp.sh | bash
 ```
 
-El script usa el agente de la app instalada. Si no hay app, descarga el de la última release a `~/.local/bin/ios-agent` y comprueba su SHA-256. Después lo registra en Claude Code como `iphone`, para todos tus proyectos; sin Claude Code, imprime la configuración para pegar. Abre una sesión nueva y comprueba con `/mcp`.
-
-> Las releases hasta la v0.1.2 no traen el binario suelto: la descarga funciona a partir de la próxima. Mientras tanto, instala la app compilada o usa la opción [Desde el código](#desde-el-código).
+El script usa el agente de la app instalada. Si no hay app, descarga el de la última release a `~/.local/bin/ares-connect-agent` y comprueba su SHA-256 (hoy solo hay binarios para Linux x86_64 y Windows; en macOS necesitas la app, que aún no se publica). Después lo registra en Claude Code como `iphone`, para todos tus proyectos; sin Claude Code, imprime la configuración para pegar. Abre una sesión nueva y comprueba con `/mcp`.
 
 | Acción | Comando |
 |---|---|
-| Actualizar | `scripts/install-mcp.sh update` (con la app, se actualiza al actualizar la app) |
-| Desinstalar | `scripts/install-mcp.sh uninstall` |
+| Actualizar | el mismo `curl`, terminado en `\| bash -s update` (con la app, se actualiza al actualizar la app) |
+| Desinstalar | el mismo `curl`, terminado en `\| bash -s uninstall` |
 
-Sin clonar el repositorio, añade la acción al final del `curl`: `… | bash -s uninstall`.
+### Iniciar sesión
 
-Si antes instalaste la versión en Python con `uv`, el script se detiene para no pisarla: quítala con `uv tool uninstall ios-agent` y repite.
+Si ya iniciaste sesión en la app, el MCP usa esa misma sesión. Si no, el script te muestra el comando: `ares-connect-agent login` (con la ruta completa). Abre el navegador para entrar con tu cuenta de Ares. `ares-connect-agent account` muestra el estado. Sin conexión con el servicio, funciona hasta 72 horas.
 
 ### Windows
 
-Descarga `ios-agent-x86_64-pc-windows-msvc.exe` y `SHA256SUMS` de [Releases](../../../releases), compara el resultado de `Get-FileHash` con la lista y guárdalo como `ios-agent.exe` en una carpeta fija. Luego regístralo en tu cliente (Claude Desktop, Cursor…) con la ruta completa:
+Descarga `ares-connect-agent-x86_64-pc-windows-msvc.exe` y `SHA256SUMS` de la [página de descargas](https://github.com/danieldussan/ares-connect-releases/releases/latest), compara el resultado de `Get-FileHash` con la lista y guárdalo como `ares-connect-agent.exe` en una carpeta fija. Inicia sesión con `ares-connect-agent.exe login` y regístralo en tu cliente (Claude Desktop, Cursor…) con la ruta completa:
 
 ```json
-{ "mcpServers": { "iphone": { "command": "C:/Users/TU_USUARIO/.local/bin/ios-agent.exe", "args": ["mcp"] } } }
+{ "mcpServers": { "iphone": { "command": "C:/Users/TU_USUARIO/.local/bin/ares-connect-agent.exe", "args": ["mcp"] } } }
 ```
 
-En Claude Code: `claude mcp add --scope user iphone -- C:/Users/TU_USUARIO/.local/bin/ios-agent.exe mcp`. Windows está sin probar.
+En Claude Code: `claude mcp add --scope user iphone -- C:/Users/TU_USUARIO/.local/bin/ares-connect-agent.exe mcp`. Windows está sin probar.
 
-### Desde el código
+### Con otros asistentes
 
-```bash
-(cd panel && bun install && bun run build)
-(cd rust && cargo build --release --bin ios-agent)
-claude mcp add iphone -- "$PWD/rust/target/release/ios-agent" mcp
+En la app, el botón **Conectar tu IA** muestra estas instrucciones con la ruta de tu instalación. `AGENTE` es la ruta completa de `ares-connect-agent` (en Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
+
+| | Comando |
+|---|---|
+| Claude Code | `claude mcp add --scope user iphone -- AGENTE mcp` |
+| Codex | `codex mcp add iphone -- AGENTE mcp` |
+| Gemini CLI | `gemini mcp add -s user iphone AGENTE mcp` |
+| VS Code | `code --add-mcp '{"name":"iphone","type":"stdio","command":"AGENTE","args":["mcp"]}'` |
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) y otros clientes:
+
+```json
+{ "mcpServers": { "iphone": { "command": "AGENTE", "args": ["mcp"] } } }
 ```
+
+Reinicia el asistente después de registrarlo.
 
 ## Uso
 
@@ -70,11 +80,11 @@ Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada
 | `list_apps` | Apps instaladas y su `bundle_id` |
 | `launch_app` | Abre una app sin cerrar su estado |
 | `home_layout` | Lee las páginas y carpetas de la pantalla de inicio |
-| `move_to_folder` | Mete varias apps en una carpeta (la crea si no existe) sin arrastrar; guarda copia en `~/.config/ios-remote-control/` |
+| `move_to_folder` | Mete varias apps en una carpeta (la crea si no existe) sin arrastrar; guarda copia en `~/.config/ares-connect/` |
 
 ## Ver lo que hace la IA
 
-Deja la app iOS Remote Control abierta. El MCP envía toques y teclado por la sesión de su visor y ves cada paso en vivo; puedes tocar tú también, pero no a la vez que la IA.
+Deja la app Ares Connect abierta. El MCP envía toques y teclado por la sesión de su visor y ves cada paso en vivo; puedes tocar tú también, pero no a la vez que la IA.
 
 Con la app cerrada el MCP abre su propia sesión y funciona igual, solo que sin vista.
 
@@ -101,7 +111,7 @@ El MCP usa la que tengas elegida en la app: **Automático**, **USB** o **Red / T
 
 ## Límites
 
-- Probado solo en Linux; Windows y macOS sin probar.
+- Una persona lo ha probado solo en Linux; Windows y macOS sin probar.
 - La IA se guía por capturas: cada paso tarda unos segundos y puede fallar un toque.
 - No puede desbloquear el iPhone ni usar Face ID.
 - No gira la pantalla; en horizontal está sin probar.

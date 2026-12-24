@@ -5,23 +5,22 @@ set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/install-mcp.sh"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -r "$TMP"' EXIT
 
 mkdir -p "$TMP/tools" "$TMP/fake" "$TMP/release"
 for t in bash uname mkdir mv rm chmod cat grep readlink mktemp awk curl sha256sum cygpath; do
   p="$(command -v "$t")" && ln -s "$p" "$TMP/tools/$t"
 done
 
-agent() { # archivo marca
-  printf '#!/usr/bin/env bash\n# %s\necho "uso: ios-agent serve | mcp | devmode [check|activate]" >&2\nexit 1\n' "$2" >"$1"
+agent() { # file mark [account state]
+  printf '#!/usr/bin/env bash\n# %s\n[ "$1" = account ] && echo %s\nexit 0\n' "$2" "'{\"state\":\"${3:-active}\"}'" >"$1"
   chmod +x "$1"
 }
 printf '#!/usr/bin/env bash\necho "$*" >>"$HOME/claude.log"\n' >"$TMP/fake/claude"
-printf '#!/usr/bin/env bash\necho "ios-agent v0.1.0"\n' >"$TMP/fake/uv"
-chmod +x "$TMP/fake/"*
+chmod +x "$TMP/fake/claude"
 
-ASSET=ios-agent-x86_64-unknown-linux-gnu
-[ "$(uname -s)" = Darwin ] && ASSET=ios-agent-aarch64-apple-darwin
+ASSET=ares-connect-agent-x86_64-unknown-linux-gnu
+[ "$(uname -s)" = Darwin ] && ASSET=ares-connect-agent-aarch64-apple-darwin
 agent "$TMP/release/$ASSET" release-1
 (cd "$TMP/release" && sha256sum "$ASSET" >SHA256SUMS)
 
@@ -36,23 +35,24 @@ fail() { echo "FALLA: $1" >&2; cat "$TMP"/*/out >&2; exit 1; }
 has() { grep -qF -- "$2" "$1" || fail "'$2' no esta en $1"; }
 
 # Descarga, verifica y registra.
-run fresh "$TMP/fake/uv-none:" install 2>/dev/null || fail "install sin claude"
-BIN="$TMP/fresh/.local/bin/ios-agent"
+run fresh "" install || fail "install sin claude"
+BIN="$TMP/fresh/.local/bin/ares-connect-agent"
 has "$BIN" release-1
 has "$TMP/fresh/out" '"args": ["mcp"]'
 has "$TMP/fresh/out" "$BIN"
+grep -q ' login$' "$TMP/fresh/out" && fail "pide login con sesion abierta"
 
 mkdir -p "$TMP/claude" && ln -s "$TMP/fake/claude" "$TMP/claude/claude"
 run reg "$TMP/claude:" install || fail "install con claude"
-has "$TMP/reg/claude.log" "mcp add --scope user iphone -- $TMP/reg/.local/bin/ios-agent mcp"
+has "$TMP/reg/claude.log" "mcp add --scope user iphone -- $TMP/reg/.local/bin/ares-connect-agent mcp"
 
 agent "$TMP/release/$ASSET" release-2
 (cd "$TMP/release" && sha256sum "$ASSET" >SHA256SUMS)
 run reg "$TMP/claude:" update || fail "update"
-has "$TMP/reg/.local/bin/ios-agent" release-2
+has "$TMP/reg/.local/bin/ares-connect-agent" release-2
 
 run reg "$TMP/claude:" uninstall || fail "uninstall"
-[ ! -e "$TMP/reg/.local/bin/ios-agent" ] || fail "uninstall deja el binario"
+[ ! -e "$TMP/reg/.local/bin/ares-connect-agent" ] || fail "uninstall deja el binario"
 has "$TMP/reg/claude.log" "mcp remove --scope user iphone"
 
 # Un hash distinto no instala nada.
@@ -61,23 +61,19 @@ run badsum "$TMP/claude:" install && fail "acepta un hash distinto"
 [ -z "$(ls -A "$TMP/badsum/.local/bin" 2>/dev/null)" ] || fail "quedan archivos tras el hash malo"
 [ ! -e "$TMP/badsum/claude.log" ] || fail "registra tras el hash malo"
 
-# La app instalada gana y no se descarga nada.
-LIB="$TMP/app/.local/lib/ios-remote-control"
-mkdir -p "$LIB" && agent "$LIB/ios-agent" app
-run app "$TMP/claude:" install || fail "install con app"
-has "$TMP/app/claude.log" "-- $LIB/ios-agent mcp"
-[ ! -e "$TMP/app/.local/bin/ios-agent" ] || fail "descarga aunque hay app"
-run app "$TMP/claude:" uninstall || fail "uninstall con app"
-[ -x "$LIB/ios-agent" ] || fail "uninstall borra el agente de la app"
+# Sin sesion, dice como iniciarla.
+agent "$TMP/release/$ASSET" release-3 signed_out
+(cd "$TMP/release" && sha256sum "$ASSET" >SHA256SUMS)
+run signedout "$TMP/claude:" install || fail "install sin sesion"
+has "$TMP/signedout/out" "$TMP/signedout/.local/bin/ares-connect-agent login"
 
-# La herramienta uv de Python ocupa la ruta: parar sin tocarla.
-UVBIN="$TMP/py/.local/bin"
-mkdir -p "$UVBIN" && echo python >"$UVBIN/ios-agent"
-run py "$TMP/fake:" install && fail "pisa la herramienta de uv"
-has "$TMP/py/out" "uv tool uninstall ios-agent"
-has "$UVBIN/ios-agent" python
-[ ! -e "$TMP/py/claude.log" ] || fail "registra con uv en medio"
-run py "$TMP/fake:" uninstall || fail "uninstall con uv"
-has "$UVBIN/ios-agent" python
+# La app instalada gana y no se descarga nada.
+LIB="$TMP/app/.local/lib/ares-connect"
+mkdir -p "$LIB" && agent "$LIB/ares-connect-agent" app
+run app "$TMP/claude:" install || fail "install con app"
+has "$TMP/app/claude.log" "-- $LIB/ares-connect-agent mcp"
+[ ! -e "$TMP/app/.local/bin/ares-connect-agent" ] || fail "descarga aunque hay app"
+run app "$TMP/claude:" uninstall || fail "uninstall con app"
+[ -x "$LIB/ares-connect-agent" ] || fail "uninstall borra el agente de la app"
 
 echo "install-mcp: ok"

@@ -29,9 +29,31 @@
     "shortDescription": "Control remoto de iPhone",
     "linux": {
       "deb": {
-        "conflicts": ["i-os-remote-control"],
-        "replaces": ["i-os-remote-control"]
+        "conflicts": [
+          "i-os-remote-control"
+        ],
+        "replaces": [
+          "i-os-remote-control"
+        ]
       }
+    },
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    },
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM1MDNDRjg3MjJBMzg1MzEKUldReGhhTWloODhEeFEyYmRsSVBEVitSaklXUmp3TitZYTdvODdlczZLVGpnYTlNdURuMXIzV0QK",
+      "endpoints": [
+        "https://github.com/danieldussan/ares-connect-releases/releases/latest/download/latest.json"
+      ]
     }
   }
 }

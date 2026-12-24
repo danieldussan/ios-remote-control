@@ -2,8 +2,14 @@ name: ci
 
 on:
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -14,7 +20,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "rust -> target" }
+        with:
+          workspaces: |
+            rust -> target
+            desktop/src-tauri -> target
       # Antes que Rust: el panel va dentro del binario.
       - name: Panel (test + svelte-check + build)
         working-directory: panel
@@ -22,6 +31,17 @@ jobs:
       - name: Agente (fmt, clippy, test)
         working-directory: rust
         run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: App de escritorio (fmt, clippy, test)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+          # Tauri exige el agente junto a la app.
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p desktop/src-tauri/binaries
+          cp rust/target/debug/ares-connect-agent "desktop/src-tauri/binaries/ares-connect-agent-$triple"
+          cd desktop/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: Scripts de la release
+        run: bun test ./scripts
       - name: Instalador de Linux
         run: scripts/test-install-linux.sh
       - name: Instalador del MCP
