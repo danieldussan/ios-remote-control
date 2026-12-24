@@ -54,6 +54,12 @@ test('every account state reaches the account screen', () => {
     deepEqual(at({ stage: 'account', account: { state } }), { kind: 'account', state });
 });
 
+test('secrets do not change the view', () => {
+  const secrets = { owner: true, bypass: true, pending: { id: 'a'.repeat(32), name: 'PIN_CODE' } };
+  const snap = { stage: 'streaming', secrets };
+  deepEqual(at(snap), at({ stage: 'streaming' }));
+});
+
 test('unknown or missing account data waits instead of breaking', () => {
   deepEqual(at({ stage: 'account', account: { state: 'from_the_future' } }), { kind: 'account', state: 'checking' });
   deepEqual(at({ stage: 'account' }), { kind: 'account', state: 'checking' });

@@ -1,0 +1,80 @@
+<script lang="ts">
+  import { agent } from '$lib/agent.svelte';
+  import { t, type Lang } from '$lib/i18n';
+  import { Order } from '$lib/order.svelte';
+  import { orderUrl, ownerNonce } from '$lib/secrets';
+  import OrderFailed from './OrderFailed.svelte';
+
+  let { lang }: { lang: Lang } = $props();
+
+  const nonce = ownerNonce();
+  const order = new Order();
+  const pending = $derived(agent.online ? agent.snap.secrets?.pending : undefined);
+  const id = $derived(pending?.id);
+
+  let dialog: HTMLDialogElement;
+  let deny = $state<HTMLButtonElement>();
+  // A key press or click meant for something else must not approve.
+  let armed = $state(false);
+  let announced = '';
+
+  $effect(() => {
+    order.reset();
+    armed = false;
+    if (!id) {
+      dialog.close();
+      return;
+    }
+    if (!dialog.open) dialog.showModal();
+    deny?.focus();
+    const attention = orderUrl('attention', null, nonce);
+    if (attention && id !== announced) location.href = attention;
+    announced = id;
+    const timer = setTimeout(() => (armed = true), 600);
+    return () => {
+      clearTimeout(timer);
+      order.reset();
+    };
+  });
+
+  const decide = (kind: 'allow' | 'deny') => id && order.send(orderUrl(kind, id, nonce));
+
+  // Escape denies. Without the app there is nothing to decide, so it only closes.
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !nonce) return;
+    e.preventDefault();
+    if (!e.repeat) decide('deny');
+  }
+</script>
+
+<dialog
+  bind:this={dialog}
+  aria-labelledby="request-title"
+  aria-describedby="request-text"
+  {onkeydown}
+  oncancel={(e) => nonce && e.preventDefault()}
+  onclose={() => nonce && id && !dialog.open && dialog.showModal()}
+>
+  {#if pending}
+    <h2 id="request-title">{t(lang, 'request_t').replace('{name}', pending.name)}</h2>
+    <p id="request-text">{t(lang, 'request_d')}</p>
+    {#if nonce}
+      <div class="row">
+        <button bind:this={deny} onclick={() => decide('deny')}>{t(lang, 'deny')}</button>
+        <button class="primary" disabled={!armed || order.waiting} onclick={() => decide('allow')}>{t(lang, 'allow')}</button>
+      </div>
+      <OrderFailed {lang} {order} />
+    {:else}
+      <p class="hint">{t(lang, 'request_window')}</p>
+    {/if}
+  {/if}
+</dialog>
+
+<style>
+  dialog { width: min(420px, calc(100% - 2 * var(--s-4))); padding: var(--s-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); color: var(--foreground); box-shadow: var(--shadow); }
+  dialog[open] { display: flex; flex-direction: column; gap: var(--s-3); animation: rise 200ms var(--ease-out); }
+  dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+  h2 { overflow-wrap: anywhere; }
+  .row { display: flex; gap: var(--s-2); }
+  .row button { flex: 1; }
+</style>
