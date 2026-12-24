@@ -182,6 +182,8 @@ fn signed_out_every_tool_asks_to_sign_in() {
     }
 }
 
+// A release build ignores the `IOSRC_*` overrides: it would call the real servers.
+#[cfg_attr(not(debug_assertions), ignore)]
 #[test]
 fn tap_without_a_screenshot_is_a_tool_error() {
     let (mut server, _) = Server::launch(true);

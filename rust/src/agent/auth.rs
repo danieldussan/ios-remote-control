@@ -6,7 +6,7 @@ use std::{path::Path, sync::Arc};
 use anyhow::Context;
 use axum::{
     extract::{Request, State, WebSocketUpgrade, ws},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -49,6 +49,22 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
+/// Whether a page served from somewhere else sent this. `SameSite` ignores the
+/// port, so the cookie alone does not tell. Programs send no `Origin`.
+fn foreign(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return false;
+    };
+    let from = origin
+        .to_str()
+        .ok()
+        .and_then(|o| Some(o.split_once("://")?.1));
+    let to = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok());
+    !matches!((from, to), (Some(from), Some(to)) if from.eq_ignore_ascii_case(to))
+}
+
 /// The same address without `key`, if the query carries the right one.
 fn login_redirect(path: &str, query: &str, key: &str) -> Option<String> {
     let mut valid = false;
@@ -81,6 +97,10 @@ pub async fn guard(State(api): State<Arc<Api>>, request: Request, next: Next) ->
             [(header::LOCATION, location), (header::SET_COOKIE, cookie)],
         )
             .into_response();
+    }
+    let acts = !matches!(*request.method(), Method::GET | Method::HEAD) || path == "/ws";
+    if control && acts && foreign(request.headers()) {
+        return error(StatusCode::FORBIDDEN, "origin");
     }
     if control
         && path != "/api/auth/login"

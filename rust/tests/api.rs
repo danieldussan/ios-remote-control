@@ -93,7 +93,10 @@ impl App {
                 .unwrap();
             let mut reply = agent.run(request).unwrap();
             let status = reply.status().as_u16();
-            let text = reply.body_mut().read_to_string().unwrap();
+            let text = match status {
+                101 => String::new(),
+                _ => reply.body_mut().read_to_string().unwrap(),
+            };
             (status, serde_json::from_str(&text).unwrap_or_default())
         })
         .await
@@ -196,6 +199,51 @@ async fn account_actions_are_refused_through_remote_access() {
             .call("GET", "/api/account", &[("Host", host)], true)
             .await;
         assert_eq!(body["local"], true, "{host}");
+    }
+}
+
+#[tokio::test]
+async fn another_origin_cannot_act_or_watch() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let upgrade = [
+        ("Connection", "upgrade"),
+        ("Upgrade", "websocket"),
+        ("Sec-WebSocket-Version", "13"),
+        ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="),
+    ];
+    // Another local port is the same site, so the browser sends the cookie.
+    for origin in ["http://127.0.0.1:3000", "http://localhost", "null"] {
+        let origin = [("Origin", origin)];
+        for (method, path) in [
+            ("POST", "/api/account/logout"),
+            ("POST", "/api/account/login"),
+            ("POST", "/api/auth/login"),
+            ("POST", "/api/activate"),
+            ("PUT", "/api/connection"),
+        ] {
+            let (status, body) = app.call(method, path, &origin, true).await;
+            assert_eq!(status, 403, "{method} {path} {origin:?}");
+            assert_eq!(body["detail"], "origin");
+        }
+        let headers = [&upgrade[..], &origin].concat();
+        assert_eq!(app.call("GET", "/ws", &headers, true).await.0, 403);
+    }
+
+    // The panel itself, here and through remote access; MCP sends no `Origin`.
+    let own: &'static str = app.base.clone().leak();
+    for headers in [
+        &[("Origin", own)][..],
+        &[
+            ("Origin", "https://pc.tail.ts.net:8444"),
+            ("Host", "pc.tail.ts.net:8444"),
+        ],
+        &[],
+    ] {
+        let (status, _) = app.call("POST", "/api/activate", headers, true).await;
+        assert_eq!(status, 200, "{headers:?}");
+        let headers = [&upgrade[..], headers].concat();
+        assert_eq!(app.call("GET", "/ws", &headers, true).await.0, 101);
     }
 }
 

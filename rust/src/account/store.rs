@@ -1,6 +1,6 @@
 //! `account.json`, shared by every process of the agent.
 
-use std::{fs::File, path::Path};
+use std::{fs::File, io, path::Path};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -43,12 +43,14 @@ impl Data {
     }
 }
 
-/// An unreadable file means signed out.
-pub fn load(path: &Path) -> Data {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// No file, or one that makes no sense, means signed out. A failed read says
+/// nothing (Windows can refuse one for a moment), so it is an error.
+pub fn load(path: &Path) -> io::Result<Data> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Data::default()),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn save(path: &Path, data: &Data) -> anyhow::Result<()> {
