@@ -142,6 +142,8 @@ fn fill_in(old: &Path, new: &Path) -> anyhow::Result<()> {
 
 fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
     let entries = std::fs::read_dir(from)?;
+    // Only Unix has a mode to set.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut folder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
