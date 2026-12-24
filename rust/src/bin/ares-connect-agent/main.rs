@@ -11,7 +11,7 @@ use ios_viewer::{
         gate,
     },
     mcp::Server,
-    phone::Phone,
+    phones::Phones,
 };
 use rmcp::{ServiceExt, transport::stdio};
 
@@ -43,14 +43,14 @@ fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
 }
 
 async fn mcp(full_screenshots: bool) -> anyhow::Result<()> {
-    let phone = Arc::new(Phone::from_env());
+    let phones = Arc::new(Phones::from_env());
     let account = Account::new(Settings::from_env());
-    let service = Server::new(phone.clone(), account, full_screenshots)
+    let service = Server::new(phones.clone(), account, full_screenshots)
         .serve(stdio())
         .await?;
     service.waiting().await?;
     // Lets an action in flight finish and stop its stream, without hanging on a dead link.
-    let _ = tokio::time::timeout(Duration::from_secs(15), phone.close()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(15), phones.close()).await;
     Ok(())
 }
 

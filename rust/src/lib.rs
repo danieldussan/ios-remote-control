@@ -6,6 +6,7 @@ pub mod gaps;
 pub mod layout;
 pub mod mcp;
 pub mod phone;
+pub mod phones;
 pub mod registry;
 pub mod screen;
 pub mod secret;

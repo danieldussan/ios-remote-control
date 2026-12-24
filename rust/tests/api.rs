@@ -656,7 +656,7 @@ async fn the_phone_of_the_mcp_server_lists_and_types_through_the_app() {
     let app = app().await;
     active(&app);
     std::fs::write(app.dir.join("access.key"), KEY).unwrap();
-    let phone = Phone::new(app.dir.join("agent.json"), app.base.clone());
+    let phone = Phone::new(app.dir.join("agent.json"), app.base.clone(), "a1b2c3d4");
     save(&app, "PIN", "1234").await;
     assert_eq!(phone.secret_names().await.unwrap(), ["PIN"]);
     let error = phone.type_secret("PIN").await.unwrap_err().to_string();
@@ -666,7 +666,7 @@ async fn the_phone_of_the_mcp_server_lists_and_types_through_the_app() {
     phone.type_secret("PIN").await.unwrap();
     assert_eq!(*typed.lock().unwrap(), ["1234"]);
 
-    let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9");
+    let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9", "a1b2c3d4");
     let error = closed.secret_names().await.unwrap_err().to_string();
     assert!(error.starts_with("abre la app Ares Connect"), "{error}");
 }

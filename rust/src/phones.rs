@@ -1,0 +1,137 @@
+//! The registered iPhones: which one a call means, and its `Phone`.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use anyhow::bail;
+
+use crate::{
+    config::{self, Config, Entry},
+    phone::Phone,
+    viewer_client,
+};
+
+const DEFAULT_AGENT_URL: &str = "http://127.0.0.1:8765";
+
+/// `connected` and `busy` are `null` while no app can tell.
+#[derive(serde::Serialize)]
+pub struct Listed {
+    id: String,
+    name: Option<String>,
+    connected: Option<bool>,
+    busy: Option<String>,
+}
+
+/// Reads the settings on each call: the app changes them while this runs.
+pub struct Phones {
+    config_path: PathBuf,
+    agent_url: String,
+    open: Mutex<HashMap<String, Arc<Phone>>>,
+}
+
+fn named<'a>(devices: impl IntoIterator<Item = &'a Entry>) -> String {
+    let each: Vec<String> = devices
+        .into_iter()
+        .map(|d| format!("{} ({})", d.name.as_deref().unwrap_or("iPhone"), d.id))
+        .collect();
+    each.join(", ")
+}
+
+/// An id, or a name that only one has. Never a guess.
+fn choose<'a>(devices: &'a [Entry], asked: Option<&str>) -> anyhow::Result<&'a Entry> {
+    let Some(asked) = asked else {
+        match devices {
+            [only] => return Ok(only),
+            _ => bail!("hay varios iPhone, indica device: {}", named(devices)),
+        }
+    };
+    if let Some(entry) = devices.iter().find(|d| d.id == asked) {
+        return Ok(entry);
+    }
+    let wanted = asked.to_lowercase();
+    let matches: Vec<&Entry> = devices
+        .iter()
+        .filter(|d| d.name.as_ref().is_some_and(|n| n.to_lowercase() == wanted))
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => bail!("no hay ningún iPhone \"{asked}\": {}", named(devices)),
+        _ => bail!(
+            "varios iPhone se llaman \"{asked}\", usa el id: {}",
+            named(matches.iter().copied())
+        ),
+    }
+}
+
+impl Phones {
+    pub fn new(config_path: PathBuf, agent_url: impl Into<String>) -> Phones {
+        Phones {
+            config_path,
+            agent_url: agent_url.into(),
+            open: Mutex::default(),
+        }
+    }
+
+    pub fn from_env() -> Phones {
+        let url = std::env::var("IOSRC_AGENT_URL").unwrap_or_else(|_| DEFAULT_AGENT_URL.into());
+        Phones::new(config::path(), url)
+    }
+
+    pub fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    pub fn get(&self, asked: Option<&str>) -> anyhow::Result<Arc<Phone>> {
+        let config = Config::load(&self.config_path);
+        let id = &choose(&config.devices, asked)?.id;
+        Ok(self.phone(&config, id))
+    }
+
+    /// For what concerns no iPhone in particular.
+    pub fn any(&self) -> Arc<Phone> {
+        let config = Config::load(&self.config_path);
+        self.phone(&config, &config.first().id)
+    }
+
+    fn phone(&self, config: &Config, id: &str) -> Arc<Phone> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|id, _| config.devices.iter().any(|d| &d.id == id));
+        let phone = open
+            .entry(id.into())
+            .or_insert_with(|| Arc::new(Phone::new(self.config_path.clone(), &self.agent_url, id)));
+        phone.clone()
+    }
+
+    pub async fn list(&self) -> Vec<Listed> {
+        let key_path = self.config_path.with_file_name("access.key");
+        let status = viewer_client::status(&self.agent_url, &key_path).await;
+        let devices = Config::load(&self.config_path).devices;
+        let alone = devices.len() == 1;
+        devices
+            .into_iter()
+            .map(|entry| {
+                let seen = status.as_ref().and_then(|s| s.of(&entry.id, alone));
+                Listed {
+                    connected: seen.map(|s| s.stage == "streaming"),
+                    busy: seen.and_then(|s| s.busy.clone()),
+                    id: entry.id,
+                    name: entry.name,
+                }
+            })
+            .collect()
+    }
+
+    /// Drops every tunnel, after whatever is using it has finished.
+    pub async fn close(&self) {
+        let open: Vec<_> = {
+            let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            open.drain().map(|(_, phone)| phone).collect()
+        };
+        for phone in open {
+            phone.close().await;
+        }
+    }
+}
