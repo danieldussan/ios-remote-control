@@ -6,16 +6,32 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  # Se quita junto con agent/.
+  agent:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with: { python-version: "3.13" }
-      - uses: oven-sh/setup-bun@v2
-      - name: Agente (pytest)
+      - name: Agente Python (pytest)
         working-directory: agent
         run: uv sync && uv run pytest -q
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "rust -> target" }
+      # Antes que Rust: el panel va dentro del binario.
       - name: Panel (svelte-check + build)
         working-directory: panel
-        run: bun install && bun run check && bun run build
+        run: bun install --frozen-lockfile && bun run check && bun run build
+      - name: Agente (fmt, clippy, test)
+        working-directory: rust
+        run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: Instalador del MCP
+        run: bash -n scripts/*.sh && scripts/test-install-mcp.sh
