@@ -204,4 +204,4 @@ Each installer is built on its own OS. `.github/workflows/release.yml` does it o
 
 ## License
 
-[MIT](LICENSE)
+Proprietary software. All rights reserved: see [LICENSE](LICENSE).

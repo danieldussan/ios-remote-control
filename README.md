@@ -204,4 +204,4 @@ Cada instalador se genera en su propio sistema. `.github/workflows/release.yml` 
 
 ## Licencia
 
-[MIT](LICENSE)
+Software propietario. Todos los derechos reservados: ver [LICENSE](LICENSE).
