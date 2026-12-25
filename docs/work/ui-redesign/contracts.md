@@ -4,9 +4,11 @@ Landed first by `tasks/00-foundation.md`. Everything in `../multi-device/contrac
 
 ## 1. Status: each entry of `devices[]` in `/api/status` and `/ws`
 ```json
+"model": "iPhone17,1", "unlock_supported": true,
 "ios": "27.2.1", "battery": 80, "charging": true, "locked": false,
 "auto_unlock": true, "unlock_failed": false, "last_activity": 1766600000000
 ```
+- `model` (`ProductType`; `iPad…` = an iPad) and `unlock_supported` (false: an iPad whose lock screen is not handled): absent when unknown, kept after a disconnect.
 - `ios`, `battery` (0-100), `charging`, `locked`, `last_activity` (unix ms): absent when unknown. **Absent `locked` is not "unlocked".**
 - `auto_unlock` and `unlock_failed`: always present. `unlock_failed` = the PIN was typed for this lock and did not open it.
 - `ios` is needed here because `device.ios` is empty over the network.
@@ -29,7 +31,7 @@ Same auth and origin rules. `open` = account active, `local` = only from this co
 - `x-ares-actor: ai` = the caller holds the iPhone's lock. `x-ares-actor: person` (new, also in `/api/secret/type`) = the panel: not refused because a person is in control. Absent = as today.
 - `GET /api/devices` entries add `auto_unlock`.
 
-Error codes: `unknown_device` 404, `not_connected` 503, `ai_busy` 423, `person_control` 409, `bad_pin` 400 (4 or 6 digits), `key_store` 500. For unlock also: `locked` 409 (option off), `unlock_failed` 409 (typed once, did not open), `no_keypad` 502 (nothing was typed), `lock_unknown` 503.
+Error codes: `unknown_device` 404, `not_connected` 503, `ai_busy` 423, `person_control` 409, `bad_pin` 400 (4 or 6 digits), `key_store` 500. For unlock also: `locked` 409 (option off), `unlock_failed` 409 (typed once, did not open), `no_keypad` 502 (nothing was typed), `lock_unknown` 503, `unsupported_model` 409 (also for `PUT` with `enabled: true`).
 
 `GET /api/settings` → `{ "keep_activity": false }`; `PUT /api/settings` with that body, only from the computer that runs the app (403 otherwise). Keeps the activity log on disk.
 

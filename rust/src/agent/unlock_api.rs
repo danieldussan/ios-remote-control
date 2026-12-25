@@ -26,6 +26,7 @@ use super::{
 };
 use crate::{
     activity::{Actor, Kind},
+    device::model::{self, Way},
     secret::Secret,
     turn::{Person, Turn},
     viewer::{
@@ -86,6 +87,11 @@ fn answer(failure: Failure) -> (StatusCode, &'static str, &'static str) {
             "la cuenta ya no está activa",
         ),
         F::UnknownDevice => (S::NOT_FOUND, "unknown_device", "iPhone desconocido"),
+        F::Unsupported => (
+            S::CONFLICT,
+            "unsupported_model",
+            "este iPad no admite el desbloqueo automático (solo los que tienen botón de inicio y Touch ID): pide a la persona que lo desbloquee",
+        ),
     }
 }
 
@@ -154,6 +160,11 @@ impl Steps for Iphone<'_> {
 
     fn enabled(&self) -> bool {
         self.entry_enabled(&self.device.id()) == Some(true)
+    }
+
+    fn way(&self) -> Result<Way, Failure> {
+        let model = self.device.model().ok_or(Failure::LockUnknown)?;
+        model::way(&model).ok_or(Failure::Unsupported)
     }
 
     fn take_turn(&mut self) -> Result<(), Failure> {
@@ -305,6 +316,14 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
             Ok(()) => ok(),
             Err(_) => respond(Failure::KeyStore),
         };
+    }
+    let offered = api
+        .shared
+        .device(&id)
+        .and_then(|device| device.model())
+        .is_none_or(|model| model::way(&model).is_some());
+    if !offered {
+        return respond(Failure::Unsupported);
     }
     let pin = match field(&body, "pin") {
         Ok(pin) if valid_pin(&pin) => Secret::new(pin),

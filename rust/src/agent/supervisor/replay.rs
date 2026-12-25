@@ -14,6 +14,8 @@ use crate::{
 };
 
 /// By position, so that several fake iPhones look apart.
+/// The third one is an iPad with a home button.
+const MODELS: [&str; 3] = ["iPhone17,1", "iPhone17,1", "iPad12,1"];
 const BATTERY: [u8; 10] = [80, 64, 41, 27, 93, 55, 12, 70, 33, 48];
 
 fn picture(position: usize) -> Vec<u8> {
@@ -60,10 +62,12 @@ impl<B: Backend> Supervisor<B> {
         });
         self.state.record(Kind::Used { by });
         let vitals = || Vitals {
+            model: Some(MODELS[position % MODELS.len()].into()),
             ios: Some("27.0".into()),
             battery: Some(BATTERY[position % BATTERY.len()]),
             charging: Some(position == 0),
             locked: Some(locked.get()),
+            ..Vitals::default()
         };
         while !*shutdown.borrow() {
             let kept = self.state.kept.clone();

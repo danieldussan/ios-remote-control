@@ -17,7 +17,7 @@ use tokio::{
 use super::{gate, history};
 use crate::{
     account::{self, Status},
-    device::lockdown::DeviceInfo,
+    device::{lockdown::DeviceInfo, model},
     viewer::{
         session::{self, Hub},
         side::Ask,
@@ -105,6 +105,12 @@ impl Snapshot {
 /// What an iPhone reports about itself.
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Vitals {
+    /// `ProductType`, such as `iPad12,1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Whether automatic unlock is offered for that model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlock_supported: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ios: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -251,7 +257,12 @@ impl DeviceState {
             .map(|hub| hub.subscribe(false))
     }
 
-    pub fn set_vitals(&self, vitals: Vitals) {
+    pub fn model(&self) -> Option<String> {
+        self.kept.reported().vitals.model
+    }
+
+    pub fn set_vitals(&self, mut vitals: Vitals) {
+        vitals.unlock_supported = vitals.model.as_deref().map(|m| model::way(m).is_some());
         if vitals.locked == Some(false) {
             if let Some(marker) = self.marker() {
                 let _ = std::fs::remove_file(marker);
@@ -267,10 +278,11 @@ impl DeviceState {
         });
     }
 
-    /// Without a connection only the iOS version is still known.
+    /// Without a connection only the model and the iOS version are still known.
     pub fn forget_vitals(&self) {
-        let ios = self.kept.reported().vitals.ios;
+        let Vitals { model, ios, .. } = self.kept.reported().vitals;
         self.set_vitals(Vitals {
+            model,
             ios,
             ..Vitals::default()
         });
@@ -648,10 +660,12 @@ mod golden {
         first.set_video(true);
         first.set_busy(Some("ai"));
         first.set_vitals(Vitals {
+            model: Some("iPhone17,1".into()),
             ios: Some("27.2.1".into()),
             battery: Some(80),
             charging: Some(true),
             locked: Some(false),
+            ..Vitals::default()
         });
         first.set_auto_unlock(true);
         first.set_unlock_failed(false);

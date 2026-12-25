@@ -44,28 +44,40 @@ impl Ask {
     }
 }
 
-/// `ios` does not change while connected, so it is read once.
-async fn vitals(device: &mut Device, ios: &mut Option<String>) -> anyhow::Result<Vitals> {
-    if ios.is_none() {
-        *ios = Some(Box::pin(device.ios()).await?);
+/// Neither changes while connected, so both are read once.
+#[derive(Default)]
+struct Fixed {
+    model: Option<String>,
+    ios: Option<String>,
+}
+
+async fn vitals(device: &mut Device, fixed: &mut Fixed) -> anyhow::Result<Vitals> {
+    if fixed.ios.is_none() {
+        fixed.ios = Some(Box::pin(device.ios()).await?);
+    }
+    // Over the network nothing else says it. Without it the rest is still reported.
+    if fixed.model.is_none() {
+        fixed.model = Box::pin(device.product_type()).await.ok();
     }
     let (battery, charging) = Box::pin(device.battery()).await?;
     Ok(Vitals {
-        ios: ios.clone(),
+        model: fixed.model.clone(),
+        ios: fixed.ios.clone(),
         battery,
         charging,
         // A failed read means unknown, never unlocked.
         locked: device.password_protected().await.ok(),
+        ..Vitals::default()
     })
 }
 
-async fn answer(device: &mut Device, ask: Ask, ios: &mut Option<String>) -> anyhow::Result<()> {
+async fn answer(device: &mut Device, ask: Ask, fixed: &mut Fixed) -> anyhow::Result<()> {
     // A failed send only means the page gave up waiting.
     match ask {
         Ask::Screenshot(reply) => drop(reply.send(Box::pin(device.screenshot()).await?)),
         Ask::Copied(reply) => drop(reply.send(Box::pin(device.copied_text()).await?)),
         Ask::Language(reply) => drop(reply.send(Box::pin(device.language()).await?)),
-        Ask::Vitals(reply) => drop(reply.send(vitals(device, ios).await?)),
+        Ask::Vitals(reply) => drop(reply.send(vitals(device, fixed).await?)),
         Ask::Locked(reply) => drop(reply.send(Box::pin(device.password_protected()).await?)),
         Ask::Thumb(reply) => drop(reply.send(Box::pin(device.capture()).await?)),
     }
@@ -76,14 +88,14 @@ async fn serve(
     target: &Target,
     slot: &mut Option<Device>,
     ask: Ask,
-    ios: &mut Option<String>,
+    fixed: &mut Fixed,
 ) -> anyhow::Result<()> {
     // Taken out so a failed or abandoned request reconnects next time.
     let mut device = match slot.take() {
         Some(device) => device,
         None => Device::connect(target).await?,
     };
-    timeout(ASK_TIMEOUT, answer(&mut device, ask, ios))
+    timeout(ASK_TIMEOUT, answer(&mut device, ask, fixed))
         .await
         .context("timed out")??;
     *slot = Some(device);
@@ -94,7 +106,7 @@ async fn serve(
 /// Never returns.
 pub async fn run(target: &Target, asks: &mut mpsc::Receiver<Ask>, report: impl Fn(Vitals)) {
     let mut device = None;
-    let mut ios = None;
+    let mut fixed = Fixed::default();
     let mut due = interval(VITALS_EVERY);
     due.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -114,7 +126,7 @@ pub async fn run(target: &Target, asks: &mut mpsc::Receiver<Ask>, report: impl F
         if ask.abandoned() {
             continue;
         }
-        if let Err(error) = serve(target, &mut device, ask, &mut ios).await {
+        if let Err(error) = serve(target, &mut device, ask, &mut fixed).await {
             eprintln!("request failed: {error:#}");
         }
         if let Some(vitals) = own.and_then(|mut answer| answer.try_recv().ok()) {

@@ -120,3 +120,16 @@ The notification proxy reader is **not written**: only needed if both sources fa
 - Waits in ms, typical and worst times per link: not verified.
 
 After the run: `rm -r "$OUT"`.
+
+## iPad (owner, 2026-12-24)
+
+Seen on the owner's iPad (iPadOS 27.3.1, home button, Touch ID, USB, portrait, Spanish): `PasswordProtected=true` when locked;
+home shows the Touch ID sheet within about 1.2 s, no swipe; a tap at x = 32768, y = 33685 (of 0..65535) on "Usar código"
+shows the 4-digit keypad. The unlock sequence is built on this and checked only with fakes and the replay agent.
+
+Not verified:
+- Typing the PIN on an iPad, and the whole sequence on a real one.
+- The wait after the tap (2000 ms, not measured) and after home (1800 ms, taken from the iPhone).
+- The tap position on any other iPad model of the list, in landscape, or with a 6-digit passcode.
+- That every model of the list asks for Touch ID this way (the list is every iPad with a home button, from Apple's "Identify your iPad model").
+- `ProductType` read over the network.

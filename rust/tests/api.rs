@@ -16,7 +16,7 @@ use ios_viewer::{
     agent::{
         api::{self, Api},
         approvals::Approvals,
-        state::{DeviceState, Shared, Snapshot},
+        state::{DeviceState, Shared, Snapshot, Vitals},
         thumbs::Thumbs,
     },
     phone::Phone,
@@ -1169,7 +1169,16 @@ struct Lockable {
     typed: Arc<Mutex<Vec<bool>>>,
 }
 
+/// As the first reading after connecting says it.
+fn connected_as(app: &App, model: &str) {
+    app.device.set_vitals(Vitals {
+        model: Some(model.into()),
+        ..Vitals::default()
+    });
+}
+
 fn lockable(app: &App) -> Lockable {
+    connected_as(app, "iPhone17,1");
     let phone = Lockable {
         locked: Arc::new(AtomicBool::new(true)),
         typed: Arc::default(),
@@ -1212,6 +1221,37 @@ fn files(dir: &std::path::Path) -> String {
         }
     }
     all
+}
+
+#[tokio::test]
+async fn an_ipad_unlocks_only_if_it_is_on_the_list() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let phone = lockable(&app);
+    let person = [("x-ares-actor", "person")];
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    let (status, _) = app.send("PUT", UNLOCK, &[], true, enable.clone()).await;
+    assert_eq!(status, 200);
+
+    // Touch ID in the top button: stored before the model was known, still never tried.
+    connected_as(&app, "iPad13,1");
+    assert_eq!(
+        app.shared.snapshot().devices[0].vitals.unlock_supported,
+        Some(false)
+    );
+    let (status, body) = app.call("POST", UNLOCK, &person, true).await;
+    assert_eq!((status, &body["code"]), (409, &json!("unsupported_model")));
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable).await;
+    assert!(
+        status == 409 && text.contains("unsupported_model"),
+        "{text}"
+    );
+    assert!(phone.typed.lock().unwrap().is_empty());
+
+    connected_as(&app, "iPad12,1");
+    let (status, body) = app.call("POST", UNLOCK, &person, true).await;
+    assert_eq!((status, body), (200, json!({"was_locked": true})));
+    assert_eq!(*phone.typed.lock().unwrap(), [true]);
 }
 
 #[tokio::test]

@@ -1,15 +1,21 @@
-//! The sequence that unlocks an iPhone with its PIN. The PIN is typed at most once per
+//! The sequence that unlocks an iPhone or iPad with its PIN. The PIN is typed at most once per
 //! lock, also across restarts, and only when a fresh reading says "locked".
 
 use std::{path::Path, time::Duration};
 
 use tokio::time::{Instant, sleep};
 
-use crate::{config, secret::Secret, viewer::session::Command};
+use crate::{config, device::model::Way, secret::Secret, viewer::session::Command};
 
 /// Measured by the live spike.
 const WAIT_HOME: Duration = Duration::from_millis(1800);
 const WAIT_SWIPE: Duration = Duration::from_millis(5000);
+/// "Use passcode" on the Touch ID sheet, of 0..65535. Seen on one iPad, portrait.
+const TAP_X: u16 = 32768;
+const TAP_Y: u16 = 33685;
+const TAP_HOLD: Duration = Duration::from_millis(60);
+/// Not measured: the keypad comes right after the tap.
+const WAIT_TAP: Duration = Duration::from_secs(2);
 /// How long the iPhone gets to read unlocked after the PIN.
 const WAIT_UNLOCK: Duration = Duration::from_secs(5);
 const READ_EVERY: Duration = Duration::from_millis(500);
@@ -37,6 +43,8 @@ pub enum Failure {
     Marker,
     AccountClosed,
     UnknownDevice,
+    /// An iPad whose lock screen is not known here.
+    Unsupported,
 }
 
 /// What became of a command.
@@ -57,6 +65,8 @@ pub trait Steps {
     /// Opens the video until the end: typing on a lock screen was only tried that way.
     fn watch(&mut self);
     fn enabled(&self) -> bool;
+    /// By its model; fails when it is not offered or the model is not known yet.
+    fn way(&self) -> Result<Way, Failure>;
     /// Takes the iPhone's lock, unless the caller already holds it.
     fn take_turn(&mut self) -> Result<(), Failure>;
     /// Why it must stop now: account, iPhone, option or who is in control.
@@ -91,16 +101,37 @@ async fn swipe_up(steps: &mut impl Steps) -> Result<(), Failure> {
     send(steps, touch(false, SWIPE_STEPS)).await
 }
 
-/// Home, swipe up, and the reading right before typing. `false`: it opened by itself.
-async fn reach_keypad(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure> {
+async fn tap_passcode(steps: &mut impl Steps) -> Result<(), Failure> {
+    let finger = |contact| Command::Touch {
+        contact,
+        x: TAP_X,
+        y: TAP_Y,
+    };
+    send(steps, finger(true)).await?;
+    sleep(TAP_HOLD).await;
+    send(steps, finger(false)).await
+}
+
+/// Home, swipe or tap, and the reading right before typing. `false`: it opened by itself.
+async fn reach_keypad(steps: &mut impl Steps, marker: &Path, way: Way) -> Result<bool, Failure> {
     send(steps, Command::Button("home")).await?;
     sleep(WAIT_HOME).await;
     steps.check()?;
-    swipe_up(steps).await?;
+    let wait = match way {
+        Way::Swipe => {
+            swipe_up(steps).await?;
+            WAIT_SWIPE
+        }
+        // Without the sheet the tap does nothing, and the lock reading stays the gate.
+        Way::TapPasscode => {
+            tap_passcode(steps).await?;
+            WAIT_TAP
+        }
+    };
     // Not before: the spike opened the video with the keypad up.
     steps.watch();
-    // Face ID is tried first, and may open it.
-    let end = Instant::now() + WAIT_SWIPE;
+    // Face ID is tried first, or a finger on the sensor: either may open it.
+    let end = Instant::now() + wait;
     while Instant::now() < end {
         sleep(READ_EVERY).await;
         steps.check()?;
@@ -134,13 +165,14 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
     if !steps.enabled() {
         return Err(Failure::Off);
     }
+    let way = steps.way()?;
     if marker.exists() {
         return Err(Failure::Failed);
     }
     steps.take_turn()?;
     steps.check()?;
     let pin = steps.pin().await?;
-    if !reach_keypad(steps, marker).await? {
+    if !reach_keypad(steps, marker, way).await? {
         forget(marker);
         return Ok(true);
     }
@@ -182,6 +214,9 @@ mod tests {
         enabled: bool,
         typed: usize,
         touched: usize,
+        way: Result<Way, Failure>,
+        /// Where a finger landed, and the buttons pressed.
+        sent: Vec<(u16, u16)>,
         /// A person takes control once this much has passed.
         take_after: Option<Duration>,
         since: Instant,
@@ -196,6 +231,8 @@ mod tests {
                 enabled: true,
                 typed: 0,
                 touched: 0,
+                way: Ok(Way::Swipe),
+                sent: Vec::new(),
                 take_after: None,
                 since: Instant::now(),
             }
@@ -213,12 +250,22 @@ mod tests {
                     self.typed += 1;
                     self.locked = secret.expose() != self.pin;
                 }
+                Command::Touch { contact, x, y } => {
+                    self.touched += 1;
+                    if contact {
+                        self.sent.push((x, y));
+                    }
+                }
                 _ => self.touched += 1,
             }
             Sent::Done
         }
 
         fn watch(&mut self) {}
+
+        fn way(&self) -> Result<Way, Failure> {
+            self.way
+        }
 
         fn enabled(&self) -> bool {
             self.enabled
@@ -365,5 +412,56 @@ mod tests {
         let mut phone = Fake::default();
         assert_eq!(run(&mut phone, &dir.marker()).await, Err(Failure::Marker));
         assert_eq!(phone.typed, 0);
+    }
+
+    fn ipad() -> Fake {
+        Fake {
+            way: Ok(Way::TapPasscode),
+            ..Fake::default()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ipad_gets_one_tap_on_use_passcode_and_no_swipe() {
+        let dir = Dir::new();
+        let mut pad = ipad();
+        assert_eq!(run(&mut pad, &dir.marker()).await, Ok(true));
+        assert_eq!(pad.sent, [(32768, 33685)]);
+        // Home, finger down, finger up.
+        assert_eq!((pad.touched, pad.typed), (3, 1));
+        assert!(!dir.marker().exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ipad_opened_or_taken_before_typing_gets_no_pin() {
+        let dir = Dir::new();
+        let mut opened = Fake {
+            readings: [Some(true), Some(false)].into(),
+            ..ipad()
+        };
+        assert_eq!(run(&mut opened, &dir.marker()).await, Ok(true));
+        assert_eq!(opened.typed, 0);
+        for after in [0, 1900, 3000] {
+            let mut taken = Fake {
+                take_after: Some(Duration::from_millis(after)),
+                ..ipad()
+            };
+            let done = run(&mut taken, &dir.marker()).await;
+            assert_eq!(done, Err(Failure::PersonControl), "{after} ms");
+            assert_eq!(taken.typed, 0, "{after} ms");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_model_that_is_not_offered_is_not_touched() {
+        let dir = Dir::new();
+        for failure in [Failure::Unsupported, Failure::LockUnknown] {
+            let mut pad = Fake {
+                way: Err(failure),
+                ..Fake::default()
+            };
+            assert_eq!(run(&mut pad, &dir.marker()).await, Err(failure));
+            assert_eq!((pad.touched, pad.typed), (0, 0));
+        }
     }
 }

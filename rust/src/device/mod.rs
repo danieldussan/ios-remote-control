@@ -5,6 +5,7 @@ mod h264;
 mod input;
 pub mod lockdown;
 mod lockstate;
+pub mod model;
 mod offer;
 pub mod pairing;
 pub mod services;
@@ -113,6 +114,11 @@ impl Device {
             .get_value(key, domain)
             .await
             .map_err(|e| anyhow!("lockdown value: {e}"))
+    }
+
+    pub async fn product_type(&mut self) -> anyhow::Result<String> {
+        let value = self.value(Some("ProductType"), None).await?;
+        value.into_string().context("product type: not a string")
     }
 
     pub async fn ios(&mut self) -> anyhow::Result<String> {
