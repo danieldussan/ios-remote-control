@@ -32,7 +32,7 @@ use crate::stats::Meter;
 
 pub use input::Input;
 pub use probe::Probe;
-pub use stream::{AccessUnit, Rctl, Stream};
+pub use stream::{AccessUnit, Next, Rctl, Stream};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {

@@ -24,7 +24,7 @@ use tokio::{
 use crate::{
     activity::Activity,
     agent::state::Vitals,
-    device::{AccessUnit, Device, Input, Probe, Stream, broken},
+    device::{AccessUnit, Device, Input, Next, Probe, Stream, broken},
     secret::Secret,
     stats::Stats,
     turn::{Person, now_ms},
@@ -644,7 +644,7 @@ async fn stop_stream(stream: Stream) {
 }
 
 enum Event {
-    Picture(anyhow::Result<AccessUnit>),
+    Stream(anyhow::Result<Next>),
     Act(Step),
 }
 
@@ -669,20 +669,6 @@ enum Over<'a> {
     Unwatched,
     /// Another level was chosen. No input is sent while the guard lives.
     Level(Open<'a, ()>),
-}
-
-/// Whether the round trip answered in time.
-type Trip = Pin<Box<dyn Future<Output = bool> + Send>>;
-
-fn trip(ask: impl Future<Output = io::Result<Duration>> + Send + 'static) -> Trip {
-    Box::pin(async { matches!(timeout(TRIP_LIMIT, ask).await, Ok(Ok(_))) })
-}
-
-async fn answered(trip: &mut Option<Trip>) -> bool {
-    match trip {
-        Some(trip) => trip.await,
-        None => pending().await,
-    }
 }
 
 /// How often automatic measures the lag.
@@ -744,8 +730,10 @@ async fn video<'a>(
     gate: &'a Gate<()>,
 ) -> anyhow::Result<Over<'a>> {
     let mut wait = KeyWait::default();
-    // For the captures: the round trip that makes one fresh, and the last key request.
-    let mut round = None;
+    // For the captures: the round trip that makes one fresh, whether it was answered in
+    // time, and the last key request.
+    let (mut answer, mut answers) = mpsc::unbounded_channel();
+    let mut round = false;
     let mut asked: Option<Instant> = None;
     let mut have_key = false;
     let mut sampler = Sampler::default();
@@ -755,20 +743,10 @@ async fn video<'a>(
         let stream = slot.as_mut().context("no stream")?;
         let event = {
             // Kept across ticks: dropping it could lose the picture being acknowledged.
-            let mut next = pin!(stream.next());
+            let mut next = pin!(stream.next_or(&mut answers));
             loop {
-                // In order: what was queued before the answer of a round trip is read first.
                 tokio::select! {
-                    biased;
-                    unit = &mut next => break Event::Picture(unit),
-                    in_time = answered(&mut round) => {
-                        round = None;
-                        if in_time {
-                            hub.captures().round_answered();
-                        } else {
-                            hub.captures().round_failed();
-                        }
-                    }
+                    next = &mut next => break Event::Stream(next),
                     taken = sampler.taken() => hub.sampled(taken),
                     _ = tick.tick() => {
                         let now = Instant::now();
@@ -796,10 +774,17 @@ async fn video<'a>(
                         let latency = latency.map(Duration::from_millis);
                         let mut step = wait.poll(wanted, now, latency);
                         let mut captures = hub.captures();
-                        if round.is_none() && captures.wants_round() {
+                        if !round && captures.wants_round() {
                             captures.round_started();
                             match probe {
-                                Some(probe) => round = Some(trip(probe.ask())),
+                                Some(probe) => {
+                                    round = true;
+                                    let (ask, answer) = (probe.ask(), answer.clone());
+                                    tokio::spawn(async move {
+                                        let in_time = timeout(TRIP_LIMIT, ask).await;
+                                        let _ = answer.send(matches!(in_time, Ok(Ok(_))));
+                                    });
+                                }
                                 None => captures.round_failed(),
                             }
                             asked = None;
@@ -824,15 +809,24 @@ async fn video<'a>(
             }
         };
         match event {
-            Event::Picture(unit) => {
-                let unit = unit?;
-                last = Instant::now();
-                if unit.key {
-                    have_key = true;
-                    wait = KeyWait::default();
+            Event::Stream(next) => match next? {
+                Next::Picture(unit) => {
+                    last = Instant::now();
+                    if unit.key {
+                        have_key = true;
+                        wait = KeyWait::default();
+                    }
+                    hub.publish(&unit);
                 }
-                hub.publish(&unit);
-            }
+                Next::Answer(in_time) => {
+                    round = false;
+                    if in_time {
+                        hub.captures().round_answered();
+                    } else {
+                        hub.captures().round_failed();
+                    }
+                }
+            },
             Event::Act(Step::Request) => stream.request_keyframe(),
             Event::Act(Step::Restart) => {
                 if let Some(old) = slot.take() {
@@ -841,7 +835,9 @@ async fn video<'a>(
                 hub.reset();
                 have_key = false;
                 hub.captures().freshen();
-                round = None;
+                // An answer of the old stream's round would vouch for the next one.
+                (answer, answers) = mpsc::unbounded_channel();
+                round = false;
                 match restart().await {
                     Ok(stream) => *slot = Some(stream),
                     Err(error) if !broken(&error) && only_captures(hub, held) => {
@@ -1677,7 +1673,7 @@ mod tunnel_tests {
         };
         let pump = video(stream, restart, opened, Some(probe), hub, &held, &gate);
         tokio::select! {
-            ended = pump => panic!("the loop ended: {:?}", ended.map(|_| ())),
+            ended = pump => panic!("the loop ended: {:?}", ended.map(|_| ()).map_err(|e| format!("{e:#}"))),
             done = test(hub, peer, *port) => done,
         }
     }
@@ -1706,5 +1702,45 @@ mod tunnel_tests {
         })
         .await;
         assert!(longest < TRIP / 3, "the video waited {longest:?}");
+    }
+
+    #[tokio::test]
+    async fn a_picture_sent_before_the_answer_is_never_the_fresh_one() {
+        let mut rig = rig().await;
+        let mut page = rig.hub.subscribe(true);
+        let taken = pumping(&mut rig, async |hub, peer, port| {
+            let mut sequence = 0;
+            let mut send = |tag| fake::picture(&mut sequence, true, tag);
+            for packet in send(0) {
+                peer.datagram(port, packet);
+            }
+            page.recv().await.unwrap();
+            // Past the first question of the lag, and before the next one.
+            sleep(TRIP * 2).await;
+
+            // On their way since before the capture was asked for: many whole ones, and
+            // half of one more.
+            for _ in 0..20 {
+                for packet in send(1) {
+                    peer.ahead_of_value(port, packet);
+                }
+            }
+            let mut half = send(1);
+            let rest = half.pop().unwrap();
+            peer.ahead_of_value(port, half.pop().unwrap());
+            let asked = hub.key_picture(true);
+            sleep(TRIP + Duration::from_millis(400)).await;
+            peer.datagram(port, rest);
+            sleep(Duration::from_millis(100)).await;
+            for packet in send(2) {
+                peer.datagram(port, packet);
+            }
+            timeout(TRIP, asked)
+                .await
+                .expect("in time")
+                .expect("a picture")
+        })
+        .await;
+        assert_eq!(taken.annexb.last(), Some(&2), "a picture from before");
     }
 }

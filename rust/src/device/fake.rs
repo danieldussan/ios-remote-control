@@ -22,8 +22,12 @@ const HOST: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
 const PEER: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2);
 pub const PORT: u16 = 62078;
 
-/// A datagram to a port of the host, sent at once.
-struct Order(u16, Vec<u8>);
+enum Order {
+    /// A datagram to a port of the host, sent at once.
+    Now(u16, Vec<u8>),
+    /// One that goes right ahead of the next lockdown value.
+    AheadOfValue(u16, Vec<u8>),
+}
 
 pub struct Fake {
     orders: mpsc::UnboundedSender<Order>,
@@ -33,7 +37,11 @@ pub struct Fake {
 
 impl Fake {
     pub fn datagram(&self, port: u16, data: Vec<u8>) {
-        let _ = self.orders.send(Order(port, data));
+        let _ = self.orders.send(Order::Now(port, data));
+    }
+
+    pub fn ahead_of_value(&self, port: u16, data: Vec<u8>) {
+        let _ = self.orders.send(Order::AheadOfValue(port, data));
     }
 }
 
@@ -63,6 +71,7 @@ pub fn tunnel(trip: Duration) -> (AdapterHandle, Fake) {
 
     tokio::spawn(async move {
         let mut links: std::collections::HashMap<u16, Link> = Default::default();
+        let mut ahead = Vec::new();
         // Each with the time it arrives; all take as long, so they stay in order.
         let mut late: VecDeque<(Instant, u16, Late)> = VecDeque::new();
         loop {
@@ -105,15 +114,26 @@ pub fn tunnel(trip: Duration) -> (AdapterHandle, Fake) {
                             link.sequence = link.sequence.wrapping_add(1);
                             vec![segment]
                         }
-                        Late::Plist(body) => {
+                        Late::Plist(body, value) => {
+                            let mut out = Vec::new();
+                            if value {
+                                out.append(&mut ahead);
+                            }
                             let flags = TcpFlags { psh: true, ack: true, ..Default::default() };
                             let segment = link.segment(port, flags, &body);
                             link.sequence = link.sequence.wrapping_add(body.len() as u32);
-                            vec![segment]
+                            out.push(segment);
+                            out
                         }
                     }
                 }
-                Some(Order(port, data)) = ordered.recv() => vec![udp(port, &data)],
+                Some(order) = ordered.recv() => match order {
+                    Order::Now(port, data) => vec![udp(port, &data)],
+                    Order::AheadOfValue(port, data) => {
+                        ahead.push(udp(port, &data));
+                        continue;
+                    }
+                },
                 else => return,
             };
             for packet in out {
@@ -134,8 +154,8 @@ fn udp(port: u16, data: &[u8]) -> Vec<u8> {
 
 enum Late {
     Accept,
-    /// A framed plist.
-    Plist(Vec<u8>),
+    /// A framed plist, and whether it answers a `GetValue`.
+    Plist(Vec<u8>, bool),
 }
 
 /// One TCP connection the host opened.
@@ -196,7 +216,7 @@ fn frame(request: &str, value: bool) -> Late {
     plist::to_writer_xml(&mut body, &answer).expect("a plist");
     let mut framed = (body.len() as u32).to_be_bytes().to_vec();
     framed.extend(body);
-    Late::Plist(framed)
+    Late::Plist(framed, value)
 }
 
 /// One H.264 picture as one RTP packet, or two: an SPS ahead of a key one.

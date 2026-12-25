@@ -20,7 +20,8 @@ struct Waiting {
 
 /// Everything the iPhone sends is one queue: on a slow link a key picture older than the
 /// request may still arrive. So one counts only from a stream opened after it, or behind
-/// the answer to a round trip started after it.
+/// the answer to a round trip started after it; [`crate::device::Stream::next_or`] keeps
+/// that order.
 #[derive(Default)]
 pub struct Requests(Vec<Waiting>);
 
