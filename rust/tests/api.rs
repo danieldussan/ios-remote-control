@@ -1216,6 +1216,10 @@ fn files(dir: &std::path::Path) -> String {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         all += &path.display().to_string();
+        // The account lock holds nothing, and Windows refuses to read a locked file.
+        if path.extension().is_some_and(|e| e == "lock") {
+            continue;
+        }
         match path.is_dir() {
             true => all += &files(&path),
             false => all += &String::from_utf8_lossy(&std::fs::read(path).unwrap()),

@@ -94,7 +94,8 @@ jobs:
       # Despues de compilar: el agente lleva el panel dentro.
       - name: Tests del agente
         working-directory: rust
-        run: cargo test
+        # Each round takes half an hour: show every failure, not only the first.
+        run: cargo test --no-fail-fast
 
       # Todo en una carpeta plana y con los nombres publicos.
       - name: Reunir archivos
