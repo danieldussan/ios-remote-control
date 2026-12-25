@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::{Event, SAMPLE_SECS, Sample, Stats};
-use crate::activity::Link;
+use crate::{activity::Link, viewer::level::Level};
 
 const POINTS: u64 = 60;
 
@@ -45,7 +45,9 @@ pub struct Video {
     pub fps: u64,
     pub codec: Option<&'static str>,
     pub screen: Option<(u32, u32)>,
-    pub light: bool,
+    pub level: Level,
+    /// Whether the agent chooses it.
+    pub auto: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,7 +71,7 @@ fn median(values: impl Iterator<Item = u64>) -> Option<u64> {
 
 impl Stats {
     /// `minutes` is 5, 30 or 60: 60 points of `minutes` seconds each. What only the
-    /// session knows (path, codec, light, the video state) is left unknown or off.
+    /// session knows (path, codec, level, the video state) is left unknown or off.
     pub fn report(&self, minutes: u64, now: u64) -> Report {
         let latency_ms = self.latency_ms(now);
         let inner = self.lock();
@@ -111,7 +113,8 @@ impl Stats {
                 fps: inner.fps,
                 codec: None,
                 screen: inner.screen,
-                light: false,
+                level: Level::default(),
+                auto: false,
             },
             captures: Captures {
                 typical_ms: median(inner.good.iter().map(|good| good.0)),

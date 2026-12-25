@@ -27,6 +27,7 @@ use crate::{
 
 use super::{
     Apps,
+    level::Level,
     session::{self, Command, Hub, PasteboardGuard},
     side::Ask,
 };
@@ -84,7 +85,7 @@ struct Keys {
 
 #[derive(Deserialize)]
 struct Quality {
-    light: bool,
+    level: Level,
 }
 
 #[derive(Deserialize)]
@@ -340,6 +341,9 @@ async fn info(Extension(app): Shared) -> Response {
     let mut info = json!(app.hub.reported());
     info["link"] = app.link.into();
     info["busy"] = json!(busy);
+    info["level"] = json!(app.hub.level());
+    // Nothing chooses it by itself yet.
+    info["auto"] = false.into();
     if let Some((width, height)) = app.hub.stats().screen_size() {
         info["screen"] = json!([width, height]);
     }
@@ -352,11 +356,8 @@ async fn activity(Extension(app): Shared) -> Response {
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
 async fn quality(Extension(app): Shared, Input(body): Input<Quality>) -> StatusCode {
-    if !app.hub.set_light(body.light) {
-        return StatusCode::NO_CONTENT;
-    }
-    // Only a new connection negotiates the stream again.
-    run(&app, Some(Command::Restart)).await
+    app.hub.set_level(body.level);
+    StatusCode::NO_CONTENT
 }
 
 async fn restart(Extension(app): Shared, Json(_): Json<serde_json::Value>) -> StatusCode {
@@ -590,6 +591,37 @@ mod tests {
             .await
             .unwrap_or_default();
         (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn the_level_is_set_without_reconnecting_and_said_in_info() {
+        let app = app(mpsc::channel(1).0);
+        let post = async |body: &str| {
+            let request = Request::post("/")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(body.to_owned()))
+                .unwrap();
+            let body: Result<Input<Quality>, _> = Input::from_request(request, &()).await;
+            match body {
+                Ok(body) => quality(app.clone(), body).await,
+                Err(refused) => refused,
+            }
+        };
+        for level in ["light", "fast", "ultra", "normal", "ultra"] {
+            let body = format!(r#"{{"level":"{level}"}}"#);
+            assert_eq!(post(&body).await, StatusCode::NO_CONTENT, "{level}");
+        }
+        for bad in [
+            r#"{"level":"auto"}"#,
+            r#"{"level":"Ultra"}"#,
+            r#"{"light":true}"#,
+            "{}",
+        ] {
+            assert_eq!(post(bad).await, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let (_, body) = text_of(info(app.clone()).await).await;
+        assert!(body.contains(r#""level":"ultra""#), "{body}");
+        assert!(body.contains(r#""auto":false"#), "{body}");
     }
 
     #[tokio::test]

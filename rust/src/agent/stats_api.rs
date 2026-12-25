@@ -38,7 +38,7 @@ async fn live(api: &Api, id: &str, device: &DeviceState, report: &mut Report) {
         Some("avc1") => Some("h264"),
         _ => None,
     });
-    report.video.light = device.kept.light();
+    report.video.level = device.kept.level();
     let entries = api.registry.list();
     let host = entries.into_iter().find(|entry| entry.id == id);
     if report.link.route == Some(Link::Network)

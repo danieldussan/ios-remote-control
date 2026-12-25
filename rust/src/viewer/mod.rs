@@ -3,6 +3,7 @@
 
 pub mod codec;
 pub mod http;
+pub mod level;
 pub mod private;
 pub mod session;
 pub mod side;

@@ -7,7 +7,7 @@ use std::{
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -16,7 +16,7 @@ use anyhow::{Context, bail};
 use axum::body::Bytes;
 
 use tokio::{
-    sync::{Notify, mpsc, oneshot, watch},
+    sync::{Mutex as Gate, MutexGuard as Open, Notify, mpsc, oneshot, watch},
     time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
 
@@ -27,7 +27,7 @@ use crate::{
     secret::Secret,
     stats::Stats,
     turn::{Person, now_ms},
-    viewer::{codec, private::Private},
+    viewer::{codec, level::Level, private::Private},
 };
 
 /// Pictures waiting for a slow page before its deltas are dropped.
@@ -83,9 +83,6 @@ pub struct Hub {
     kept: Kept,
 }
 
-/// Lower ceilings did not make pictures any smaller over mobile data.
-const LIGHT_BITRATE: u64 = 600_000;
-
 /// What the iPhone and the agent last said about it, for both servers.
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct Reported {
@@ -99,8 +96,8 @@ pub struct Reported {
 /// every dropped link, exactly when this matters.
 #[derive(Clone, Default)]
 pub struct Kept {
-    /// Smaller pictures for a slow link.
-    light: Arc<AtomicBool>,
+    /// How much the video may send.
+    level: Arc<Mutex<Level>>,
     /// Outside `Held`: the clipboard route has to see it.
     pasteboard: Arc<PasteboardGuard>,
     /// A person's hold on the iPhone does not end with a viewer.
@@ -128,8 +125,8 @@ impl Kept {
         &self.activity
     }
 
-    pub fn light(&self) -> bool {
-        self.light.load(Ordering::Relaxed)
+    pub fn level(&self) -> Level {
+        *self.level.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn stats(&self) -> &Arc<Stats> {
@@ -279,13 +276,14 @@ impl Hub {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn light(&self) -> bool {
-        self.kept.light()
+    pub fn level(&self) -> Level {
+        self.kept.level()
     }
 
-    /// True if this changed the mode, so the stream has to be opened again.
-    pub fn set_light(&self, light: bool) -> bool {
-        self.kept.light.swap(light, Ordering::Relaxed) != light
+    /// The open stream is replaced by one of this level as soon as nothing is held.
+    pub fn set_level(&self, level: Level) {
+        let current = self.kept.level.lock();
+        *current.unwrap_or_else(PoisonError::into_inner) = level;
     }
 
     /// The iPhone sends one stream to every viewer, so one that cannot decode HEVC
@@ -585,20 +583,29 @@ fn should_be_open(open: bool, unwatched: Option<Duration>, held: bool) -> bool {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Over {
+/// Whether the open stream has to give way to one of the wanted level. Never with
+/// something pressed: letting go only lands while a stream is open.
+fn change_level(open: Level, wanted: Level, held: bool) -> bool {
+    open != wanted && !held
+}
+
+enum Over<'a> {
     /// The viewers need the other codec, which takes a new connection.
     Codec,
     Unwatched,
+    /// Another level was chosen. No input is sent while the guard lives.
+    Level(Open<'a, ()>),
 }
 
-/// Pumps the open stream until it has to end, or fails.
-async fn video(
+/// Pumps the open stream, of level `open`, until it has to end, or fails.
+async fn video<'a>(
     device: &mut Device,
     slot: &mut Option<Stream>,
     hub: &Hub,
     held: &Cell<bool>,
-) -> anyhow::Result<Over> {
+    open: Level,
+    gate: &'a Gate<()>,
+) -> anyhow::Result<Over<'a>> {
     let mut wait = KeyWait::default();
     let mut have_key = false;
     let mut last = Instant::now();
@@ -618,6 +625,12 @@ async fn video(
                         }
                         if hub.needs_h264(now) != device.h264 {
                             return Ok(Over::Codec);
+                        }
+                        // The gate is taken only between two sends.
+                        if change_level(open, hub.level(), held.get())
+                            && let Ok(shut) = gate.try_lock()
+                        {
+                            return Ok(Over::Level(shut));
                         }
                         let wanted = !have_key || last.elapsed() >= SILENCE || hub.wants_key();
                         let latency = hub.kept.stats.latency_ms(now_ms());
@@ -695,11 +708,15 @@ async fn viewing(
     slot: &mut Option<Stream>,
     hub: &Hub,
     held: &Cell<bool>,
+    gate: &Gate<()>,
 ) -> anyhow::Result<()> {
+    // Kept while one stream is replaced by another.
+    let mut shut = None;
     loop {
         let mut beat = pin!(sleep(PING_EVERY));
         let mut misses = 0;
         while !should_be_open(false, hub.unwatched(Instant::now()), held.get()) {
+            shut = None;
             tokio::select! {
                 () = hub.subscribed() => {}
                 () = &mut beat => {
@@ -713,16 +730,23 @@ async fn viewing(
             }
         }
         hub.reset();
-        device.bitrate_cap = hub.light().then_some(LIGHT_BITRATE);
+        let level = hub.level();
+        device.bitrate_cap = level.ceiling();
         device.h264 = hub.needs_h264(Instant::now());
         *slot = Some(start_stream(device).await?);
-        if video(device, slot, hub, held).await? == Over::Codec {
-            return Ok(());
+        drop(shut.take());
+        match video(device, slot, hub, held, level, gate).await? {
+            Over::Codec => return Ok(()),
+            Over::Level(guard) => shut = Some(guard),
+            Over::Unwatched => {}
         }
         if let Some(stream) = slot.take() {
             stop_stream(stream).await;
         }
-        hub.set_video(false);
+        // Not for a change of level: the unlock would read it as the video being closed.
+        if shut.is_none() {
+            hub.set_video(false);
+        }
     }
 }
 
@@ -788,6 +812,7 @@ async fn inputs(
     held: &mut Held,
     pressed: &Cell<bool>,
     kept: &Kept,
+    gate: &Gate<()>,
 ) -> anyhow::Result<()> {
     clear_secret(input, guard, held, INPUT_TIMEOUT).await?;
     if let Some((x, y)) = held.contact {
@@ -810,9 +835,12 @@ async fn inputs(
         // Here too: whoever asked may hang up while it is being typed.
         let _private = matches!(command, Command::Secret(_)).then(|| kept.private.hold());
         let mut flight = InFlight::new(&kept.stats);
+        // Waits out a change of level: without a stream the press would vanish.
+        let open = gate.lock().await;
         send(input, guard, held, &command).await?;
         flight.landed = true;
         pressed.set(held.any());
+        drop(open);
         let _ = done.send(());
     }
     pending().await
@@ -853,9 +881,10 @@ pub async fn live(
     let guard = hub.pasteboard();
     let pressed = Cell::new(held.any());
     let mut stream = None;
+    let gate = Gate::new(());
     let ended = tokio::select! {
-        ended = viewing(device, &mut stream, hub, &pressed) => ended.map(|()| Ended::Restart),
-        ended = inputs(&mut input, guard, commands, held, &pressed, &hub.kept) => ended.map(|()| Ended::Restart),
+        ended = viewing(device, &mut stream, hub, &pressed, &gate) => ended.map(|()| Ended::Restart),
+        ended = inputs(&mut input, guard, commands, held, &pressed, &hub.kept, &gate) => ended.map(|()| Ended::Restart),
         _ = stop.wait_for(|stop| *stop) => Ok(Ended::Stopped),
     };
     // `inputs` may have been dropped halfway through a secret.
@@ -1323,5 +1352,19 @@ mod tests {
             discarding(&mut queue, &stats, &held, async {}).await;
             assert_eq!(stats.report(5, 0).inputs.lost, 2);
         }
+    }
+
+    #[test]
+    fn the_stream_is_reopened_only_for_another_level_with_nothing_held() {
+        assert!(change_level(Level::Normal, Level::Ultra, false));
+        assert!(!change_level(Level::Fast, Level::Fast, false));
+        assert!(!change_level(Level::Normal, Level::Ultra, true));
+    }
+
+    #[test]
+    fn the_level_outlives_the_hub() {
+        let kept = Kept::default();
+        Hub::with(kept.clone()).set_level(Level::Fast);
+        assert_eq!(Hub::with(kept).level(), Level::Fast);
     }
 }
