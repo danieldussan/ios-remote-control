@@ -1,8 +1,8 @@
 //! One picture of the screen: the light way through the open app, or a whole capture.
 
-use std::{io::Cursor, time::Duration};
+use std::time::Duration;
 
-use image::ImageReader;
+use image::{DynamicImage, ImageFormat};
 use tokio::{
     sync::oneshot,
     time::{Instant, timeout_at},
@@ -38,13 +38,20 @@ enum Light {
     Missing,
 }
 
-/// Whether `jpeg` has the size of the screen, either way up.
-fn fits(jpeg: &[u8], (width, height): (u32, u32)) -> bool {
-    ImageReader::new(Cursor::new(jpeg))
-        .with_guessed_format()
-        .ok()
-        .and_then(|reader| reader.into_dimensions().ok())
-        .is_some_and(|size| size == (width, height) || size == (height, width))
+/// No channel above this anywhere, and there is nothing in the picture.
+const BLACK: u8 = 8;
+
+/// Some HEVC stacks decode to solid black without an error. Every pixel is looked at, so
+/// a dark screen with anything on it passes; one that is really black costs a whole
+/// capture, which says the same.
+fn shows_something(picture: &DynamicImage) -> bool {
+    picture.to_rgb8().as_raw().iter().any(|&c| c > BLACK)
+}
+
+/// The size of what the decoder gave, if it is a picture that can be used.
+fn size_of(jpeg: &[u8]) -> Option<(u32, u32)> {
+    let picture = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).ok()?;
+    shows_something(&picture).then(|| (picture.width(), picture.height()))
 }
 
 async fn light(hub: &Hub, thumb: bool, paused: &mut Option<Instant>) -> Light {
@@ -74,11 +81,18 @@ async fn light(hub: &Hub, thumb: bool, paused: &mut Option<Instant>) -> Light {
         }
     };
     let sent = picture.annexb.len();
-    match timeout_at(deadline, decoders.jpeg(picture, screen)).await {
-        // A size that is not the screen's means the screen is wrong: a still corrects it.
-        Ok(Ok(jpeg)) if thumb || screen.is_some_and(|screen| fits(&jpeg, screen)) => {
-            Light::Taken(jpeg, sent)
-        }
+    let Ok(Ok(jpeg)) = timeout_at(deadline, decoders.jpeg(picture, screen)).await else {
+        return Light::Whole;
+    };
+    // A size that is not the screen's, either way up, means the screen is wrong: a still
+    // corrects it.
+    let fits = |size: (u32, u32)| {
+        thumb
+            || screen
+                .is_some_and(|(width, height)| size == (width, height) || size == (height, width))
+    };
+    match size_of(&jpeg) {
+        Some(size) if fits(size) => Light::Taken(jpeg, sent),
         _ => Light::Whole,
     }
 }
@@ -173,7 +187,7 @@ mod tests {
         },
     };
 
-    use image::{ImageFormat, RgbImage};
+    use image::RgbImage;
     use tokio::sync::{mpsc, watch};
 
     use crate::{
@@ -188,12 +202,17 @@ mod tests {
 
     const KEY: &[u8] = &[0, 0, 0, 1, 0x67, 0x64, 0, 0x33];
 
-    fn encoded(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+    /// A screen of one gray, with a last pixel of another.
+    fn painted(width: u32, height: u32, format: ImageFormat, gray: u8, last: u8) -> Vec<u8> {
+        let mut picture = RgbImage::from_pixel(width, height, image::Rgb([gray; 3]));
+        picture.put_pixel(width - 1, height - 1, image::Rgb([last; 3]));
         let mut out = Cursor::new(Vec::new());
-        RgbImage::new(width, height)
-            .write_to(&mut out, format)
-            .unwrap();
+        picture.write_to(&mut out, format).unwrap();
         out.into_inner()
+    }
+
+    fn encoded(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+        painted(width, height, format, 128, 128)
     }
 
     fn whole() -> Vec<u8> {
@@ -385,6 +404,48 @@ mod tests {
             assert_eq!((asked.load(Relaxed), taken.load(Relaxed)), (2, 0));
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_picture_decoded_to_black_is_a_whole_capture() {
+        // Video black is not always 0 once it is a JPEG.
+        for gray in [0, 3] {
+            let (kept, decoders) = kept();
+            let mut jobs = decoders.connect(true);
+            tokio::spawn(async move {
+                while let Some(job) = jobs.recv().await {
+                    let black = painted(390, 844, ImageFormat::Jpeg, gray, gray);
+                    let _ = job.reply.send(black);
+                }
+            });
+            kept.stats().screen(&whole());
+            with_video(kept, async |hub| {
+                let (mut paused, taken) = (None, AtomicUsize::new(0));
+                for thumb in [false, true] {
+                    let picture = ask(hub, thumb, &mut paused, &taken).await;
+                    assert_eq!(picture, Some(whole()), "{gray} {thumb}");
+                }
+                // The next one tries the light way again.
+                assert_eq!((taken.load(Relaxed), paused), (2, None));
+            })
+            .await;
+        }
+    }
+
+    #[test]
+    fn a_dark_screen_with_anything_on_it_is_not_black() {
+        let dark = painted(390, 844, ImageFormat::Png, 0, 0);
+        assert!(!shows_something(&image::load_from_memory(&dark).unwrap()));
+        // One block of dim text on black.
+        let mut screen = RgbImage::new(390, 844);
+        for (x, y) in (0..8).flat_map(|x| (0..8).map(move |y| (x, y))) {
+            screen.put_pixel(200 + x, 400 + y, image::Rgb([60; 3]));
+        }
+        let mut jpeg = Cursor::new(Vec::new());
+        screen.write_to(&mut jpeg, ImageFormat::Jpeg).unwrap();
+        assert!(shows_something(
+            &image::load_from_memory(jpeg.get_ref()).unwrap()
+        ));
     }
 
     #[tokio::test]

@@ -38,7 +38,7 @@ In the `control` router (key + active account). Other values: 400 `bad_minutes`.
 `data_saver` in `agent.json`, `/api/status` and `/info`, and `PUT /api/devices/{id}/data-saver`.
 
 ## `GET /d/{id}/still` (viewer server, viewer token)
-The screen now. Until 17: as the iPhone encodes it. Measured: a PNG of up to 6.2 MB, also when JPEG is asked. From 17: a JPEG at the size of the screen, from a key picture of the video, if the open app can decode it and the screen size is known; otherwise as before. `?full=1`: always as before. `Content-Type` says which, `Cache-Control: no-store`.
+The screen now. Until 17: as the iPhone encodes it. Measured: a PNG of up to 6.2 MB, also when JPEG is asked. From 17: a JPEG at the size of the screen, from a key picture of the video, if the open app can decode it and the screen size is known; otherwise as before. A decoded picture that is black all over (no channel above 8) also means as before: some HEVC stacks answer black with no error. Same for Fleet thumbnails. `?full=1`: always as before. `Content-Type` says which, `Cache-Control: no-store`.
 503: not connected or the link failed. 504: the iPhone stopped sending (stalled). Nothing is kept on disk.
 Used by the MCP for its screenshots, and by the page once per iPhone for the screen size.
 
