@@ -54,6 +54,13 @@ fn size_of(jpeg: &[u8]) -> Option<(u32, u32)> {
     shows_something(&picture).then(|| (picture.width(), picture.height()))
 }
 
+/// [`size_of`] on a thread for blocking work: this task also moves the iPhone's video and
+/// input, and decoding a whole screen takes a while. Gives the JPEG back.
+async fn measured(jpeg: Vec<u8>) -> Option<(Vec<u8>, (u32, u32))> {
+    let measure = move || size_of(&jpeg).map(|size| (jpeg, size));
+    tokio::task::spawn_blocking(measure).await.ok()?
+}
+
 async fn light(hub: &Hub, thumb: bool, paused: &mut Option<Instant>) -> Light {
     let decoders = hub.kept().decoders();
     let Some(hevc) = decoders.any() else {
@@ -91,8 +98,8 @@ async fn light(hub: &Hub, thumb: bool, paused: &mut Option<Instant>) -> Light {
             || screen
                 .is_some_and(|(width, height)| size == (width, height) || size == (height, width))
     };
-    match size_of(&jpeg) {
-        Some(size) if fits(size) => Light::Taken(jpeg, sent),
+    match measured(jpeg).await {
+        Some((jpeg, size)) if fits(size) => Light::Taken(jpeg, sent),
         _ => Light::Whole,
     }
 }
@@ -465,5 +472,15 @@ mod tests {
             assert_eq!(picture.await.unwrap(), Ok(whole()));
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_measured_off_the_sessions_task() {
+        let jpeg = encoded(1290, 2796, ImageFormat::Jpeg);
+        tokio::select! {
+            biased;
+            _ = measured(jpeg) => panic!("it held the task"),
+            () = std::future::ready(()) => {}
+        }
     }
 }
