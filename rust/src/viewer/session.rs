@@ -450,6 +450,8 @@ pub struct Request {
 #[derive(Default)]
 pub struct Held {
     contact: Option<(u16, u16)>,
+    /// `contact` comes from a tap: no finger is down, so the next touch is another press.
+    tapped: bool,
     keys: bool,
     /// A secret may still be on the pasteboard.
     pasteboard: bool,
@@ -467,8 +469,8 @@ impl Held {
                 contact: true,
                 x,
                 y,
-            }
-            | Command::Tap { x, y } => self.contact = Some((*x, *y)),
+            } => (self.contact, self.tapped) = (Some((*x, *y)), false),
+            Command::Tap { x, y } => (self.contact, self.tapped) = (Some((*x, *y)), true),
             Command::Keys(usages) => self.keys |= !usages.is_empty(),
             Command::Paste(_) => self.keys = true,
             Command::Secret(secret) => {
@@ -496,16 +498,39 @@ impl Held {
     }
 }
 
+/// A press being sent. Cut off by the end of the session or failed, it is lost all the same.
+struct InFlight<'a> {
+    stats: &'a Stats,
+    landed: bool,
+}
+
+impl<'a> InFlight<'a> {
+    fn new(stats: &'a Stats) -> Self {
+        Self {
+            stats,
+            landed: false,
+        }
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if !self.landed {
+            self.stats.input_lost(now_ms());
+        }
+    }
+}
+
 /// Runs `work` while discarding input, so nothing queued during an outage is replayed.
 /// Each press thrown away counts as lost: not the other points of a drag, nor letting go.
-/// `held` was counted when it failed to send.
+/// `held` was counted when it was lost in flight.
 pub async fn discarding<T>(
     commands: &mut mpsc::Receiver<Request>,
     stats: &Stats,
     held: &Held,
     work: impl Future<Output = T>,
 ) -> T {
-    let mut contact = held.contact.is_some();
+    let mut contact = held.contact.is_some() && !held.tapped;
     let mut keys = usize::from(held.keys);
     let discard = async {
         while let Some(Request { command, .. }) = commands.recv().await {
@@ -784,9 +809,9 @@ async fn inputs(
         }
         // Here too: whoever asked may hang up while it is being typed.
         let _private = matches!(command, Command::Secret(_)).then(|| kept.private.hold());
-        send(input, guard, held, &command)
-            .await
-            .inspect_err(|_| kept.stats.input_lost(now_ms()))?;
+        let mut flight = InFlight::new(&kept.stats);
+        send(input, guard, held, &command).await?;
+        flight.landed = true;
         pressed.set(held.any());
         let _ = done.send(());
     }
@@ -1242,5 +1267,61 @@ mod tests {
             ..Held::default()
         };
         assert_eq!(lost(down, vec![touch(true, 2), touch(false, 2)]).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_send_cut_off_or_failed_is_one_lost_press() {
+        let after = async |work: anyhow::Result<()>, cut: bool| {
+            let stats = Stats::default();
+            let send = async {
+                let mut flight = InFlight::new(&stats);
+                if cut {
+                    pending::<()>().await;
+                }
+                work?;
+                flight.landed = true;
+                anyhow::Ok(())
+            };
+            tokio::select! {
+                biased;
+                _ = send => {}
+                () = async {} => {}
+            }
+            stats.report(5, 0).inputs.lost
+        };
+        assert_eq!(after(Ok(()), true).await, 1);
+        assert_eq!(after(Ok(()), false).await, 0);
+        assert_eq!(after(Err(anyhow::anyhow!("gone")), false).await, 1);
+    }
+
+    #[tokio::test]
+    async fn the_press_after_a_lost_tap_is_counted_too() {
+        for next in [
+            Command::Tap { x: 5, y: 5 },
+            Command::Touch {
+                contact: true,
+                x: 5,
+                y: 5,
+            },
+        ] {
+            let stats = Stats::default();
+            let mut held = Held::default();
+            let flight = InFlight::new(&stats);
+            held.begin(&Command::Tap { x: 1, y: 2 });
+            drop(flight);
+            let (commands, mut queue) = mpsc::channel(1);
+            let done = oneshot::channel().0;
+            assert!(
+                commands
+                    .send(Request {
+                        command: next,
+                        done
+                    })
+                    .await
+                    .is_ok()
+            );
+            discarding(&mut queue, &stats, &held, async {}).await;
+            assert_eq!(stats.report(5, 0).inputs.lost, 2);
+        }
     }
 }
