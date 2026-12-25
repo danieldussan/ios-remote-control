@@ -35,5 +35,20 @@ export const shell = {
   err_not_connected: { es: 'El iPhone no está conectado.', en: 'The iPhone is not connected.', pt: 'O iPhone não está conectado.' },
   soon: { es: 'Próximamente', en: 'Coming soon', pt: 'Em breve' },
   soon_automatizar: { es: 'Revisiones que corren solas y te avisan.', en: 'Checks that run on their own and notify you.', pt: 'Verificações que rodam sozinhas e avisam você.' },
-  soon_asistente: { es: 'Pídele cosas sobre tus iPhones con tu propia API key.', en: 'Ask about your iPhones with your own API key.', pt: 'Peça coisas sobre seus iPhones com sua própria API key.' }
+  soon_asistente: { es: 'Pídele cosas sobre tus iPhones con tu propia API key.', en: 'Ask about your iPhones with your own API key.', pt: 'Peça coisas sobre seus iPhones com sua própria API key.' },
+  add_iphone: { es: 'Agregar iPhone', en: 'Add iPhone', pt: 'Adicionar iPhone' },
+  added: { es: 'iPhone agregado', en: 'iPhone added', pt: 'iPhone adicionado' },
+  wizard_step: { es: 'Paso {n} de 5', en: 'Step {n} of 5', pt: 'Passo {n} de 5' },
+  wizard_cable_t: { es: 'Conecta el cable', en: 'Plug in the cable', pt: 'Conecte o cabo' },
+  wizard_cable_d: { es: 'Conecta el iPhone a este equipo y desbloquéalo.', en: 'Plug the iPhone into this computer and unlock it.', pt: 'Conecte o iPhone a este computador e desbloqueie-o.' },
+  wizard_search: { es: 'Buscando iPhone…', en: 'Looking for an iPhone…', pt: 'Procurando iPhone…' },
+  wizard_check: { es: 'Revisa que el cable transmita datos, desbloquea el iPhone y toca "Confiar" si lo pide.', en: 'Check that the cable carries data, unlock the iPhone and tap "Trust" if asked.', pt: 'Confira se o cabo transmite dados, desbloqueie o iPhone e toque em "Confiar" se pedir.' },
+  wizard_pick: { es: 'Elige el iPhone que quieres agregar.', en: 'Choose the iPhone you want to add.', pt: 'Escolha o iPhone que quer adicionar.' },
+  wizard_pair_t: { es: 'Acceso sin cable', en: 'Access without the cable', pt: 'Acesso sem cabo' },
+  wizard_pair_d: { es: 'Opcional: empareja para usarlo por Tailscale. Déjalo conectado por cable.', en: 'Optional: pair it to use it over Tailscale. Keep it plugged in.', pt: 'Opcional: pareie para usar pelo Tailscale. Deixe-o no cabo.' },
+  wizard_pair: { es: 'Emparejar', en: 'Pair', pt: 'Parear' },
+  wizard_skip: { es: 'Más tarde', en: 'Later', pt: 'Depois' },
+  wizard_name_t: { es: 'Ponle un nombre', en: 'Give it a name', pt: 'Dê um nome' },
+  wizard_name_d: { es: 'Así lo verás en la lista y lo llamará tu IA.', en: 'This is how you will see it in the list and how your AI will call it.', pt: 'É assim que aparecerá na lista e como sua IA o chamará.' },
+  wizard_done: { es: 'Terminar', en: 'Finish', pt: 'Concluir' }
 } as const;

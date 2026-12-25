@@ -64,19 +64,32 @@ If the computer cannot reach the service, Ares Connect keeps working for **72 ho
 
 1. Plug the iPhone in over USB, unlock it and tap **Trust**.
 2. If Developer Mode is off, press **Enable** and follow the steps.
-3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it.
+3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it; with automatic unlock this is optional.
 
-Without a cable: in **Connection** choose *Network / Tailscale*, press **Pair over USB** (once), pick your iPhone and save.
+Without a cable: in **Settings → This iPhone** choose *Network*, press **Pair over USB** (once), pick your iPhone and save.
 
-**Several iPhones:** in **Connection → Your iPhones**, add each one by plugging it in. Each iPhone has its own connection.
+**Several iPhones:** press **Add iPhone** and follow the steps: cable, trust, Developer Mode, pairing (optional) and name. Each iPhone has its own connection. **Fleet** shows them all.
+
+## Automatic unlock
+
+With an iPhone's passcode saved, the app unlocks it when needed. It is off by default and turned on per iPhone in **Settings → This iPhone** (or in **Secrets**), only on the computer that runs the app. **Whoever controls your AI can get into the iPhone.** The PIN is kept in the system's password store and is deleted when you turn this off or remove the iPhone.
+
+- 4 or 6 digit passcodes only.
+- One attempt per lock: if it fails, unlock it by hand or change the PIN.
+- After the iPhone restarts, the first unlock is by hand.
+- Not tested on iPhones with a home button.
+
+## What is kept
+
+The last picture of each iPhone and the activity log (what happened, never what was typed) stay in memory and are gone when the app closes. To keep the log on the computer, turn on **Settings → Application → Keep the log on this computer**.
 
 ## Secrets
 
-In **Connection → Secrets** you can save codes or passwords your AI can ask to have typed on the iPhone without receiving their value; you approve it in the app. It does not protect against a malicious program running as your user: read [how it works and its limits](docs/mcp.md#secretos) (in Spanish).
+In **Secrets** you can save codes or passwords your AI can ask to have typed on the iPhone without receiving their value; you approve it in the app. It does not protect against a malicious program running as your user: read [how it works and its limits](docs/mcp.md#secretos) (in Spanish).
 
 ## Remote access
 
-In **Connection → Remote access** press **Enable remote access**. On the other device, with Tailscale on the same account, open the address the app shows and scan the QR code or paste the access key. It uses `tailscale serve` (your tailnet only, never Funnel).
+In **Settings → Remote access** turn on **Sign in from your phone**. On the other device, with Tailscale on the same account, open the address the app shows and scan the QR code or paste the access key. It uses `tailscale serve` (your tailnet only, never Funnel).
 
 ## Troubleshooting
 

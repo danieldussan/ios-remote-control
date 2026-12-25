@@ -64,19 +64,32 @@ Si el computador se queda sin conexión con el servicio, Ares Connect sigue func
 
 1. Conecta el iPhone por USB, desbloquéalo y toca **Confiar**.
 2. Si el modo desarrollador está apagado, pulsa **Activar** y sigue los pasos.
-3. Toca, desliza y escribe en el visor. Pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo controlas.
+3. Toca, desliza y escribe en el visor. Pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo controlas; con el desbloqueo automático es opcional.
 
-Sin cable: en **Conexión** elige *Red / Tailscale*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
+Sin cable: en **Ajustes → Este iPhone** elige *Red*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
 
-**Varios iPhone:** en **Conexión → Tus iPhone**, añade cada uno conectándolo por cable. Cada iPhone tiene su propia conexión.
+**Varios iPhone:** pulsa **Agregar iPhone** y sigue los pasos: cable, confianza, modo desarrollador, emparejar (opcional) y nombre. Cada iPhone tiene su propia conexión. **Flota** los muestra todos.
+
+## Desbloqueo automático
+
+Con el PIN de un iPhone guardado, la app lo desbloquea cuando haga falta. Viene desactivado y se activa por iPhone en **Ajustes → Este iPhone** (o en **Secretos**), solo en el computador donde está la app. **Quien controle tu IA podrá entrar al iPhone.** El PIN se guarda en el almacén de contraseñas del sistema y se borra al desactivarlo o al quitar el iPhone.
+
+- Solo códigos de 4 o 6 dígitos.
+- Un solo intento por cada bloqueo: si falla, desbloquéalo a mano o cambia el PIN.
+- Tras reiniciar el iPhone, el primer desbloqueo es a mano.
+- No se ha probado en iPhone con botón de inicio.
+
+## Qué se guarda
+
+La última imagen de cada iPhone y el registro de actividad (qué pasó, nunca lo que se escribió) quedan en memoria y se pierden al cerrar la app. Para conservar el registro en el computador, activa **Ajustes → Aplicación → Guardar el registro en este equipo**.
 
 ## Secretos
 
-En **Conexión → Secretos** puedes guardar códigos o claves que tu IA puede pedir que se escriban en el iPhone sin recibir su valor; tú lo apruebas en la app. No protege contra un programa malicioso que se ejecute con tu usuario: lee [cómo funciona y sus límites](docs/mcp.md#secretos).
+En **Secretos** puedes guardar códigos o claves que tu IA puede pedir que se escriban en el iPhone sin recibir su valor; tú lo apruebas en la app. No protege contra un programa malicioso que se ejecute con tu usuario: lee [cómo funciona y sus límites](docs/mcp.md#secretos).
 
 ## Acceso remoto
 
-En **Conexión → Acceso remoto** pulsa **Activar acceso remoto**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).
+En **Ajustes → Acceso remoto** activa **Entrar desde tu teléfono**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).
 
 ## Problemas frecuentes
 

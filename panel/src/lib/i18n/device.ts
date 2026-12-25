@@ -67,7 +67,6 @@ export const device = {
   err_bad_connection: { es: 'Para usar la red, primero empareja por USB e indica la dirección.', en: 'To use the network, pair over USB first and enter the address.', pt: 'Para usar a rede, pareie por USB primeiro e informe o endereço.' },
   connected: { es: 'Conectado', en: 'Connected', pt: 'Conectado' },
   disconnected: { es: 'Sin conexión', en: 'Not connected', pt: 'Sem conexão' },
-  restart_viewer: { es: 'Reiniciar visor', en: 'Restart viewer', pt: 'Reiniciar visualizador' },
   keep_awake: {
     es: 'Consejo: pon el Bloqueo automático del iPhone en "Nunca" mientras lo controlas.',
     en: 'Tip: set the iPhone Auto-Lock to "Never" while you control it.',
@@ -79,9 +78,7 @@ export const device = {
   state_connecting: { es: 'Conectando…', en: 'Connecting…', pt: 'Conectando…' },
   state_attention: { es: 'Requiere atención', en: 'Needs attention', pt: 'Requer atenção' },
   state_disconnected: { es: 'Sin conexión', en: 'Not connected', pt: 'Sem conexão' },
-  ai_busy: { es: 'IA', en: 'AI', pt: 'IA' },
   add: { es: 'Añadir', en: 'Add', pt: 'Adicionar' },
-  rename: { es: 'Renombrar', en: 'Rename', pt: 'Renomear' },
   rename_save: { es: 'Guardar nombre', en: 'Save name', pt: 'Salvar nome' },
   remove: { es: 'Quitar', en: 'Remove', pt: 'Remover' },
   remove_confirm: {
@@ -90,14 +87,7 @@ export const device = {
     pt: 'Remover {name}? Ele deixará de aparecer aqui. Você pode adicioná-lo de novo pelo cabo.'
   },
   found_t: { es: 'Conectados por cable', en: 'Plugged in by cable', pt: 'Conectados por cabo' },
-  found_empty: {
-    es: 'No hay iPhones nuevos por cable. Conecta uno, desbloquéalo y vuelve a buscar.',
-    en: 'No new iPhones on the cable. Plug one in, unlock it and search again.',
-    pt: 'Não há iPhones novos no cabo. Conecte um, desbloqueie e busque de novo.'
-  },
   found_prompt: { es: 'Hay un iPhone sin añadir conectado por cable.', en: 'An iPhone that is not added is plugged in.', pt: 'Há um iPhone não adicionado no cabo.' },
-  search_again: { es: 'Buscar de nuevo', en: 'Search again', pt: 'Buscar de novo' },
-  searching: { es: 'Buscando…', en: 'Searching…', pt: 'Buscando…' },
   limit_reached: {
     es: 'Llegaste al máximo de {limit} iPhones. Quita uno para añadir otro.',
     en: 'You reached the limit of {limit} iPhones. Remove one to add another.',

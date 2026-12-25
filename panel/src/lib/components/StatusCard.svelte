@@ -5,7 +5,7 @@
   import { phases, type Status } from '$lib/view';
   import ErrorNote from './ErrorNote.svelte';
 
-  let { lang, view, id, phase, tip, control }: { lang: Lang; view: Status; id?: string; phase?: string | null; tip: boolean; control: Action } =
+  let { lang, view, id, phase, tip, control, bare = false }: { lang: Lang; view: Status; id?: string; phase?: string | null; tip: boolean; control: Action; bare?: boolean } =
     $props();
 
   const stepKey = { settings: 'step_settings', rebooting: 'step_reboot', locked: 'step_unlock', confirm: 'step_confirm' } as const;
@@ -13,9 +13,9 @@
   const actionKey = { activate: 'activate', restart: 'retry' } as const;
 </script>
 
-<section class="card stand" aria-live="polite">
+<section class={bare ? 'bare' : 'card stand'} aria-live="polite">
   {#if view.spinner}<div class="spin" aria-hidden="true"></div>{/if}
-  <h1>{t(lang, view.title)}</h1>
+  <svelte:element this={bare ? 'h3' : 'h1'}>{t(lang, view.title)}</svelte:element>
   {#if view.detail}<p class="muted">{t(lang, view.detail)}</p>{/if}
   {#if view.steps}
     <ol aria-label={t(lang, 'steps')}>
@@ -41,6 +41,7 @@
 </section>
 
 <style>
+  .bare { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
   ol { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   li { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.8125rem; color: var(--fg-2); }
   li span { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); font-size: 0.6875rem; }

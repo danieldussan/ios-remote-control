@@ -7,6 +7,8 @@
   import { nav } from '$lib/nav.svelte';
   // Inlined: the shell is still up when the agent, which serves the files, is down.
   import logo from '../../../static/favicon.svg?inline';
+  import { ui } from '$lib/ui.svelte';
+  import Icon from './ui/Icon.svelte';
   import NavButtons from './NavButtons.svelte';
 
   const LIMIT = 10;
@@ -42,6 +44,7 @@
         </button>
       </li>
     {/each}
+    <li><button class="ghost add" onclick={() => (ui.add = true)}><Icon name="plus" />{t(lang, 'add_iphone')}</button></li>
   </ul>
   {#if agent.snap.account?.state === 'active'}
     <button class="ghost account" onclick={() => nav.go('ajustes')}>{t(lang, 'plan_active')}</button>
@@ -61,6 +64,7 @@
   b { display: block; font-weight: 600; }
   small { display: block; font-size: 12px; font-weight: 400; color: var(--fg-2); }
   kbd { margin-left: auto; }
+  .add { width: 100%; }
   .account { color: var(--fg-2); }
   @media (max-width: 760px) {
     aside { gap: 8px; min-width: 0; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }

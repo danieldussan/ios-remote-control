@@ -2,6 +2,7 @@
   import '$lib/theme.css';
   import { agent } from '$lib/agent.svelte';
   import { chosen } from '$lib/chosen.svelte';
+  import AddWizard from '$lib/components/AddWizard.svelte';
   import AccountScreen from '$lib/components/AccountScreen.svelte';
   import Login from '$lib/components/Login.svelte';
   import Notices from '$lib/components/Notices.svelte';
@@ -81,6 +82,9 @@
 {/if}
 {#if ui.typeSecret && view.kind !== 'key' && view.kind !== 'account'}
   <TypeSecret {lang} id={ui.typeSecret} onclose={() => (ui.typeSecret = '')} />
+{/if}
+{#if ui.add && view.kind !== 'key' && view.kind !== 'account'}
+  <AddWizard {lang} {devices} onclose={() => (ui.add = false)} />
 {/if}
 <SecretRequest {lang} />
 <Toast />

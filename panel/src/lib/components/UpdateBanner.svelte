@@ -17,8 +17,14 @@
 
   $effect(() => {
     const read = () => (version = window.__aresUpdate?.version);
+    // Asked for by hand: a notice put off shows again.
+    const again = () => (dismissed = '');
     window.addEventListener('ares:update', read);
-    return () => window.removeEventListener('ares:update', read);
+    window.addEventListener('ares:update-checked', again);
+    return () => {
+      window.removeEventListener('ares:update', read);
+      window.removeEventListener('ares:update-checked', again);
+    };
   });
 </script>
 

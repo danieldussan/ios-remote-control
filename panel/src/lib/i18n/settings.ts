@@ -1,5 +1,4 @@
 export const settings = {
-  settings: { es: 'Conexión', en: 'Connection', pt: 'Conexão' },
   mode: { es: 'Modo', en: 'Mode', pt: 'Modo' },
   mode_auto: { es: 'Automático', en: 'Automatic', pt: 'Automático' },
   mode_auto_d: { es: 'USB si está conectado; si no, por red', en: 'USB when plugged in, otherwise the network', pt: 'USB quando conectado; senão, pela rede' },
@@ -14,11 +13,6 @@ export const settings = {
   online: { es: 'En línea', en: 'Online', pt: 'Online' },
   offline: { es: 'Desconectado', en: 'Offline', pt: 'Offline' },
   pair: { es: 'Emparejar por USB', en: 'Pair over USB', pt: 'Parear por USB' },
-  pair_hint: {
-    es: 'Una sola vez, con el iPhone por cable. Después podrás conectar sin él.',
-    en: 'Once, with the iPhone plugged in. Afterwards you can connect without the cable.',
-    pt: 'Uma única vez, com o iPhone no cabo. Depois você conecta sem ele.'
-  },
   paired: { es: 'Emparejado', en: 'Paired', pt: 'Pareado' },
   not_paired: { es: 'Sin emparejar', en: 'Not paired', pt: 'Não pareado' },
   remote: { es: 'Acceso remoto', en: 'Remote access', pt: 'Acesso remoto' },
@@ -28,9 +22,6 @@ export const settings = {
     pt: 'Controle o iPhone de outro dispositivo do seu Tailscale (por exemplo, seu Android) via HTTPS.'
   },
   no_tailscale: { es: 'Tailscale no está activo en este equipo. Ábrelo e inicia sesión.', en: 'Tailscale is not running on this computer. Open it and sign in.', pt: 'O Tailscale não está ativo neste computador. Abra e entre.' },
-  remote_on: { es: 'Activar acceso remoto', en: 'Enable remote access', pt: 'Ativar acesso remoto' },
-  remote_off: { es: 'Desactivar acceso remoto', en: 'Disable remote access', pt: 'Desativar acesso remoto' },
-  remote_active: { es: 'Acceso remoto activo', en: 'Remote access on', pt: 'Acesso remoto ativo' },
   remote_url: { es: 'Dirección', en: 'Address', pt: 'Endereço' },
   qr: { es: 'Código QR de acceso', en: 'Access QR code', pt: 'Código QR de acesso' },
   scan: { es: 'Escanea con el móvil (inicia sesión sola)', en: 'Scan with your phone (signs in automatically)', pt: 'Escaneie com o celular (entra automaticamente)' },
@@ -54,7 +45,6 @@ export const settings = {
   ai_then: { es: 'Reinicia el asistente, deja esta app abierta para ver lo que hace y pídele, por ejemplo:', en: 'Restart the assistant, keep this app open to watch it and ask, for example:', pt: 'Reinicie o assistente, deixe este app aberto para ver o que ele faz e peça, por exemplo:' },
   ai_example: { es: 'Mira la pantalla de mi iPhone y dime qué notificaciones hay.', en: 'Look at my iPhone screen and tell me which notifications there are.', pt: 'Olhe a tela do meu iPhone e diga quais notificações há.' },
   ai_privacy: { es: 'La IA ve todo lo que hay en pantalla. No apruebes sus acciones automáticamente si hay chats o bancos abiertos.', en: 'The AI sees everything on screen. Do not auto-approve its actions while chats or banking apps are open.', pt: 'A IA vê tudo na tela. Não aprove as ações automaticamente com chats ou bancos abertos.' },
-  connection_of: { es: 'Conexión de {name}', en: 'Connection of {name}', pt: 'Conexão de {name}' },
   pair_hint_named: {
     es: 'Una sola vez, con {name} conectado por cable. Después podrás conectar sin él.',
     en: 'Once, with {name} plugged in. Afterwards you can connect without the cable.',
@@ -73,5 +63,10 @@ export const settings = {
   application: { es: 'Aplicación', en: 'Application', pt: 'Aplicativo' },
   version: { es: 'Versión {version}', en: 'Version {version}', pt: 'Versão {version}' },
   keep_activity: { es: 'Guardar el registro en este equipo', en: 'Keep the log on this computer', pt: 'Guardar o registro neste computador' },
-  keep_activity_d: { es: 'Se guarda lo que pasó, nunca lo que se escribió.', en: 'What happened is kept, never what was typed.', pt: 'Guarda o que aconteceu, nunca o que foi digitado.' }
+  keep_activity_d: { es: 'Se guarda lo que pasó, nunca lo que se escribió.', en: 'What happened is kept, never what was typed.', pt: 'Guarda o que aconteceu, nunca o que foi digitado.' },
+  update_check: { es: 'Buscar actualización', en: 'Check for updates', pt: 'Buscar atualização' },
+  update_checking: { es: 'Buscando…', en: 'Checking…', pt: 'Buscando…' },
+  update_current: { es: 'Estás al día.', en: 'You are up to date.', pt: 'Você está em dia.' },
+  update_available: { es: 'Hay una versión nueva: usa el aviso de arriba.', en: 'A new version is out: use the notice above.', pt: 'Há uma nova versão: use o aviso acima.' },
+  update_failed: { es: 'No se pudo buscar. Revisa tu conexión y reintenta.', en: 'Could not check. Check your connection and try again.', pt: 'Não foi possível buscar. Confira a conexão e tente de novo.' }
 } as const;

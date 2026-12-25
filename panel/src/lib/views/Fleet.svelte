@@ -6,6 +6,7 @@
   import { deviceName } from '$lib/devices';
   import { noIphones, tileState } from '$lib/fleet';
   import { t, type Lang } from '$lib/i18n';
+  import { ui } from '$lib/ui.svelte';
   import PageHead from './PageHead.svelte';
 
   let { lang, devices }: { lang: Lang; devices: DeviceState[] } = $props();
@@ -21,13 +22,18 @@
 </script>
 
 <div class="view">
-  <PageHead {lang} title={t(lang, 'fleet_t')} subtitle={agent.online ? summary : t(lang, 'agent_down')} />
+  <PageHead {lang} title={t(lang, 'fleet_t')} subtitle={agent.online ? summary : t(lang, 'agent_down')}>
+    {#if !empty}
+      <button class="primary" onclick={() => (ui.add = true)}><Icon name="plus" />{t(lang, 'add_iphone')}</button>
+    {/if}
+  </PageHead>
 
   {#if empty}
     <section class="card first">
       <Icon name="phone" />
       <h2>{t(lang, 'fleet_first_t')}</h2>
       <p>{t(lang, 'fleet_first_d')}</p>
+      <button class="primary" onclick={() => (ui.add = true)}><Icon name="plus" />{t(lang, 'add_iphone')}</button>
     </section>
   {:else}
     <ul>
