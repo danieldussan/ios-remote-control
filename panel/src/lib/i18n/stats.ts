@@ -32,8 +32,6 @@ export const stats = {
   stats_rest: { es: 'Control y resto', en: 'Control and other', pt: 'Controle e outros' },
   stats_quiet: { es: 'Sin video ({time})', en: 'Without video ({time})', pt: 'Sem vídeo ({time})' },
   stats_quiet_none: { es: 'Sin video: no hubo en el periodo', en: 'Without video: none in the period', pt: 'Sem vídeo: não houve no período' },
-  stats_save: { es: 'Ahorrar datos en este iPhone', en: 'Save data on this iPhone', pt: 'Economizar dados neste iPhone' },
-  stats_save_why: { es: 'Sin video se envían muchos menos datos.', en: 'Without video far less data is sent.', pt: 'Sem vídeo, muito menos dados são enviados.' },
   stats_ago: { es: 'hace {time}', en: '{time} ago', pt: 'há {time}' },
   stats_now: { es: 'ahora', en: 'now', pt: 'agora' },
   stats_total: { es: 'Total del periodo: {value}', en: 'Total for the period: {value}', pt: 'Total do período: {value}' },

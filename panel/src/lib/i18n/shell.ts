@@ -35,7 +35,6 @@ export const shell = {
   err_person_control: { es: 'Una persona tiene el control de este iPhone.', en: 'A person is in control of this iPhone.', pt: 'Uma pessoa está no controle deste iPhone.' },
   err_ai_busy: { es: 'La IA está usando este iPhone. Espera a que termine.', en: 'The AI is using this iPhone. Wait until it finishes.', pt: 'A IA está usando este iPhone. Aguarde terminar.' },
   err_capture_stalled: { es: 'El iPhone dejó de enviar la captura. La red puede estar muy lenta: vuelve a intentarlo.', en: 'The iPhone stopped sending the screenshot. The network may be very slow: try again.', pt: 'O iPhone parou de enviar a captura. A rede pode estar muito lenta: tente novamente.' },
-  data_saver: { es: 'Ahorro de datos', en: 'Data saving', pt: 'Economia de dados' },
   err_not_connected: { es: 'El iPhone no está conectado.', en: 'The iPhone is not connected.', pt: 'O iPhone não está conectado.' },
   soon: { es: 'Próximamente', en: 'Coming soon', pt: 'Em breve' },
   soon_automatizar: { es: 'Revisiones que corren solas y te avisan.', en: 'Checks that run on their own and notify you.', pt: 'Verificações que rodam sozinhas e avisam você.' },

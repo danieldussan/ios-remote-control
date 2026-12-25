@@ -33,8 +33,6 @@ export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
   unlock_failed?: boolean;
   /** Streaming, but the link is being opened again. */
   link_down?: boolean;
-  /** Absent in an older agent: there is no switch then. */
-  data_saver?: boolean;
   model?: string;
   /** False for an iPad whose lock screen is not handled. */
   unlock_supported?: boolean;
@@ -189,7 +187,6 @@ export const api = {
   deleteSecret: (name: string) => send<unknown>(`/api/secrets/${encodeURIComponent(name)}`, undefined, 'DELETE'),
   setUnlock: (id: string, unlock: { enabled: true; pin: string } | { enabled: false }) => send<unknown>(device(id, '/unlock'), unlock, 'PUT'),
   setPrompts: (id: string, enabled: boolean) => send<unknown>(device(id, '/prompts'), { enabled }, 'PUT'),
-  setDataSaver: (id: string, enabled: boolean) => send<unknown>(device(id, '/data-saver'), { enabled }, 'PUT'),
   typeSecret: (name: string, id: string) =>
     fetch('/api/secret/type', { method: 'POST', headers: { 'content-type': 'application/json', 'x-ares-actor': 'person' }, body: JSON.stringify({ name, device: id }) }).then((r) => j<{ pasted?: boolean }>(r)),
   version: () => get<{ version: string }>('/api/version'),

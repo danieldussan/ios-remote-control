@@ -2,7 +2,7 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Stats } from './agent.svelte';
 import { actionError } from './device-errors';
-import { areas, diagnosis, facts, gaps, rates, sentence, suggestsSaver, total, verdict, withoutVideo } from './stats';
+import { areas, diagnosis, facts, gaps, rates, sentence, total, verdict, withoutVideo } from './stats';
 
 const NOW = 1_766_689_080_000;
 const point = (video = 0, captures = 0, rest = 0, down = false) => ({ video, captures, rest, down });
@@ -100,23 +100,6 @@ test('the diagnosis of a named iPhone with a host has neither', () => {
   for (const part of ['2.2.0', 'Por intermediario · mia', 'Conexión caída', '5 min']) ok(text.includes(part), part);
 });
 
-test('data saving is suggested only for an unstable network with it off', () => {
-  const slow = verdict(stats({ link: { latency_ms: 2000 } }));
-  ok(suggestsSaver(slow, 'network', false));
-  ok(!suggestsSaver(slow, 'network', true));
-  // An agent without the setting has no switch to send anyone to.
-  ok(!suggestsSaver(slow, 'network', undefined));
-  ok(!suggestsSaver(slow, 'usb', false));
-  ok(!suggestsSaver(verdict(stats()), 'network', false));
-});
-
-test('the video card says data saving only when the agent knows it', () => {
-  const row = (saver?: boolean) => facts('es', stats(), undefined, saver).video.find((r) => r.label === 'Ahorro de datos')?.value;
-  equal(row(true), 'Activado');
-  equal(row(false), 'Desactivado');
-  equal(row(undefined), undefined);
-});
-
 test('the traffic without video leaves out drops and steps with video', () => {
   const points = [null, point(5000, 100, 10), point(0, 2000, 500), point(0, 0, 500), point(0, 0, 0, true)];
   deepEqual(withoutVideo(points, 5), { seconds: 10, bytes: 3000 });
@@ -124,8 +107,8 @@ test('the traffic without video leaves out drops and steps with video', () => {
 });
 
 test('the diagnosis splits the traffic by type and says what went without video', () => {
-  const text = diagnosis('es', { ...stats(), points: [point(5000, 10_000, 1000), point(0, 9000, 1000)] }, '2.2.0', undefined, true);
-  for (const part of ['Video 5 KB', 'Capturas 19 KB', 'Control y resto 2 KB', 'Sin video (5 s): 10 KB, 2 KB/s', 'Ahorro de datos: Activado']) ok(text.includes(part), `${part}\n${text}`);
+  const text = diagnosis('es', { ...stats(), points: [point(5000, 10_000, 1000), point(0, 9000, 1000)] }, '2.2.0');
+  for (const part of ['Video 5 KB', 'Capturas 19 KB', 'Control y resto 2 KB', 'Sin video (5 s): 10 KB, 2 KB/s']) ok(text.includes(part), `${part}\n${text}`);
 });
 
 test('a capture the iPhone stopped sending has its own message', () => {

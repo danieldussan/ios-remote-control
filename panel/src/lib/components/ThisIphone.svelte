@@ -45,10 +45,6 @@
     if (id && (await action.run(() => api.setPrompts(id, enabled)))) toast.show(t(lang, 'saved'));
   }
 
-  async function setDataSaver(enabled: boolean) {
-    if (id && (await action.run(() => api.setDataSaver(id, enabled)))) toast.show(t(lang, 'saved'));
-  }
-
   async function remove() {
     const done = id && (await action.run(() => api.removeDevice(id)));
     if (!done) return;
@@ -77,9 +73,6 @@
       </label>
     </form>
     {#key id}<ConnectionForm {lang} {id} {model} name={label(device)} />{/key}
-    {#if device.data_saver !== undefined}
-      <Switch label={t(lang, 'data_saver')} description={t(lang, 'data_saver_d', model)} checked={device.data_saver} disabled={action.busy} onchange={(on) => setDataSaver(on)} />
-    {/if}
     {#if !offered}
       <p class="hint">{t(lang, 'auto_unlock', model)}: {t(lang, unsupportedKey(model), model)}</p>
     {/if}
