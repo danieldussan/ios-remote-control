@@ -19,8 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    account_api, activity_api, approvals::Approvals, auth, device_api, panel, remote, secret_api,
-    state::Shared, thumbs::Thumbs, tile_api, unlock_api,
+    account_api, activity_api, approvals::Approvals, auth, device_api, panel, prompt_api, remote,
+    secret_api, state::Shared, thumbs::Thumbs, tile_api, unlock_api,
 };
 use crate::{account::Account, registry::Registry, vault::Vault, viewer::http::same};
 
@@ -211,6 +211,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/devices/{id}/screenshot", get(tile_api::screenshot))
         .route("/api/devices/{id}/lock", post(tile_api::lock))
         .route("/api/devices/{id}/unlock", post(unlock_api::unlock))
+        .route("/api/devices/{id}/prompt", post(prompt_api::complete))
         .route(
             "/api/devices/{id}/activity",
             get(activity_api::list).post(activity_api::add),
@@ -236,6 +237,7 @@ pub fn router(api: Arc<Api>) -> Router {
     let typing = Router::new()
         .route("/api/secret/type", post(secret_api::type_secret))
         .route("/api/devices/{id}/unlock", put(unlock_api::set))
+        .route("/api/devices/{id}/prompts", put(prompt_api::set))
         .route_layer(middleware::from_fn_with_state(
             api.clone(),
             account_api::open_only,

@@ -1,7 +1,10 @@
 //! The sequence that unlocks an iPhone or iPad with its PIN. The PIN is typed at most once per
 //! lock, also across restarts, and only when a fresh reading says "locked".
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use tokio::time::{Instant, sleep};
 
@@ -76,6 +79,19 @@ pub trait Steps {
 
 fn forget(marker: &Path) {
     let _ = std::fs::remove_file(marker);
+}
+
+/// An unlocked iPhone allows another attempt only after one of the unlock's own, which is
+/// an empty file: a prompt appears on an unlocked iPhone.
+pub fn seen_unlocked(marker: &Path) {
+    if std::fs::read(marker).is_ok_and(|by| by.is_empty()) {
+        forget(marker);
+    }
+}
+
+/// Exists while the saved PIN is known to open this iPhone.
+pub fn proven(marker: &Path) -> PathBuf {
+    marker.with_extension("ok")
 }
 
 async fn send(steps: &mut impl Steps, command: Command) -> Result<(), Failure> {
@@ -157,7 +173,7 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
     match steps.locked().await {
         Some(true) => {}
         Some(false) => {
-            forget(marker);
+            seen_unlocked(marker);
             return Ok(false);
         }
         None => return Err(Failure::LockUnknown),
@@ -190,36 +206,39 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
     while Instant::now() < end {
         sleep(READ_EVERY).await;
         if steps.locked().await == Some(false) {
+            // Without it only the prompts refuse to type.
+            let _ = config::write_private(&proven(marker), b"");
             forget(marker);
             return Ok(true);
         }
     }
+    forget(&proven(marker));
     Err(Failure::Failed)
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{collections::VecDeque, path::PathBuf};
+pub(super) mod tests {
+    use std::collections::VecDeque;
 
     use super::*;
 
-    const PIN: &str = "4821";
+    pub const PIN: &str = "4821";
 
     /// An iPhone that opens with `PIN`.
-    struct Fake {
+    pub struct Fake {
         /// What the next readings say; then `locked`.
-        readings: VecDeque<Option<bool>>,
-        locked: bool,
-        pin: &'static str,
-        enabled: bool,
-        typed: usize,
-        touched: usize,
-        way: Result<Way, Failure>,
+        pub readings: VecDeque<Option<bool>>,
+        pub locked: bool,
+        pub pin: &'static str,
+        pub enabled: bool,
+        pub typed: usize,
+        pub touched: usize,
+        pub way: Result<Way, Failure>,
         /// Where a finger landed, and the buttons pressed.
-        sent: Vec<(u16, u16)>,
+        pub sent: Vec<(u16, u16)>,
         /// A person takes control once this much has passed.
-        take_after: Option<Duration>,
-        since: Instant,
+        pub take_after: Option<Duration>,
+        pub since: Instant,
     }
 
     impl Default for Fake {
@@ -287,14 +306,14 @@ mod tests {
         }
     }
 
-    struct Dir(PathBuf);
+    pub struct Dir(pub PathBuf);
 
     impl Dir {
-        fn new() -> Dir {
+        pub fn new() -> Dir {
             Dir(std::env::temp_dir().join(format!("iosrc-unlock-{}", uuid::Uuid::new_v4())))
         }
 
-        fn marker(&self) -> PathBuf {
+        pub fn marker(&self) -> PathBuf {
             self.0.join("unlock/a1b2c3d4.tried")
         }
     }

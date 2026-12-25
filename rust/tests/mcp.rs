@@ -198,6 +198,7 @@ fn signed_out_every_tool_asks_to_sign_in() {
         ),
         ("list_secrets", json!({})),
         ("type_secret", json!({"name": "PIN"})),
+        ("complete_passcode", json!({})),
         ("list_devices", json!({})),
     ];
     assert_eq!(calls.len(), golden["tools"].as_array().unwrap().len());
@@ -420,6 +421,23 @@ fn a_locked_iphone_is_unlocked_before_acting_only_where_that_is_safe() {
     assert_eq!(app.posts()[sent..], ["/api/devices/bbbbbbbb/unlock"]);
 }
 
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn complete_passcode_asks_the_app_and_passes_its_refusal_on() {
+    let app = FakeApp::start();
+    let (mut server, _) = Server::with_agent(true, &app.url);
+    std::fs::write(server.home.join("access.key"), "key").unwrap();
+    let config = json!({"devices":[
+        {"id":"aaaaaaaa","udid":"test-udid"},
+        {"id":"cccccccc","udid":"test-udid-c"}]});
+    std::fs::write(server.home.join("agent.json"), config.to_string()).unwrap();
+    let (failed, text) = server.call("complete_passcode", json!({"device": "aaaaaaaa"}));
+    assert!(!failed && text.contains("captura"), "{text}");
+    assert_eq!(app.posts(), ["/api/devices/aaaaaaaa/prompt"]);
+    let (failed, text) = server.call("complete_passcode", json!({"device": "cccccccc"}));
+    assert!(failed && text.contains("está desactivada"), "{text}");
+}
+
 /// A 2.0 app streaming the first two iPhones of `SEVERAL`.
 struct FakeApp {
     url: String,
@@ -468,6 +486,11 @@ impl FakeApp {
                     let path = rest.split(' ').next().unwrap().to_owned();
                     let reply = match path.as_str() {
                         "/api/devices/aaaaaaaa/unlock" => r#"{"was_locked":true}"#,
+                        "/api/devices/aaaaaaaa/prompt" => r#"{"completed":true}"#,
+                        "/api/devices/cccccccc/prompt" => {
+                            code = 409;
+                            r#"{"code":"prompts_off","detail":"está desactivada"}"#
+                        }
                         "/api/devices/bbbbbbbb/unlock" => {
                             code = 409;
                             r#"{"code":"locked","detail":"está bloqueado"}"#

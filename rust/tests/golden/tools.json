@@ -32,6 +32,18 @@
       "name": "type_secret"
     },
     {
+      "description": "Escribe el código guardado de este iPhone en la confirmación de iOS que está en pantalla (\"Ingresa el código del iPhone\"), sin mostrártelo. Úsala solo cuando la captura ya pida el código, no mientras intenta Face ID; el teclado numérico no sale en la captura. No se comprueba que haya una confirmación: nunca la uses con un campo de texto o el teclado a la vista, porque el código quedaría escrito ahí. Antes confirma con el usuario la acción que se autoriza. Es un solo intento: si falla, no insistas y avisa al usuario.",
+      "inputSchema": {
+        "properties": {
+          "device": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "complete_passcode"
+    },
+    {
       "annotations": {
         "readOnlyHint": true
       },

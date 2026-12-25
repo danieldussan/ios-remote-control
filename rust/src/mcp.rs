@@ -35,6 +35,9 @@ Antes de enviar mensajes, pagar, borrar o cambiar ajustes de la cuenta, pide con
 Para contraseñas y codigos usa list_secrets y type_secret; nunca pidas el valor.
 Con varios iPhones, usa list_devices y pasa device en cada llamada; no cambies de iPhone sin que te lo pidan.";
 
+/// The app cannot see whether the prompt took it.
+const PROMPT_TYPED: &str = "código escrito. Toma una captura para comprobar que la confirmación se cerró; si sigue abierta, no insistas y avisa al usuario.";
+
 /// Which iPhone.
 #[derive(Deserialize, JsonSchema)]
 struct On {
@@ -500,6 +503,21 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
             let text = if pasted { PASTED } else { "ok" };
             vec![ContentBlock::text(text)]
         }))
+    }
+
+    #[tool(
+        description = "Escribe el código guardado de este iPhone en la confirmación de iOS que está en pantalla (\"Ingresa el código del iPhone\"), sin mostrártelo. Úsala solo cuando la captura ya pida el código, no mientras intenta Face ID; el teclado numérico no sale en la captura. No se comprueba que haya una confirmación: nunca la uses con un campo de texto o el teclado a la vista, porque el código quedaría escrito ahí. Antes confirma con el usuario la acción que se autoriza. Es un solo intento: si falla, no insistas y avisa al usuario."
+    )]
+    async fn complete_passcode(&self, Parameters(on): Parameters<On>) -> Reply {
+        let result = async {
+            let phone = self.pick(on).await?;
+            self.act(phone, IfLocked::Stop, |p| async move {
+                p.complete_passcode().await
+            })
+            .await
+        }
+        .await;
+        self.reply(result.map(|()| vec![ContentBlock::text(PROMPT_TYPED)]))
     }
 
     #[tool(description = "Pulsa una tecla del teclado virtual.")]

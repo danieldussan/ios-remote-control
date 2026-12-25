@@ -1379,6 +1379,81 @@ async fn the_panel_and_the_ai_unlock_and_the_pin_is_typed_once() {
     }
 }
 
+const PROMPTS: &str = "/api/devices/a1b2c3d4/prompts";
+const PROMPT: &str = "/api/devices/a1b2c3d4/prompt";
+
+#[tokio::test]
+async fn a_prompt_gets_the_pin_only_once_the_owner_allows_it_and_it_has_opened_the_iphone() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let phone = lockable(&app);
+    phone.locked.store(false, Relaxed);
+    let ai = [("x-ares-actor", "ai")];
+    let on = json!({"enabled": true}).to_string();
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    let mut bodies = String::new();
+
+    let remote = [("Host", "pc.tail.ts.net:8444")];
+    let (status, text) = app.send("PUT", PROMPTS, &remote, true, on.clone()).await;
+    assert!(status == 403 && text.contains("local_only"), "{text}");
+    let (status, text) = app.send("PUT", PROMPTS, &[], true, on.clone()).await;
+    assert!(status == 409 && text.contains("unlock_required"), "{text}");
+    let (status, text) = app.send("POST", PROMPT, &ai, true, "{}".into()).await;
+    assert!(status == 409 && text.contains("prompts_off"), "{text}");
+    bodies += &text;
+
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable.clone()).await.1;
+    let (status, text) = app.send("PUT", PROMPTS, &[], true, on.clone()).await;
+    assert_eq!((status, text.as_str()), (200, r#"{"ok":true}"#));
+    assert!(app.shared.snapshot().devices[0].complete_prompts);
+    // Saved, but it has opened nothing yet.
+    let (status, text) = app.send("POST", PROMPT, &ai, true, "{}".into()).await;
+    assert!(status == 409 && text.contains("pin_unproven"), "{text}");
+    bodies += &text;
+    assert!(phone.typed.lock().unwrap().is_empty());
+
+    phone.locked.store(true, Relaxed);
+    let (status, text) = app.send("POST", PROMPT, &ai, true, "{}".into()).await;
+    assert!(status == 409 && text.contains(r#""locked""#), "{text}");
+    assert_eq!(
+        app.send("POST", UNLOCK, &ai, true, "{}".into()).await.0,
+        200
+    );
+    let (status, text) = app.send("POST", PROMPT, &ai, true, "{}".into()).await;
+    assert_eq!((status, text.as_str()), (200, r#"{"completed":true}"#));
+    assert_eq!(*phone.typed.lock().unwrap(), [true, true]);
+
+    assert!(app.device.kept.person().act(None));
+    let (status, text) = app.send("POST", PROMPT, &ai, true, "{}".into()).await;
+    assert!(status == 409 && text.contains("person_control"), "{text}");
+    bodies += &text;
+    assert_eq!(phone.typed.lock().unwrap().len(), 2);
+
+    // Turning automatic unlock off takes this with it.
+    let off = json!({"enabled": false}).to_string();
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, off).await.0, 200);
+    assert!(!app.registry.list()[0].complete_prompts);
+    assert!(!app.shared.snapshot().devices[0].complete_prompts);
+
+    let activity = app.device.kept.activity().list();
+    let activity = serde_json::to_string(&activity).unwrap();
+    for outcome in [
+        "prompts_off",
+        "pin_unproven",
+        "locked",
+        "ok",
+        "person_control",
+    ] {
+        let line = format!(r#""kind":"prompt","by":"ai","outcome":"{outcome}""#);
+        assert!(activity.contains(&line), "{outcome}: {activity}");
+    }
+    let logs = app.shared.logs().join("\n");
+    let status = serde_json::to_string(&app.shared.snapshot()).unwrap();
+    for text in [bodies, activity, logs, status, files(&app.dir)] {
+        assert!(!text.contains(PIN), "{text}");
+    }
+}
+
 impl App {
     fn stored_pin(&self) -> bool {
         let values = self.store.values.lock().unwrap();

@@ -15,6 +15,8 @@ mod panel;
 pub mod remote;
 mod secret_api;
 pub(crate) use secret_api::VAULT_TIMEOUT;
+mod prompt;
+mod prompt_api;
 pub mod state;
 pub mod supervisor;
 pub mod thumbs;

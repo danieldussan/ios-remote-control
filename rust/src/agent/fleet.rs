@@ -85,6 +85,7 @@ impl Fleet {
                 Some(session) => {
                     session.state.set_name(entry.name.clone());
                     session.state.set_auto_unlock(entry.auto_unlock);
+                    session.state.set_complete_prompts(entry.complete_prompts);
                     if connection(&session.entry) != connection(&entry) {
                         session.state.reconfigure.notify_one();
                     }
@@ -101,6 +102,7 @@ impl Fleet {
     fn start(&self, entry: Entry) -> Running {
         let state = self.shared.add(&entry.id, entry.name.clone());
         state.set_auto_unlock(entry.auto_unlock);
+        state.set_complete_prompts(entry.complete_prompts);
         let (stop, stopped) = watch::channel(false);
         let (finished, done) = oneshot::channel();
         let (registry, front) = (self.registry.clone(), self.front.clone());
