@@ -139,12 +139,15 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Input<T> {
         let json = headers
             .get(header::CONTENT_TYPE)
             .is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
-        if !json && headers.contains_key(header::ORIGIN) {
-            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-        }
+        let refused = !json && headers.contains_key(header::ORIGIN);
+        // Read even when refused: answering over an unread body makes Windows abort the
+        // connection before the caller gets the status.
         let body = Bytes::from_request(request, state)
             .await
             .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+        if refused {
+            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
         serde_json::from_slice(&body)
             .map(Input)
             .map_err(|_| StatusCode::BAD_REQUEST)
