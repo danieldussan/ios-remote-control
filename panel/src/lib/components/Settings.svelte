@@ -14,7 +14,10 @@
 
   const devices = $derived(agent.snap.devices ?? []);
   const id = $derived(chosen.device?.id);
-  const name = $derived(hasList(devices) && chosen.device ? deviceName(chosen.device, devices, t(lang, 'iphone_new')) : undefined);
+  // Named even when it is the only one: the choice below is this iPhone's, not the cabled one's.
+  const name = $derived(
+    !chosen.device ? undefined : hasList(devices) ? deviceName(chosen.device, devices, t(lang, 'iphone_new')) : (chosen.device.name ?? undefined)
+  );
 
   let dialog: HTMLDialogElement;
   $effect(() => dialog.showModal());

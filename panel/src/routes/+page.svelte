@@ -7,6 +7,7 @@
   import BypassNotice from '$lib/components/BypassNotice.svelte';
   import DeviceList from '$lib/components/DeviceList.svelte';
   import ErrorNote from '$lib/components/ErrorNote.svelte';
+  import FoundPrompt from '$lib/components/FoundPrompt.svelte';
   import Header from '$lib/components/Header.svelte';
   import Login from '$lib/components/Login.svelte';
   import SecretRequest from '$lib/components/SecretRequest.svelte';
@@ -119,6 +120,8 @@
         {/key}
       {:else}
         <StatusCard {lang} {view} {id} phase={device?.phase} tip={!!view.steps || device?.stage === 'devmode'} {control} />
+        <!-- An unassigned entry takes the cabled iPhone by itself. -->
+        {#if agent.online && device?.name}<FoundPrompt {lang} />{/if}
       {/if}
     </main>
   </div>

@@ -12,7 +12,7 @@
 - [x] 03b viewer page and docs
 - [x] Merge, QA with `serve --replay FILE --devices 3` (wide, 390 px, light, dark)
 - [x] Blind review (lenses in `plan.md`)
-- [ ] Live check (below)
+- [x] Live check (below); not covered: panel from a phone, reboot of one iPhone
 - [ ] Version 2.0.0 (`rust/`, `panel/`, `desktop/src-tauri/`), release notes: update a standalone MCP
 
 ## Live check: 2 iPhones, owner present and OK given first
@@ -32,3 +32,4 @@
 - Live check, secret on B while viewing A: approval worked, but iOS asked permission to paste, the prompt closed by itself, nothing was pasted and the agent still answered ok. Also in 1.x: a secret that is not all digits goes through the pasteboard (`paste_secret`), cleared after 500 ms. `type_text` pastes too. Candidate fix: type key by key (needs the iPhone's keyboard layout and a live test); at least do not report success as certain.
 - Keyboard probe on B (system es-CO, latinoamerican layout), usage plain/shift: 1e-27 shift = ! " # $ % & / ( ) =; 2d ' ?; 2e ¿ ¡; 2f dead ´ ¨; 30 + *; 31 } ]; 33 ñ Ñ; 34 { [; 35 | °; 36 , ;; 37 . :; 38 - _; 64 | °. @ \ < > not probed (Option layer). In a normal text field iOS capitalizes the first letter and autocorrects typed keys (paste does not); password fields are expected not to. The iPhone does not expose its keyboard layout (A reports en-CO, B es-CO): symbols need a per-iPhone setting or stay pasted.
 - Owner chose to keep it (option A). Hint for a later symbol table: the hardware layout follows the system language, though it can be changed by hand.
+- Fixed findings (a) and (b): prompt to add the cabled iPhone on the status screen; the connection heading names a single iPhone. (c) did not repeat.

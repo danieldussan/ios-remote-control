@@ -257,6 +257,7 @@ export const T = {
     en: 'No new iPhones on the cable. Plug one in, unlock it and search again.',
     pt: 'Não há iPhones novos no cabo. Conecte um, desbloqueie e busque de novo.'
   },
+  found_prompt: { es: 'Hay un iPhone sin añadir conectado por cable.', en: 'An iPhone that is not added is plugged in.', pt: 'Há um iPhone não adicionado no cabo.' },
   search_again: { es: 'Buscar de nuevo', en: 'Search again', pt: 'Buscar de novo' },
   searching: { es: 'Buscando…', en: 'Searching…', pt: 'Buscando…' },
   limit_reached: {
