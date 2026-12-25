@@ -1,5 +1,5 @@
 // The live picture: reads the stream, decodes it and draws it.
-import { fit } from "./fit.js";
+import { fit, screenSize } from "./fit.js";
 import { sleep } from "./remote.js";
 import { $, setState, showFps, state } from "./ui.js";
 
@@ -16,6 +16,7 @@ class Stop extends Error {
 let lastFrame = 0;
 let frames = 0;
 let screen = null;
+let measuring = null; // the signal of the stream already measured
 
 let paused = false;
 let current = null; // the AbortController of the stream being played
@@ -38,17 +39,13 @@ export function resume() {
   wake();
 }
 
-// Only a screenshot tells the real screen size. Until it arrives the whole frame is drawn.
-async function measure() {
-  try {
-    const response = await fetch("screenshot");
-    if (!response.ok) return;
-    const image = await createImageBitmap(await response.blob());
-    screen = [image.width, image.height];
-    image.close();
-  } catch {
-    // The picture works without it, padding included.
-  }
+// Until it is known the whole frame is drawn. One at a time, cancelled with its stream.
+async function measure(signal) {
+  if (measuring === signal) return;
+  measuring = signal;
+  // `fetch` refuses to be called detached from the window on some engines.
+  const size = await screenSize((path, options) => fetch(path, options), signal);
+  screen = size ?? screen;
 }
 
 async function codec(signal) {
@@ -92,7 +89,7 @@ async function createDecoder(abort, h264) {
   const decoder = new VideoDecoder({ output: draw, error: () => abort.abort() });
   decoder.configure(config);
   // Again on every stream: the next one may come from another iPhone.
-  measure();
+  measure(abort.signal);
   return decoder;
 }
 

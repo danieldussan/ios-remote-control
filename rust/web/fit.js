@@ -14,3 +14,22 @@ export function fit(frame, screen, shownWidth, dpr) {
   const target = Math.min(width, Math.round(shownWidth * dpr)) || width;
   return { source: [width, height], target: [target, Math.round((target * height) / width)] };
 }
+
+// The real screen size, or null. The agent knows it after any capture; the small still
+// picture is asked only before that, never the full screenshot: megabytes on a slow link.
+export async function screenSize(get, signal, decode = createImageBitmap) {
+  try {
+    const info = await get("info", { signal });
+    const known = info.ok && (await info.json()).screen;
+    if (known) return known;
+    const response = await get("still", { signal });
+    if (!response.ok) return null;
+    const image = await decode(await response.blob());
+    const size = [image.width, image.height];
+    image.close();
+    return size;
+  } catch {
+    // The picture works without it, padding included.
+    return null;
+  }
+}
