@@ -14,6 +14,9 @@ export function sentence(entry, text) {
   if (BY_ACTOR.includes(kind)) return fill(`log_${kind}_${by === "ai" ? "ai" : "person"}`, app);
   if (SIMPLE.includes(kind)) return text(`log_${kind}`);
   if (kind === "secret") return fill(outcome === "ok" ? "log_secret_ok" : "log_secret_failed", name);
+  if (kind === "prompt") {
+    return text(outcome === "ok" ? `log_prompt_ok_${by === "ai" ? "ai" : "person"}` : "log_prompt_failed");
+  }
   if (kind === "connected") {
     const known = ["usb", "network", "replay"].includes(link);
     return fill("log_connected", known ? text(`link_${link}`) : "—");

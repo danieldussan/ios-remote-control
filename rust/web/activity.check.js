@@ -18,6 +18,9 @@ assert.equal(es({ kind: "secret", name: "PIN", outcome: "ai_busy" }), "Secreto P
 assert.equal(es({ kind: "unlocked", by: "ai" }), "Se desbloqueó solo");
 assert.equal(es({ kind: "unlocked", by: "person" }), "Lo desbloqueaste");
 assert.equal(es({ kind: "unlock_failed", by: "ai" }), "No se pudo desbloquear");
+assert.equal(es({ kind: "prompt", by: "ai", outcome: "ok" }), "La IA confirmó con el PIN");
+assert.equal(es({ kind: "prompt", by: "person", outcome: "ok" }), "Confirmaste con el PIN");
+assert.equal(es({ kind: "prompt", by: "ai", outcome: "prompts_off" }), "No se escribió el PIN o no funcionó en una confirmación");
 assert.equal(es({ kind: "connected", link: "usb" }), "Conectado por USB");
 assert.equal(es({ kind: "disconnected" }), "Se perdió la conexión");
 assert.equal(es({ kind: "something_new" }), null);

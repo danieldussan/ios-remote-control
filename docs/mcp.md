@@ -86,6 +86,7 @@ Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada
 | `move_to_folder` | Mete varias apps en una carpeta (la crea si no existe) sin arrastrar; guarda copia en `~/.config/ares-connect/`, con el `id` del iPhone en el nombre (`home-layout-backup-<id>.plist`) |
 | `list_secrets` | Nombres de tus secretos guardados (nunca los valores) |
 | `type_secret` | Pide escribir un secreto por su nombre en el campo seleccionado del iPhone |
+| `complete_passcode` | Escribe el PIN guardado en una [confirmación con el código dentro de una app](#confirmar-con-el-pin-dentro-de-las-apps), sin mostrárselo a la IA |
 
 ### Varios iPhone
 
@@ -137,6 +138,23 @@ Se activa por iPhone en la app (**Ajustes → Este iPhone** o **Secretos**) guar
 El PIN se escribe una sola vez por bloqueo. Si no abre, hay que desbloquear a mano o cambiar el PIN. Tras reiniciar el iPhone, el primer desbloqueo es a mano. No se ha probado en iPhone con botón de inicio.
 
 En iPad solo se ofrece en los que tienen botón de inicio y Touch ID: en vez de deslizar, toca "Usar código". La secuencia completa todavía no se ha probado en un iPad real.
+
+## Confirmar con el PIN dentro de las apps
+
+Algunas acciones, como vincular un dispositivo en WhatsApp, piden Face ID o el código del iPhone. Con `complete_passcode` la IA pide que se escriba el PIN guardado, sin verlo. Viene desactivado: se activa por iPhone en **Ajustes → Este iPhone**, solo en el computador donde está la app, y requiere el desbloqueo automático. Solo en iPhone con Face ID.
+
+- Antes, el PIN guardado debe haber abierto ese iPhone al menos una vez con el desbloqueo automático. Después de guardar un PIN, bloquea el iPhone y deja que la app lo desbloquee.
+- Se escribe una sola vez por petición. La app no puede saber si la confirmación lo aceptó: la IA lo comprueba con una captura.
+- Cada petición queda en el registro de actividad, también las rechazadas.
+
+**Qué no protege:**
+
+- **No se comprueba que el diálogo sea de iOS.** Una app que lo imite recibiría el PIN.
+- El PIN se escribe en lo que tenga el foco. Si la IA lo pide sin ningún diálogo y con un campo de texto seleccionado, el PIN queda escrito ahí y la IA podría verlo en una captura.
+- La IA puede aprobar cualquier cosa que una app pida de verdad.
+- Si cambias el código del iPhone sin guardar el nuevo, cada petición escribe el anterior y cuenta como un intento fallido en iOS.
+
+No se ha probado todavía en un iPhone real.
 
 La última imagen de cada iPhone y el registro de actividad quedan en memoria; el registro solo se guarda en disco si activas **Ajustes → Aplicación → Guardar el registro en este equipo**.
 
