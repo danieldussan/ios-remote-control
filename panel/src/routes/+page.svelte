@@ -10,6 +10,7 @@
   import Shell from '$lib/components/Shell.svelte';
   import TypeSecret from '$lib/components/TypeSecret.svelte';
   import Toast from '$lib/components/ui/Toast.svelte';
+  import { startDecoder } from '$lib/decoder';
   import { deviceName, hasList } from '$lib/devices';
   import { detectLang, t, type Lang } from '$lib/i18n';
   import { startView, viewFromHash } from '$lib/nav';
@@ -47,9 +48,19 @@
   // Until then the status card says what is going on.
   const shown = $derived(s.devices ? (nav.view ?? startView(devices.length)) : (nav.view ?? 'control'));
 
+  // The agent takes pictures to decode only from the app on its own computer.
+  let decoder: ReturnType<typeof startDecoder> | undefined;
+  $effect(() => {
+    if (agent.online) decoder?.retry();
+  });
+
   onMount(() => {
     agent.start();
-    return () => agent.stop();
+    if (agent.isLocal) decoder = startDecoder();
+    return () => {
+      agent.stop();
+      decoder?.stop();
+    };
   });
 </script>
 
