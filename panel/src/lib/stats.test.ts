@@ -12,7 +12,7 @@ const stats = (over: { link?: Partial<Stats['link']>; video?: Partial<Stats['vid
   step: 5,
   points: [null, point(5000, 10000, 1000)],
   link: { route: 'network', path: null, latency_ms: 18, connected_at: NOW - 48_000, last_contact: NOW - 1000, ...over.link },
-  video: { state: 'live', fps: 58, codec: 'hevc', screen: [1170, 2532], level: 'normal', auto: false, ...over.video },
+  video: { state: 'live', fps: 58, codec: 'hevc', screen: [1170, 2532], level: 'normal', auto: false, lag_ms: null, ...over.video },
   captures: { typical_ms: 300, typical_bytes: 184_320, failed: 0, total: 4, ...over.captures },
   inputs: { lost: 0 },
   events: over.events ?? []
@@ -71,9 +71,17 @@ test('unknown values are a dash, never a zero', () => {
   deepEqual(rates([null], 5), { video: null, captures: null, rest: null });
 });
 
-test('the level in use is a row', () => {
-  const quality = facts('es', stats({ video: { level: 'light' } })).video.find((r) => r.label === 'Calidad del video');
-  equal(quality?.value, 'Ligera');
+test('the level in use and who chose it are a row', () => {
+  const quality = (video: Partial<Stats['video']>) => facts('es', stats({ video })).video.find((r) => r.label === 'Calidad del video')?.value;
+  equal(quality({ level: 'light' }), 'Ligera');
+  equal(quality({ level: 'light', auto: true }), 'Automática · Ligera');
+});
+
+test('the lag of the video is a dash when unknown and warns from a second', () => {
+  const lag = (lag_ms: number | null) => facts('es', stats({ video: { lag_ms } })).video.find((r) => r.label === 'Retraso del video');
+  deepEqual(lag(null), { label: 'Retraso del video', value: '—' });
+  deepEqual(lag(999), { label: 'Retraso del video', value: '999 ms' });
+  deepEqual(lag(1000), { label: 'Retraso del video', value: '1 s', tone: 'warn' });
 });
 
 test('the path is a row only when known', () => {

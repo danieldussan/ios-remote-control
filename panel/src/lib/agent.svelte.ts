@@ -74,7 +74,7 @@ export type Stats = {
     connected_at: number | null;
     last_contact: number | null;
   };
-  video: { state: 'live' | 'idle' | 'off'; fps: number; codec: 'hevc' | 'h264' | null; screen: [number, number] | null; level: 'normal' | 'light'; auto: boolean };
+  video: { state: 'live' | 'idle' | 'off'; fps: number; codec: 'hevc' | 'h264' | null; screen: [number, number] | null; level: 'normal' | 'light'; auto: boolean; lag_ms: number | null };
   captures: { typical_ms: number | null; typical_bytes: number | null; failed: number; total: number };
   inputs: { lost: number };
   events: StatsEvent[];

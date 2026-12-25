@@ -65,6 +65,8 @@ export const stats = {
   stats_screen: { es: 'Pantalla', en: 'Screen', pt: 'Tela' },
   stats_codec: { es: 'Códec', en: 'Codec', pt: 'Codec' },
   stats_quality: { es: 'Calidad del video', en: 'Video quality', pt: 'Qualidade do vídeo' },
+  stats_lag: { es: 'Retraso del video', en: 'Video lag', pt: 'Atraso do vídeo' },
+  stats_level_auto: { es: 'Automática', en: 'Automatic', pt: 'Automática' },
   stats_level_normal: { es: 'Normal', en: 'Normal', pt: 'Normal' },
   stats_level_light: { es: 'Ligera', en: 'Light', pt: 'Leve' },
   stats_typical: { es: 'Captura, tiempo típico', en: 'Screenshot, typical time', pt: 'Captura, tempo típico' },

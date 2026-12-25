@@ -308,6 +308,11 @@ canvas {
   gap: 4px;
 }
 
+/* The words stay beside the dot, however many lines. */
+#quality button > * {
+  grid-column: 2;
+}
+
 /* The dot fills as well as the color changing. */
 #quality button {
   display: grid;

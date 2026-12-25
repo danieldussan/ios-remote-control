@@ -16,7 +16,10 @@ export const blocks = (kind) => ["paused", "locked", "unlock_failed"].includes(k
 
 // ---- the video level ----
 
-export const LEVELS = ["normal", "light"];
+export const LEVELS = ["auto", "normal", "light"];
+
+/** The choice an `info` shows: the level, unless the agent is choosing it. */
+export const markOf = ({ auto, level }) => (auto ? "auto" : level);
 
 /** What a page sends when it opens: its stored level, else the old light mode, else nothing. */
 export function storedLevel(stored, oldLight) {

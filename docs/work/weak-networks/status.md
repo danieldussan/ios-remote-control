@@ -15,7 +15,7 @@
 - [x] **L3** live, owner present: what each level does and whether lag shows
 - [x] 13 page and panel: choosing the level
 - [x] 14 agent: automatic level
-- [ ] 15 page and panel: automatic
+- [x] 15 page and panel: automatic
 - [ ] 16 agent: one fresh key picture (may go before L3)
 - [ ] 17 agent: light captures and the decoder's socket
 - [ ] 18 panel: decode for the agent

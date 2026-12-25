@@ -3,7 +3,7 @@ import { setupActivity } from "./activity.js";
 import { lang, t } from "./i18n.js";
 import { releaseKeys, switchKeyboard } from "./input.js";
 import { request, send, sleep } from "./remote.js";
-import { marker, storedLevel } from "./states.js";
+import { markOf, marker, storedLevel } from "./states.js";
 import { nextTab } from "./tabs.js";
 import { $, busy, done, failed, seeScreen, showAiBusy, showInfo, state } from "./ui.js";
 import { pause, resume } from "./video.js";
@@ -135,7 +135,8 @@ async function askInfo() {
   if (!response) return;
   const info = await response.json();
   showInfo(info);
-  showLevel(current(info.level));
+  const fresh = current(info);
+  if (fresh) showLevel(markOf(fresh), fresh.level);
   showAiBusy(info.busy === "ai");
 }
 
@@ -181,15 +182,22 @@ let changing = Promise.resolve();
 
 const radios = () => [...document.querySelectorAll("#quality [role=radio]")];
 
-/** Marks the level in use. What is unknown leaves the mark as it was. */
-function showLevel(level) {
+// What the last `info` said is in use.
+let inUse = null;
+
+/** Marks the choice. What is unknown leaves the mark as it was. */
+function showLevel(choice, level = inUse) {
   const all = radios();
-  const chosen = all.find((radio) => radio.dataset.level === level);
+  const chosen = all.find((radio) => radio.dataset.level === choice);
   if (!chosen) return;
   for (const radio of all) {
     radio.setAttribute("aria-checked", String(radio === chosen));
     radio.tabIndex = radio === chosen ? 0 : -1;
   }
+  inUse = level;
+  // Its line stays when empty, so nothing moves. Not a live region: it changes by itself.
+  const now = choice === "auto" && level;
+  $("#level-now").textContent = now ? `${t("level_now")}: ${t(`level_${level}`)}` : "\u00a0";
 }
 
 function setupQuality() {
@@ -204,7 +212,7 @@ function setupQuality() {
       radio?.removeAttribute("aria-busy");
       if (!sent) return failed(t("mode_failed"));
       localStorage.setItem(key, level);
-      showLevel(level);
+      showLevel(level, level === "auto" ? inUse : level);
     });
   };
   const group = $("#quality");

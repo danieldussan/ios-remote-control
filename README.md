@@ -10,7 +10,7 @@
 
 ## Qué es
 
-Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor [MCP](docs/mcp.md) para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada. Con la app abierta, las capturas del MCP son ligeras y funcionan en redes lentas; sin ella, o con `--full-screenshots`, son las originales del iPhone, de varios MB. En redes lentas, **Calidad del video** deja elegir Normal o Ligera para cada iPhone.
+Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor [MCP](docs/mcp.md) para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada. Con la app abierta, las capturas del MCP son ligeras y funcionan en redes lentas; sin ella, o con `--full-screenshots`, son las originales del iPhone, de varios MB. **Calidad del video** se ajusta sola en redes lentas (**Automática**); elegir Normal o Ligera para un iPhone lo desactiva.
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 

@@ -130,7 +130,12 @@
             <div class="quality">
               <b id="quality-title" data-i18n="quality_title">Calidad del video</b>
               <div id="quality" role="radiogroup" aria-labelledby="quality-title">
-                <button type="button" role="radio" aria-checked="false" data-level="normal">
+                <button type="button" role="radio" aria-checked="false" data-level="auto">
+                  <b data-i18n="level_auto">Automática</b>
+                  <small data-i18n="level_auto_hint">Baja si la imagen se atrasa</small>
+                  <small id="level-now">&nbsp;</small>
+                </button>
+                <button type="button" role="radio" aria-checked="false" data-level="normal" tabindex="-1">
                   <b data-i18n="level_normal">Normal</b>
                   <small data-i18n="level_normal_hint">La mejor imagen</small>
                 </button>

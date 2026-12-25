@@ -6,6 +6,7 @@ export const CHART = { width: 600, height: 190 };
 const RECENT_MS = 10 * 60_000;
 const SLOW_MS = 1000;
 const SLOW_CAPTURE_MS = 3000;
+const SLOW_VIDEO_MS = 1000;
 const DASH = '—';
 
 export type Tone = 'warn' | 'err';
@@ -157,7 +158,8 @@ export function facts(lang: Lang, stats: Stats, model?: string): { connection: F
       fact('stats_fps', off ? null : `${video.fps} fps`),
       fact('stats_screen', video.screen && `${video.screen[0]} × ${video.screen[1]}`),
       fact('stats_codec', video.codec && { hevc: 'HEVC', h264: 'H.264' }[video.codec]),
-      fact('stats_quality', t(lang, `stats_level_${video.level}`))
+      fact('stats_quality', [...(video.auto ? [t(lang, 'stats_level_auto')] : []), t(lang, `stats_level_${video.level}`)].join(' · ')),
+      fact('stats_lag', video.lag_ms === null ? null : millis(lang, video.lag_ms), (video.lag_ms ?? 0) >= SLOW_VIDEO_MS ? 'warn' : undefined)
     ],
     orders: [
       fact('stats_typical', captures.typical_ms === null ? null : millis(lang, captures.typical_ms), (captures.typical_ms ?? 0) >= SLOW_CAPTURE_MS ? 'warn' : undefined),
