@@ -30,3 +30,9 @@
 
 ## Log
 - 2026-12-24: plan written. No code and no iPhone touched.
+
+## Live check log, 2026-12-24
+- Item 3 (B): locked, AI asked to open Calculator: unlocked and opened. A first try typed 3 of 4 digits (owner had brought another iPhone close); the retry with a fresh app passed. Watch for dropped digits.
+- Item 4 (B): tap asked while locked: unlocked, tap not made, AI told to look again. Passed.
+- After a lock, the status took 16 s to 50 s to say locked.
+- iPad: PIN typing not tried; owner: "Lo del ipad no importa dejalo asi, es practicamente lo mismo".
