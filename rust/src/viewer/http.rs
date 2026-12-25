@@ -682,7 +682,6 @@ mod tests {
         let app = app(mpsc::channel(1).0);
         let (_, body) = text_of(info(app.clone()).await).await;
         assert!(!body.contains("screen"), "{body}");
-        assert!(body.contains(r#""data_saver":false"#), "{body}");
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbImage::new(3, 7)
             .write_to(&mut png, image::ImageFormat::Png)

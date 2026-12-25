@@ -210,7 +210,7 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 18] = [
+const GATED: [(&str, &str); 17] = [
     ("POST", "/api/secret/type"),
     ("POST", "/api/devices/a1b2c3d4/activate"),
     ("POST", "/api/devices/a1b2c3d4/restart"),
@@ -228,7 +228,6 @@ const GATED: [(&str, &str); 18] = [
     ("POST", "/api/devices/a1b2c3d4/unlock"),
     ("PUT", "/api/devices/a1b2c3d4/unlock"),
     ("GET", "/api/devices/a1b2c3d4/stats?minutes=5"),
-    ("PUT", "/api/devices/a1b2c3d4/data-saver"),
 ];
 
 #[tokio::test]
@@ -1674,36 +1673,4 @@ async fn the_statistics_carry_no_name_address_or_secret() {
     for private in ["private", "Private", "0000-A", "739182"] {
         assert!(!text.contains(private), "{private}: {text}");
     }
-}
-
-#[tokio::test]
-async fn data_saving_is_saved_and_said_also_through_remote_access() {
-    let app = app().await;
-    active(&app);
-    let path = "/api/devices/a1b2c3d4/data-saver";
-    let remote = [("Host", "pc.tail.ts.net:8444")];
-    for on in [true, false] {
-        let body = json!({ "enabled": on }).to_string();
-        let (status, text) = app.send("PUT", path, &remote, true, body).await;
-        assert_eq!((status, text.as_str()), (200, r#"{"ok":true}"#));
-        assert_eq!(app.registry.list()[0].data_saver, on);
-        assert_eq!(app.device.kept.reported().data_saver, on);
-        let (_, status) = app.call("GET", "/api/status", &[], true).await;
-        assert_eq!(status["devices"][0]["data_saver"], on);
-    }
-    for body in [json!({}), json!({"enabled": "yes"})] {
-        let answer = json_call(&app, "PUT", path, body).await;
-        assert_eq!(failed(answer), said(400, "bad_body"));
-    }
-    let other = "/api/devices/00000000/data-saver";
-    let answer = json_call(&app, "PUT", other, json!({"enabled": true})).await;
-    assert_eq!(failed(answer), said(404, "unknown_device"));
-
-    // A file where the folder was: nothing can be written.
-    std::fs::remove_dir_all(&app.dir).unwrap();
-    std::fs::write(&app.dir, "").unwrap();
-    let answer = json_call(&app, "PUT", path, json!({"enabled": true})).await;
-    assert_eq!(failed(answer), said(500, "write"));
-    assert!(!app.device.kept.reported().data_saver);
-    std::fs::remove_file(&app.dir).unwrap();
 }

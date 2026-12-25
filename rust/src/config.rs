@@ -44,8 +44,6 @@ pub struct Entry {
     pub auto_unlock: bool,
     /// Type that PIN in the passcode prompts of apps too. Never without `auto_unlock`.
     pub complete_prompts: bool,
-    /// Take no picture of it unless a person asks. Not the viewer's light mode.
-    pub data_saver: bool,
 }
 
 impl Default for Entry {
@@ -59,7 +57,6 @@ impl Default for Entry {
             port: DEFAULT_PORT,
             auto_unlock: false,
             complete_prompts: false,
-            data_saver: false,
         }
     }
 }
@@ -295,14 +292,5 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn data_saving_is_off_unless_saved() {
-        let (mut config, _) = Config::parse(br#"{"devices":[{"id":"a1b2c3d4"}]}"#).unwrap();
-        assert!(!config.first().data_saver);
-        config.devices[0].data_saver = true;
-        let (again, _) = Config::parse(&serde_json::to_vec(&config).unwrap()).unwrap();
-        assert!(again.first().data_saver);
     }
 }

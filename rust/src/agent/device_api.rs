@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -274,22 +273,6 @@ pub async fn pair(State(api): Ctx, Path(id): Path<String>, Json(asked): Json<Pai
                     .set_connection(&claimed.id, claimed.mode, host, port)
             }),
     )
-}
-
-pub async fn set_data_saver(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {
-    let enabled = serde_json::from_slice::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|body| body.get("enabled")?.as_bool());
-    let Some(enabled) = enabled else {
-        return refused(StatusCode::BAD_REQUEST, "bad_body", "petición no válida");
-    };
-    if let Err(e) = api.registry.set_data_saver(&id, enabled) {
-        return registry_error(e);
-    }
-    if let Some(device) = api.shared.device(&id) {
-        device.set_data_saver(enabled);
-    }
-    ok()
 }
 
 /// Tells the session of a registered iPhone.

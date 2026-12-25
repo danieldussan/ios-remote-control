@@ -145,7 +145,6 @@ pub struct Card {
     pub auto_unlock: bool,
     pub complete_prompts: bool,
     pub unlock_failed: bool,
-    pub data_saver: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_activity: Option<u64>,
 }
@@ -349,11 +348,6 @@ impl DeviceState {
         self.change(|card| std::mem::replace(&mut card.complete_prompts, on) != on);
     }
 
-    pub fn set_data_saver(&self, on: bool) {
-        self.kept.report(|reported| reported.data_saver = on);
-        self.change(|card| std::mem::replace(&mut card.data_saver, on) != on);
-    }
-
     pub fn set_unlock_failed(&self, failed: bool) {
         self.kept.report(|reported| reported.unlock_failed = failed);
         self.change(|card| std::mem::replace(&mut card.unlock_failed, failed) != failed);
@@ -503,7 +497,6 @@ impl Shared {
                 auto_unlock: false,
                 complete_prompts: false,
                 unlock_failed: false,
-                data_saver: false,
                 last_activity: None,
             }),
             typist: Mutex::default(),
@@ -776,7 +769,6 @@ mod golden {
         first.set_auto_unlock(true);
         first.set_complete_prompts(true);
         first.set_unlock_failed(false);
-        first.set_data_saver(true);
         first.set_last_activity(Some(1_766_600_000_000));
         second.publish(Snapshot {
             state: Some("no_device"),

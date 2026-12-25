@@ -86,7 +86,6 @@ impl Fleet {
                     session.state.set_name(entry.name.clone());
                     session.state.set_auto_unlock(entry.auto_unlock);
                     session.state.set_complete_prompts(entry.complete_prompts);
-                    session.state.set_data_saver(entry.data_saver);
                     if connection(&session.entry) != connection(&entry) {
                         session.state.reconfigure.notify_one();
                     }
@@ -104,7 +103,6 @@ impl Fleet {
         let state = self.shared.add(&entry.id, entry.name.clone());
         state.set_auto_unlock(entry.auto_unlock);
         state.set_complete_prompts(entry.complete_prompts);
-        state.set_data_saver(entry.data_saver);
         let (stop, stopped) = watch::channel(false);
         let (finished, done) = oneshot::channel();
         let (registry, front) = (self.registry.clone(), self.front.clone());
@@ -187,16 +185,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn data_saving_does_not_reconnect() {
-        let off = Entry::default();
-        let on = Entry {
-            data_saver: true,
-            ..off.clone()
-        };
-        assert!(connection(&off) == connection(&on));
-    }
-
     #[tokio::test]
     async fn ten_start_one_is_removed_and_the_rest_stop_together() {
         let shared = Arc::new(Shared::new());
@@ -224,8 +212,6 @@ mod tests {
 
             // The third recording stands for an iPad with a home button.
             let third = shared.device(&registry.list()[2].id).unwrap();
-            registry.set_data_saver(&third.id(), true).unwrap();
-            until("data saving", || third.kept.reported().data_saver).await;
             let pad = third.kept.reported().vitals;
             assert_eq!(pad.model.as_deref(), Some("iPad12,1"));
             assert_eq!(pad.unlock_supported, Some(true));
