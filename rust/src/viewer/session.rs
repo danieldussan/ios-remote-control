@@ -498,12 +498,35 @@ impl Held {
 }
 
 /// Runs `work` while discarding input, so nothing queued during an outage is replayed.
+/// Each press thrown away counts as lost: not the other points of a drag, nor letting go.
+/// `held` was counted when it failed to send.
 pub async fn discarding<T>(
     commands: &mut mpsc::Receiver<Request>,
+    stats: &Stats,
+    held: &Held,
     work: impl Future<Output = T>,
 ) -> T {
+    let mut contact = held.contact.is_some();
+    let mut keys = usize::from(held.keys);
     let discard = async {
-        while commands.recv().await.is_some() {}
+        while let Some(Request { command, .. }) = commands.recv().await {
+            let pressed = match &command {
+                Command::Touch { contact: down, .. } => {
+                    !std::mem::replace(&mut contact, *down) && *down
+                }
+                Command::Keys(usages) => {
+                    std::mem::replace(&mut keys, usages.len()) == 0 && keys > 0
+                }
+                Command::Restart => false,
+                Command::Tap { .. }
+                | Command::Button(_)
+                | Command::Paste(_)
+                | Command::Secret(_) => true,
+            };
+            if pressed {
+                stats.input_lost(now_ms());
+            }
+        }
         pending::<()>().await
     };
     tokio::select! {
@@ -1177,8 +1200,48 @@ mod tests {
         let (done, answer) = oneshot::channel();
         let command = Command::Tap { x: 0, y: 0 };
         assert!(commands.send(Request { command, done }).await.is_ok());
-        discarding(&mut queue, tokio::time::sleep(Duration::from_millis(10))).await;
+        let (stats, held) = (Stats::default(), Held::default());
+        let wait = tokio::time::sleep(Duration::from_millis(10));
+        discarding(&mut queue, &stats, &held, wait).await;
         assert!(answer.await.is_err());
         assert!(queue.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn every_press_thrown_away_is_counted_once() {
+        let touch = |contact, x| Command::Touch { contact, x, y: 0 };
+        let lost = async |held: Held, sent: Vec<Command>| {
+            let (commands, mut queue) = mpsc::channel(32);
+            for command in sent {
+                let done = oneshot::channel().0;
+                assert!(commands.send(Request { command, done }).await.is_ok());
+            }
+            let stats = Stats::default();
+            discarding(&mut queue, &stats, &held, async {}).await;
+            stats.report(5, 0).inputs.lost
+        };
+        let presses = vec![
+            Command::Tap { x: 0, y: 0 },
+            // A drag is one press, however many points it has.
+            touch(true, 1),
+            touch(true, 2),
+            touch(true, 3),
+            touch(false, 3),
+            // And so is a key with its modifier, let go one at a time.
+            Command::Keys(vec![0xe3]),
+            Command::Keys(vec![0xe3, 0x19]),
+            Command::Keys(vec![0xe3]),
+            Command::Keys(Vec::new()),
+            Command::Button("home"),
+            Command::Paste("a".into()),
+            Command::Restart,
+        ];
+        assert_eq!(lost(Held::default(), presses).await, 5);
+        // What was down when the link dropped is already counted.
+        let down = Held {
+            contact: Some((1, 0)),
+            ..Held::default()
+        };
+        assert_eq!(lost(down, vec![touch(true, 2), touch(false, 2)]).await, 0);
     }
 }

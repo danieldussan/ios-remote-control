@@ -368,6 +368,8 @@ impl<B: Backend> Supervisor<B> {
                     None => {
                         let connect = session::discarding(
                             &mut viewer.commands,
+                            self.state.kept.stats(),
+                            held,
                             Device::connect(target, &meter),
                         );
                         // Told to stop while reconnecting: the viewer must still be closed.
@@ -415,6 +417,11 @@ impl<B: Backend> Supervisor<B> {
             () = pictures => Err(anyhow!("unreachable")),
             () = side::run(target, asks, &self.state.kept, |vitals| self.state.set_vitals(vitals)) => Err(anyhow!("unreachable")),
         };
+        // A link that drops too soon ends the viewer with its queue: that is lost too.
+        if ended.is_err() {
+            let stats = self.state.kept.stats();
+            session::discarding(&mut viewer.commands, stats, held, async {}).await;
+        }
         viewer.close();
         self.state.set_typist(None);
         self.state.set_asker(None);
