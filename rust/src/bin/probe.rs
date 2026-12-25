@@ -1,6 +1,6 @@
 //! Hardware probes of the spike. `stream` and `tap` cut the app's viewer.
 
-use std::{io::Write, path::PathBuf, time::Duration, time::Instant};
+use std::{cell::Cell, io::Write, path::PathBuf, time::Duration, time::Instant};
 
 use anyhow::{Context, anyhow, bail};
 use idevice::{
@@ -12,10 +12,15 @@ use idevice::{
         build_start_audio_parameters, is_rtcp,
     },
 };
-use ios_viewer::device::{Device, Rctl, Stream, Target, ddi, pairing, tunnel};
+use ios_viewer::{
+    device::{Device, Input, Rctl, Stream, Target, ddi, pairing, tunnel},
+    secret::Secret,
+    vault::{SystemStore, Vault, valid_name},
+};
 use serde::Deserialize;
 use tokio::runtime::Handle;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   --usb      the iPhone of agent.json, by cable
@@ -28,7 +33,13 @@ const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   input-idle --x N --y N --out FILE        tap with no stream, then screenshot
   input-audio --x N --y N --out FILE       CUTS THE APP VIEWER, tap with only audio open
   many --secs N [--video I] [--ping S]     one thread per iPhone; I = the one that streams
-  on-demand --x N --y N --repeat N [--out FILE]  CUTS THE APP VIEWER, stream per tap";
+  on-demand --x N --y N --repeat N [--out FILE]  CUTS THE APP VIEWER, stream per tap
+  wake --out PREFIX [--secs N]             home and swipe up, timed captures; types nothing
+  vitals --secs N [--every N]              lock state, battery, iOS; Enter prints a mark
+  captures --secs N --out PREFIX [--every N] [--baseline N] [--no-stream]
+                                           CUTS THE APP VIEWER unless --no-stream
+  unlock --secret NAME --locked-if KEY=VALUE --wait-home MS --wait-swipe MS
+                                           CUTS THE APP VIEWER, TYPES THE PIN, run it once";
 
 /// The fields of the agent's `agent.json` used here.
 #[derive(Deserialize)]
@@ -237,24 +248,282 @@ async fn tap(device: &mut Device, x: u16, y: u16, out: &str) -> anyhow::Result<(
 
 /// S1: a tap with no media stream at all.
 /// Wakes a locked iPhone and swipes up, with no stream. Types nothing.
-async fn wake(target: &Target, out: &str) -> anyhow::Result<()> {
-    let mut device = Device::connect(target).await?;
+async fn wake(target: &Target, out: &str, secs: u64) -> anyhow::Result<()> {
+    let mut device = connect(target).await?;
     let mut input = device.input().await?;
-    let mut shot = async |step: &str| -> anyhow::Result<()> {
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        std::fs::write(format!("{out}-{step}.png"), device.screenshot().await?)?;
-        Ok(())
-    };
-    shot("0").await?;
+    let span = Duration::from_secs(secs);
+    save_capture(&mut device, &format!("{out}-before"), Instant::now()).await?;
+    let start = Instant::now();
     input.button("home").await?;
-    shot("1").await?;
+    captures_for(&mut device, &format!("{out}-home"), start, span).await?;
+    let start = Instant::now();
+    swipe_up(&mut input).await?;
+    captures_for(&mut device, &format!("{out}-swipe"), start, span).await
+}
+
+async fn swipe_up(input: &mut Input) -> anyhow::Result<()> {
     for step in 0..=20u16 {
         input.touch(true, 32768, 64500 - step * 2200).await?;
-        tokio::time::sleep(std::time::Duration::from_millis(12)).await;
+        tokio::time::sleep(Duration::from_millis(12)).await;
     }
-    input.touch(false, 32768, 20500).await?;
-    shot("2").await?;
+    input.touch(false, 32768, 20500).await
+}
+
+/// Back to back captures: the first file that shows a screen gives its time.
+async fn captures_for(
+    device: &mut Device,
+    out: &str,
+    since: Instant,
+    span: Duration,
+) -> anyhow::Result<()> {
+    while since.elapsed() < span {
+        save_capture(device, out, since).await?;
+    }
     Ok(())
+}
+
+/// The file name carries when the capture was asked for and when it arrived, after `since`.
+async fn save_capture(device: &mut Device, out: &str, since: Instant) -> anyhow::Result<()> {
+    let asked = since.elapsed().as_millis();
+    let image = device.capture().await?;
+    let done = since.elapsed().as_millis();
+    let kind = if image.starts_with(b"\x89PNG") {
+        "png"
+    } else {
+        "jpg"
+    };
+    let path = format!("{out}-{asked:05}-{done:05}ms.{kind}");
+    create(&path)?.write_all(&image)?;
+    println!("{path}: {} ms, {} bytes, {kind}", done - asked, image.len());
+    Ok(())
+}
+
+/// Name and value of everything a source answered, minus whatever identifies the iPhone.
+fn fields(source: &str, value: &plist::Value) -> Vec<(String, String)> {
+    let shown = |value: &plist::Value| match value {
+        plist::Value::Boolean(v) => v.to_string(),
+        plist::Value::Integer(v) => v.to_string(),
+        plist::Value::String(v) => v.clone(),
+        other => format!("{other:?}"),
+    };
+    let Some(entries) = value.as_dictionary() else {
+        return vec![(source.to_string(), shown(value))];
+    };
+    entries
+        .iter()
+        .filter(|(key, _)| {
+            let key = key.to_ascii_lowercase();
+            !key.contains("udid") && !key.contains("identifier")
+        })
+        .map(|(key, value)| match value {
+            // Nested values are flattened, so their identifiers are dropped too.
+            plist::Value::Dictionary(_) => {
+                let inner = fields(key, value);
+                let inner: Vec<String> = inner.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                (key.clone(), format!("{{{}}}", inner.join(", ")))
+            }
+            _ => (key.clone(), shown(value)),
+        })
+        .collect()
+}
+
+/// `None` when the reading does not have the key: never taken as locked or unlocked.
+fn says_locked(reading: &[(String, String)], locked: &(String, String)) -> Option<bool> {
+    let (_, value) = reading.iter().find(|(key, _)| *key == locked.0)?;
+    Some(*value == locked.1)
+}
+
+/// Both sources, each with how long it took. Errors are printed, not fatal.
+async fn read_lock(device: &mut Device, start: Instant) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    for source in ["getlockstate", "PasswordProtected"] {
+        let asked = Instant::now();
+        let answer = tokio::time::timeout(Duration::from_secs(10), async {
+            match source {
+                "getlockstate" => device.lock_state().await,
+                _ => device.password_protected().await.map(plist::Value::from),
+            }
+        })
+        .await;
+        let shown = match answer {
+            Ok(Ok(value)) => {
+                let read = fields(source, &value);
+                let line: Vec<String> = read.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                all.extend(read);
+                line.join(", ")
+            }
+            Ok(Err(error)) => format!("FAILED: {error:#}"),
+            Err(_) => "FAILED: no answer in 10 s".into(),
+        };
+        println!(
+            "t={:.1}s {source} ({} ms): {shown}",
+            start.elapsed().as_secs_f64(),
+            asked.elapsed().as_millis()
+        );
+    }
+    all
+}
+
+async fn vitals(device: &mut Device, secs: u64, every: u64) -> anyhow::Result<()> {
+    let start = Instant::now();
+    // Enter marks the moment of a physical action, to time how long a reading takes to change.
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+            println!("t={:.1}s MARK", start.elapsed().as_secs_f64());
+        }
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    let mut tick = tokio::time::interval(Duration::from_secs(every));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = tokio::time::sleep_until(deadline) => return Ok(()),
+        }
+        read_lock(device, start).await;
+        let asked = Instant::now();
+        let battery = device.battery().await;
+        let ios = device.ios().await;
+        println!(
+            "t={:.1}s battery and iOS ({} ms): {}, {}",
+            start.elapsed().as_secs_f64(),
+            asked.elapsed().as_millis(),
+            match battery {
+                Ok((percent, charging)) => format!("percent={percent:?}, charging={charging:?}"),
+                Err(error) => format!("battery FAILED: {error:#}"),
+            },
+            match ios {
+                Ok(ios) => format!("iOS={ios}"),
+                Err(error) => format!("iOS FAILED: {error:#}"),
+            }
+        );
+    }
+}
+
+/// Step 6: one capture every `every` seconds, beside a stream whose frames are counted.
+async fn captures(
+    device: &mut Device,
+    out: &str,
+    (baseline, secs, every): (u64, u64, u64),
+    streaming: bool,
+) -> anyhow::Result<()> {
+    let frames = Cell::new(0u64);
+    // Started first: the captures borrow the device for as long as they run.
+    let stream = if streaming {
+        Some(start_stream(device).await?)
+    } else {
+        None
+    };
+    let work = async {
+        tokio::time::sleep(Duration::from_secs(if streaming { baseline } else { 0 })).await;
+        let before = frames.get();
+        let start = Instant::now();
+        let mut next = tokio::time::Instant::now();
+        loop {
+            if let Err(error) = save_capture(device, out, start).await {
+                println!("capture FAILED: {error:#}");
+            }
+            next += Duration::from_secs(every);
+            if start.elapsed() + Duration::from_secs(every) > Duration::from_secs(secs) {
+                break;
+            }
+            tokio::time::sleep_until(next).await;
+        }
+        tokio::time::sleep(Duration::from_secs(secs).saturating_sub(start.elapsed())).await;
+        anyhow::Ok((before, frames.get() - before, start.elapsed()))
+    };
+    let Some(mut stream) = stream else {
+        work.await?;
+        return Ok(());
+    };
+    let pump = async {
+        loop {
+            stream.next().await?;
+            frames.set(frames.get() + 1);
+        }
+    };
+    let result: anyhow::Result<_> = tokio::select! {
+        done = work => done,
+        failed = pump => {
+            let failed: anyhow::Result<(u64, u64, Duration)> = failed;
+            failed
+        }
+    };
+    stream.stop().await;
+    let (before, during, span) = result?;
+    println!(
+        "fps before: {:.1}, during: {:.1}",
+        before as f64 / baseline.max(1) as f64,
+        during as f64 / span.as_secs_f64().max(0.001)
+    );
+    Ok(())
+}
+
+/// The keypad takes 4 or 6 digits; anything else is some other secret and would be a wrong try.
+fn pin_keys(secret: &Secret) -> anyhow::Result<Zeroizing<Vec<(bool, u8)>>> {
+    let value = secret.expose();
+    if !matches!(value.len(), 4 | 6) || !value.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("that secret is not a PIN of 4 or 6 digits: nothing typed");
+    }
+    secret.keys().context("the PIN cannot be typed")
+}
+
+/// Step 5: wake, swipe up, and type the saved PIN, only on a fresh "locked" reading.
+async fn unlock(
+    target: &Target,
+    name: String,
+    locked: (String, String),
+    (wait_home, wait_swipe): (u64, u64),
+) -> anyhow::Result<()> {
+    // The key store blocks and may show a system prompt.
+    let secret = tokio::task::spawn_blocking(move || {
+        Vault::new(Box::new(SystemStore::default()), PathBuf::new()).get(&name)
+    })
+    .await?
+    .map_err(|_| anyhow!("the key store cannot be read"))?
+    .context("no secret with that name")?;
+    let keys = pin_keys(&secret)?;
+
+    let mut device = connect(target).await?;
+    let start = Instant::now();
+    if says_locked(&read_lock(&mut device, start).await, &locked) != Some(true) {
+        bail!("the reading does not say locked: nothing typed");
+    }
+    let mut input = device.input().await?;
+    input.button("home").await?;
+    tokio::time::sleep(Duration::from_millis(wait_home)).await;
+    swipe_up(&mut input).await?;
+    tokio::time::sleep(Duration::from_millis(wait_swipe)).await;
+    drop(input);
+
+    let mut stream = start_stream(&mut device).await?;
+    let work = async {
+        // The HID gate opens once the stream is running.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut input = device.input().await?;
+        if says_locked(&read_lock(&mut device, start).await, &locked) != Some(true) {
+            bail!("the reading no longer says locked: nothing typed");
+        }
+        let typing = Instant::now();
+        input
+            .type_keys(&keys)
+            .await
+            .map_err(|_| anyhow!("typing failed: look at the iPhone, do not run this again"))?;
+        println!("PIN typed: {} ms", typing.elapsed().as_millis());
+        let typed = Instant::now();
+        while typed.elapsed() < Duration::from_secs(10) {
+            if says_locked(&read_lock(&mut device, start).await, &locked) == Some(false) {
+                println!("unlocked after {} ms", typed.elapsed().as_millis());
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        bail!("still not unlocked after 10 s: do not run this again, look at the iPhone")
+    };
+    let result = pumping(&mut stream, work).await;
+    stream.stop().await;
+    result
 }
 
 async fn input_idle(target: &Target, x: u16, y: u16, out: &str) -> anyhow::Result<()> {
@@ -622,18 +891,21 @@ async fn main() -> anyhow::Result<()> {
         "wake",
         "many",
         "on-demand",
+        "vitals",
+        "captures",
+        "unlock",
     ];
     if !commands.contains(&command.as_str()) {
         bail!("{USAGE}");
     }
 
     // Validate every argument before touching the iPhone.
-    let out = if ["tunnel", "many", "on-demand"].contains(&command.as_str()) {
+    let out = if ["tunnel", "many", "on-demand", "vitals", "unlock"].contains(&command.as_str()) {
         String::new()
     } else {
         args.required::<String>("--out")?
     };
-    let secs = if ["stream", "many"].contains(&command.as_str()) {
+    let secs = if ["stream", "many", "vitals", "captures"].contains(&command.as_str()) {
         args.required("--secs")?
     } else {
         0
@@ -663,8 +935,28 @@ async fn main() -> anyhow::Result<()> {
     let (Some(target), true) = (targets.pop(), targets.is_empty()) else {
         bail!("{command} takes one iPhone\n{USAGE}");
     };
+    let number = |flag: &str, default: u64| match args.value(flag) {
+        Some(_) => args.required::<u64>(flag),
+        None => Ok(default),
+    };
     match command.as_str() {
-        "wake" => return wake(&target, &out).await,
+        "wake" => return wake(&target, &out, number("--secs", 4)?).await,
+        "unlock" => {
+            let name: String = args.required("--secret")?;
+            if !valid_name(&name) {
+                bail!("--secret is the name of a saved secret, never its value");
+            }
+            let locked = args
+                .value("--locked-if")
+                .and_then(|v| v.split_once('='))
+                .with_context(|| format!("--locked-if KEY=VALUE is missing\n{USAGE}"))?;
+            let locked = (locked.0.to_string(), locked.1.to_string());
+            let waits = (
+                args.required("--wait-home")?,
+                args.required("--wait-swipe")?,
+            );
+            return unlock(&target, name, locked, waits).await;
+        }
         "input-idle" => return input_idle(&target, x, y, &out).await,
         "input-audio" => return input_audio(&target, x, y, &out).await,
         "on-demand" => {
@@ -694,6 +986,15 @@ async fn main() -> anyhow::Result<()> {
             stream(&mut device, secs, &out, rctl).await?;
         }
         "tap" => tap(&mut device, x, y, &out).await?,
+        "vitals" => vitals(&mut device, secs, number("--every", 1)?.max(1)).await?,
+        "captures" => {
+            let times = (
+                number("--baseline", 60)?,
+                secs,
+                number("--every", 20)?.max(1),
+            );
+            captures(&mut device, &out, times, !args.has("--no-stream")).await?;
+        }
         _ => {}
     }
     Ok(())
@@ -740,5 +1041,51 @@ mod tests {
         assert_eq!(targets("--usb"), [usb("A")]);
         assert_eq!(targets("--network"), [network("A")]);
         assert_eq!(targets("--usb --udid B --udid C"), [usb("B"), usb("C")]);
+    }
+
+    #[test]
+    fn a_reading_never_shows_an_identifier() {
+        let value = plist::Value::Dictionary(plist::Dictionary::from_iter([
+            ("passcodeRequired", plist::Value::from(true)),
+            ("deviceIdentifier", plist::Value::from("secret-udid")),
+            ("UDID", plist::Value::from("secret-udid")),
+        ]));
+        assert_eq!(
+            fields("getlockstate", &value),
+            [("passcodeRequired".to_string(), "true".to_string())]
+        );
+        assert_eq!(
+            fields("PasswordProtected", &plist::Value::from(false)),
+            [("PasswordProtected".to_string(), "false".to_string())]
+        );
+    }
+
+    #[test]
+    fn only_the_exact_locked_reading_counts_as_locked() {
+        let locked = ("passcodeRequired".to_string(), "true".to_string());
+        let reading = |key: &str, value: &str| vec![(key.to_string(), value.to_string())];
+        assert_eq!(
+            says_locked(&reading("passcodeRequired", "true"), &locked),
+            Some(true)
+        );
+        assert_eq!(
+            says_locked(&reading("passcodeRequired", "false"), &locked),
+            Some(false)
+        );
+        assert_eq!(says_locked(&reading("other", "true"), &locked), None);
+        assert_eq!(says_locked(&[], &locked), None);
+    }
+
+    #[test]
+    fn only_a_pin_of_four_or_six_digits_is_typed() {
+        for good in ["0129", "012345"] {
+            assert_eq!(
+                pin_keys(&Secret::new(good.into())).unwrap().len(),
+                good.len()
+            );
+        }
+        for bad in ["", "123", "12345", "1234567", "12a4", "hola"] {
+            assert!(pin_keys(&Secret::new(bad.into())).is_err(), "{bad}");
+        }
     }
 }

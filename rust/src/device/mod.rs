@@ -4,6 +4,7 @@ pub mod ddi;
 mod h264;
 mod input;
 pub mod lockdown;
+mod lockstate;
 mod offer;
 pub mod pairing;
 pub mod services;
@@ -131,6 +132,14 @@ impl Device {
             .get("BatteryIsCharging")
             .and_then(plist::Value::as_boolean);
         Ok((percent, charging))
+    }
+
+    /// Unverified whether this follows the lock screen: the live spike says.
+    pub async fn password_protected(&mut self) -> anyhow::Result<bool> {
+        let value = self.value(Some("PasswordProtected"), None).await?;
+        value
+            .as_boolean()
+            .context("password protected: not a boolean")
     }
 
     /// System language. The keyboard layout in use is not exposed by the iPhone.
