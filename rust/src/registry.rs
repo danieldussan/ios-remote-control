@@ -230,6 +230,13 @@ impl Registry {
         })
     }
 
+    pub fn set_data_saver(&self, id: &str, on: bool) -> Result<(), Error> {
+        self.change(|config| {
+            entry(config, id)?.data_saver = on;
+            Ok(())
+        })
+    }
+
     pub fn set_connection(
         &self,
         id: &str,

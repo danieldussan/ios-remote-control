@@ -70,7 +70,8 @@ impl Thumbs {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The picture there is and its age, at once. Asks for a new one if it is old.
+    /// The picture there is and its age, at once. Asks for a new one if it is old,
+    /// unless the iPhone is saving data.
     pub fn get(self: &Arc<Self>, device: &Arc<DeviceState>) -> Option<(Bytes, Duration)> {
         let id = device.id();
         let mut inner = self.lock();
@@ -81,6 +82,7 @@ impl Thumbs {
             .map(|(bytes, at)| (bytes.clone(), at.elapsed()));
         let old = picture.as_ref().is_none_or(|(_, age)| *age > STALE);
         if old
+            && !device.kept.reported().data_saver
             && !slot.asking
             && slot.held == 0
             && !is_locked(device)
@@ -213,6 +215,20 @@ mod tests {
         stored(&thumbs, &device).await;
         thumbs.reset();
         assert!(thumbs.get(&device).is_none());
+    }
+
+    #[tokio::test]
+    async fn with_data_saving_the_old_picture_is_served_and_none_is_asked() {
+        let (thumbs, device, mut asks) = setup();
+        device.set_data_saver(true);
+        assert!(thumbs.get(&device).is_none());
+        let old = Instant::now() - STALE * 2;
+        thumbs.lock().slot("a1b2c3d4").picture = Some((Bytes::from_static(b"old"), old));
+        assert_eq!(thumbs.get(&device).unwrap().0, "old");
+        assert!(asks.try_recv().is_err());
+        device.set_data_saver(false);
+        thumbs.get(&device);
+        answer(&mut asks).await;
     }
 
     #[tokio::test]

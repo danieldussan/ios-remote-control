@@ -205,6 +205,10 @@ pub fn router(api: Arc<Api>) -> Router {
             put(device_api::set_connection),
         )
         .route("/api/devices/{id}/pair", post(device_api::pair))
+        .route(
+            "/api/devices/{id}/data-saver",
+            put(device_api::set_data_saver),
+        )
         .route("/api/devices/{id}/activate", post(device_api::activate))
         .route("/api/devices/{id}/restart", post(device_api::restart))
         .route("/api/devices/{id}/stats", get(stats_api::stats))

@@ -93,6 +93,7 @@ pub struct Reported {
     pub vitals: Vitals,
     pub auto_unlock: bool,
     pub unlock_failed: bool,
+    pub data_saver: bool,
 }
 
 /// What one iPhone keeps across viewers. Outside the `Hub`, which is rebuilt after
