@@ -159,6 +159,7 @@ pub async fn remove(State(api): Ctx, Path(id): Path<String>) -> Response {
     }
     api.approvals.drop_device(&id);
     api.thumbs.erase(&id);
+    api.shared.forget_activity_of(&id);
     ok()
 }
 

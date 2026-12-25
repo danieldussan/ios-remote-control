@@ -14,9 +14,12 @@ use super::{
     device_api::refused,
     state::DeviceState,
 };
-use crate::viewer::{
-    session::{Command, Request},
-    side::Ask,
+use crate::{
+    activity::{Actor, Kind},
+    viewer::{
+        session::{Command, Request},
+        side::Ask,
+    },
 };
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(35);
@@ -102,7 +105,10 @@ pub async fn lock(State(api): Ctx, Path(id): Path<String>) -> Response {
         return not_connected();
     }
     match timeout(ANSWER_WITHIN, answer).await {
-        Ok(Ok(())) => ok(),
+        Ok(Ok(())) => {
+            device.record(Kind::Locked { by: Actor::Person });
+            ok()
+        }
         _ => not_connected(),
     }
 }

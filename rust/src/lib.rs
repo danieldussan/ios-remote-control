@@ -1,4 +1,5 @@
 pub mod account;
+pub mod activity;
 pub mod agent;
 pub mod config;
 pub mod device;

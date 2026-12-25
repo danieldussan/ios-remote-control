@@ -21,6 +21,7 @@ use tokio::{
 };
 
 use crate::{
+    activity::Activity,
     agent::state::Vitals,
     device::{AccessUnit, Device, Input, Stream},
     secret::Secret,
@@ -97,6 +98,7 @@ pub struct Kept {
     /// A person's hold on the iPhone does not end with a viewer.
     person: Arc<Person>,
     reported: Arc<Mutex<Reported>>,
+    activity: Arc<Activity>,
 }
 
 impl Kept {
@@ -110,6 +112,10 @@ impl Kept {
 
     pub fn person(&self) -> &Arc<Person> {
         &self.person
+    }
+
+    pub fn activity(&self) -> &Activity {
+        &self.activity
     }
 
     pub fn reported(&self) -> Reported {
@@ -195,6 +201,10 @@ impl Hub {
 
     pub fn person(&self) -> &Arc<Person> {
         self.kept.person()
+    }
+
+    pub fn activity(&self) -> &Activity {
+        self.kept.activity()
     }
 
     pub fn reported(&self) -> Reported {

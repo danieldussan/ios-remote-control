@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::{Supervisor, follow_video, streaming, until};
 use crate::{
+    activity::{Actor, Kind, Link},
     agent::{devmode::Backend, state::Vitals},
     device::{AccessUnit, lockdown::DeviceInfo},
     viewer::{session, side::Ask},
@@ -49,6 +50,14 @@ impl<B: Backend> Supervisor<B> {
         let entries = self.registry.list();
         let position = entries.iter().position(|e| e.id == self.id).unwrap_or(0);
         let locked = Cell::new(false);
+        let by = Actor::Ai;
+        // Something for the panel to show.
+        self.state.record(Kind::Connected { link: Link::Replay });
+        self.state.record(Kind::AppOpened {
+            by,
+            app: "Ajustes".into(),
+        });
+        self.state.record(Kind::Used { by });
         let vitals = || Vitals {
             ios: Some("27.0".into()),
             battery: Some(BATTERY[position % BATTERY.len()]),

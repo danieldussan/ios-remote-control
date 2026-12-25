@@ -384,7 +384,7 @@
       "annotations": {
         "readOnlyHint": true
       },
-      "description": "iPhones registrados: id, nombre, si está conectado y quién lo usa.",
+      "description": "iPhones registrados: id, nombre, si está conectado, quién lo usa y si está bloqueado.",
       "inputSchema": {
         "properties": {},
         "type": "object"

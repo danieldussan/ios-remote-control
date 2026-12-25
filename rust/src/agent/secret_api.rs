@@ -14,6 +14,7 @@ use tokio::{sync::oneshot, time::timeout};
 
 use super::{api::Api, approvals::Refusal, gate, state::DeviceState};
 use crate::{
+    activity::Kind,
     secret::Secret,
     vault::{Unusable, VALUE_LIMIT, Vault, valid_name},
     viewer::{
@@ -297,7 +298,13 @@ pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Re
         let outcome = result.err().map_or("escrita", |(_, code, _)| code);
         let line = format!("clave {name}: {outcome}");
         match &device {
-            Ok(device) => device.log(&line),
+            Ok(device) => {
+                device.log(&line);
+                device.record(Kind::Secret {
+                    name: name.clone(),
+                    outcome: result.err().map_or("ok", |(_, code, _)| code).into(),
+                });
+            }
             Err(_) => api.shared.log(&line),
         }
         result

@@ -1,6 +1,7 @@
 //! `ares-connect-agent serve`: the panel, its API and the stream session in one process.
 
 mod account_api;
+mod activity_api;
 pub mod api;
 pub mod approvals;
 pub mod auth;
@@ -8,6 +9,7 @@ mod device_api;
 pub mod devmode;
 pub mod fleet;
 pub mod gate;
+mod history;
 pub mod owner;
 mod panel;
 pub mod remote;
@@ -23,7 +25,7 @@ use anyhow::{Context, ensure};
 use tokio::{net::TcpListener, sync::watch, time::timeout};
 
 use crate::{
-    account::{Account, Settings},
+    account::{Account, Settings, State},
     config::{self, Config, Entry},
     device::AccessUnit,
     registry::Registry,
@@ -58,6 +60,7 @@ fn fake(viewer_port: u16, count: usize) -> Registry {
     Registry::in_memory(Config {
         viewer_port,
         devices,
+        keep_activity: false,
     })
 }
 
@@ -108,13 +111,14 @@ async fn stop_signal(approvals: Arc<Approvals>, vault: Arc<Vault>) -> anyhow::Re
     Ok(())
 }
 
-/// Approvals do not outlive the account.
+/// Approvals, pictures and activity do not outlive the account.
 async fn forget_when_closed(
     shared: Arc<state::Shared>,
     approvals: Arc<Approvals>,
     thumbs: Arc<thumbs::Thumbs>,
 ) {
     let mut account = shared.watch_account();
+    let mut was_open = gate::is_open(&account.borrow());
     while account
         .wait_for(|status| !gate::is_open(status))
         .await
@@ -122,9 +126,15 @@ async fn forget_when_closed(
     {
         approvals.reset();
         thumbs.reset();
+        // Not merely unchecked at start: what was kept survives a restart.
+        let signed_out = account.borrow().state == State::SignedOut;
+        if was_open || signed_out {
+            shared.forget_activity();
+        }
         if account.wait_for(gate::is_open).await.is_err() {
             return;
         }
+        was_open = true;
     }
 }
 
@@ -166,6 +176,10 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         Some(count) => fake(Config::load(&config_path).viewer_port, count),
         None => Registry::open(config_path)?,
     });
+    // Fake iPhones must not touch what was kept of the real ones.
+    if options.devices.is_none() {
+        shared.set_keep_activity(registry.config().keep_activity);
+    }
     let front = Arc::new(Front::bind(registry.config().viewer_port).await?);
     let router = api::router(Arc::new(api::Api {
         account,
@@ -185,6 +199,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     );
 
     let (stop, stopped) = watch::channel(false);
+    let history = shared.clone();
     let flow = fleet::Fleet {
         shared,
         registry,
@@ -201,5 +216,40 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     // Open sockets are dropped with the process; the iPhone stream is closed first.
     let _ = stop.send(true);
     let _ = timeout(SHUTDOWN_TIMEOUT, flow).await;
+    history.save_activity(true);
     signalled
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::sleep;
+
+    use super::*;
+    use crate::{
+        account::Status,
+        activity::{Actor, Kind},
+    };
+
+    #[tokio::test]
+    async fn closing_the_account_erases_the_activity() {
+        let shared = Arc::new(state::Shared::new());
+        let status = |state| Status {
+            state,
+            contact_url: None,
+        };
+        shared.set_account(status(State::Active { grace_until: None }));
+        let device = shared.add("a1b2c3d4", None);
+        device.record(Kind::Used { by: Actor::Ai });
+        let approvals = Arc::new(Approvals::new(shared.clone(), true));
+        tokio::spawn(forget_when_closed(
+            shared.clone(),
+            approvals,
+            Arc::default(),
+        ));
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(device.kept.activity().list().len(), 1);
+        shared.set_account(status(State::SignedOut));
+        sleep(Duration::from_millis(50)).await;
+        assert!(device.kept.activity().list().is_empty());
+    }
 }

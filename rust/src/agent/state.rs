@@ -2,19 +2,19 @@
 //! app, `DeviceState` one iPhone. Every change recomposes the message of both.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     ops::Deref,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
 };
 
 use serde::Serialize;
 use tokio::{
     sync::{Notify, mpsc, watch},
-    time::{Duration, sleep},
+    time::{Duration, Instant, sleep},
 };
 
-use super::gate;
+use super::{gate, history};
 use crate::{
     account::{self, Status},
     device::lockdown::DeviceInfo,
@@ -164,6 +164,8 @@ pub struct DeviceState {
     typist: Mutex<Option<mpsc::Sender<session::Request>>>,
     /// Takes requests while a viewer is up.
     asker: Mutex<Option<mpsc::Sender<Ask>>>,
+    /// When `last_activity` last changed in the status.
+    pub(super) published: Mutex<Option<Instant>>,
     /// Kept until the wizard is ready for it.
     pub activate: Notify,
     /// Only heard while there is a stream to restart.
@@ -242,8 +244,14 @@ impl DeviceState {
         self.change(|card| std::mem::replace(&mut card.unlock_failed, failed) != failed);
     }
 
-    pub fn set_last_activity(&self, at: Option<u64>) {
-        self.change(|card| std::mem::replace(&mut card.last_activity, at) != at);
+    /// True if it changed.
+    pub fn set_last_activity(&self, at: Option<u64>) -> bool {
+        let mut changed = false;
+        self.change(|card| {
+            changed = std::mem::replace(&mut card.last_activity, at) != at;
+            changed
+        });
+        changed
     }
 
     pub fn set_typist(&self, typist: Option<mpsc::Sender<session::Request>>) {
@@ -283,6 +291,11 @@ pub struct Shared {
     /// Where the lock files are; `None`: nothing is locked.
     locks: Option<PathBuf>,
     logs: Mutex<VecDeque<String>>,
+    /// Where the activity files are; `None`: never written.
+    pub(super) history: Option<PathBuf>,
+    pub(super) keep: AtomicBool,
+    /// When each file was written; held while writing or deleting.
+    pub(super) saved: Mutex<HashMap<String, Instant>>,
 }
 
 impl Default for Shared {
@@ -310,12 +323,16 @@ impl Shared {
             devices: Mutex::default(),
             locks: None,
             logs: Mutex::default(),
+            history: None,
+            keep: AtomicBool::new(false),
+            saved: Mutex::default(),
         }
     }
 
     /// With the lock files in `dir`, shared with the MCP processes.
     pub fn locked_in(dir: PathBuf) -> Shared {
         Shared {
+            history: Some(dir.with_file_name("activity")),
             locks: Some(dir),
             ..Shared::new()
         }
@@ -330,8 +347,14 @@ impl Shared {
                 let connected = device.snapshot().stage == "streaming";
                 let busy = connected.then(|| device.kept.person().busy());
                 device.set_busy(busy.flatten());
+                device.publish_activity();
             }
+            self.save_activity(false);
         }
+    }
+
+    pub(super) fn each(&self) -> Vec<Arc<DeviceState>> {
+        locked(&self.devices).clone()
     }
 
     pub fn add(self: &Arc<Self>, id: &str, name: Option<String>) -> Arc<DeviceState> {
@@ -350,6 +373,7 @@ impl Shared {
             }),
             typist: Mutex::default(),
             asker: Mutex::default(),
+            published: Mutex::default(),
             activate: Notify::new(),
             restart: Notify::new(),
             reconfigure: Notify::new(),
@@ -358,6 +382,9 @@ impl Shared {
                 None => session::Kept::default(),
             },
         });
+        if let Some(dir) = self.history.as_deref().filter(|_| self.keeps_activity()) {
+            device.kept.activity().restore(history::read(dir, id));
+        }
         locked(&self.devices).push(device.clone());
         self.compose();
         device
@@ -365,6 +392,7 @@ impl Shared {
 
     pub fn remove(&self, id: &str) {
         locked(&self.devices).retain(|device| device.id() != id);
+        self.forget_activity_of(id);
         self.compose();
     }
 

@@ -25,6 +25,7 @@ use ios_viewer::{
     turn,
     vault::{KeyStore, Unusable, Vault},
     viewer::{
+        Front,
         session::{Command, Request},
         side::Ask,
     },
@@ -207,7 +208,7 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 12] = [
+const GATED: [(&str, &str); 14] = [
     ("POST", "/api/secret/type"),
     ("POST", "/api/devices/a1b2c3d4/activate"),
     ("POST", "/api/devices/a1b2c3d4/restart"),
@@ -220,6 +221,8 @@ const GATED: [(&str, &str); 12] = [
     ("GET", "/api/devices/a1b2c3d4/thumb"),
     ("GET", "/api/devices/a1b2c3d4/screenshot"),
     ("POST", "/api/devices/a1b2c3d4/lock"),
+    ("GET", "/api/devices/a1b2c3d4/activity"),
+    ("POST", "/api/devices/a1b2c3d4/activity"),
 ];
 
 #[tokio::test]
@@ -1019,4 +1022,137 @@ async fn the_panel_types_a_secret_even_while_a_person_is_in_control() {
     let panel = post_typing_with(&app, json!({"name": "PIN"}), Some("person"));
     assert_eq!(panel.await.unwrap().0, 200);
     assert_eq!(*typed.lock().unwrap(), ["1234"]);
+}
+
+const ACTIVITY: &str = "/api/devices/a1b2c3d4/activity";
+
+async fn entries(app: &App) -> Value {
+    let (status, body) = app.call("GET", ACTIVITY, &[], true).await;
+    assert_eq!(status, 200);
+    body["entries"].clone()
+}
+
+async fn post(app: &App, actor: &'static str, body: Value) -> u16 {
+    let headers = [("x-ares-actor", actor)];
+    let sent = app.send("POST", ACTIVITY, &headers, true, body.to_string());
+    sent.await.0
+}
+
+#[tokio::test]
+async fn only_the_ai_adds_activity_and_only_what_it_may() {
+    let app = app().await;
+    active(&app);
+    let opened = json!({"kind": "app_opened", "app": "Mail"});
+    assert_eq!(post(&app, "person", opened.clone()).await, 400);
+    assert_eq!(app.call("POST", ACTIVITY, &[], true).await.0, 400);
+    for body in [
+        json!({"kind": "used", "by": "person"}),
+        json!({"kind": "text"}),
+        json!({"kind": "app_opened"}),
+        json!({"kind": "app_opened", "app": ""}),
+        json!({"kind": "app_opened", "app": "a".repeat(65)}),
+    ] {
+        assert_eq!(post(&app, "ai", body.clone()).await, 400, "{body}");
+    }
+    assert_eq!(entries(&app).await, json!([]));
+    assert_eq!(post(&app, "ai", opened.clone()).await, 200);
+    assert_eq!(post(&app, "ai", opened).await, 200);
+    assert_eq!(post(&app, "ai", json!({"kind": "apps_moved"})).await, 200);
+    let listed = entries(&app).await;
+    assert_eq!(listed[0]["kind"], "apps_moved");
+    assert_eq!(
+        (&listed[1]["app"], &listed[1]["by"], &listed[1]["count"]),
+        (&json!("Mail"), &json!("ai"), &json!(2))
+    );
+    app.device.publish_activity();
+    assert_eq!(
+        app.shared.snapshot().devices[0].last_activity,
+        listed[0]["at"].as_u64()
+    );
+
+    // The MCP's own notes, named by the bundle id it never listed.
+    std::fs::write(app.dir.join("access.key"), KEY).unwrap();
+    let phone = Phone::new(app.dir.join("agent.json"), &app.base, "a1b2c3d4");
+    phone.note_launch("com.apple.Maps").await;
+    assert_eq!(entries(&app).await[0]["app"], "com.apple.Maps");
+
+    let (status, _) = app.call("DELETE", "/api/devices/a1b2c3d4", &[], true).await;
+    assert_eq!(status, 200);
+    assert!(app.device.kept.activity().list().is_empty());
+}
+
+#[tokio::test]
+async fn both_servers_give_the_same_log_without_anything_typed() {
+    let app = app().await;
+    active(&app);
+    let front = Front::bind(0).await.unwrap();
+    let mut viewer = front.open("a1b2c3d4", "usb", app.device.kept.clone());
+    app.device.set_typist(Some(viewer.sender.clone()));
+    let cookie = format!("iosrc={}", viewer.token);
+    tokio::spawn(async move {
+        while let Some(request) = viewer.commands.recv().await {
+            let _ = request.done.send(());
+        }
+    });
+    let at = format!("http://127.0.0.1:{}/d/a1b2c3d4", front.port);
+    let page = move |method: &'static str, route: &'static str, body: &'static str| {
+        let (url, cookie) = (format!("{at}{route}"), cookie.clone());
+        tokio::task::spawn_blocking(move || {
+            let http: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
+            let request = ureq::http::Request::builder()
+                .method(method)
+                .uri(url)
+                .header("Cookie", cookie)
+                .header("Content-Type", "application/json")
+                .body(body)
+                .unwrap();
+            let mut reply = http.run(request).unwrap();
+            reply.body_mut().read_to_string().unwrap()
+        })
+    };
+    page("POST", "/clipboard", r#"{"text":"pasted words"}"#)
+        .await
+        .unwrap();
+    page("POST", "/key", r#"{"usages":[4]}"#).await.unwrap();
+    page("POST", "/key", r#"{"usages":[]}"#).await.unwrap();
+    page("POST", "/button", r#"{"name":"lock"}"#).await.unwrap();
+    page("POST", "/take", "{}").await.unwrap();
+    assert_eq!(save(&app, "PIN", "7391").await.0, 200);
+    app.approvals.set_bypass(true);
+    let typed = post_typing_with(&app, json!({"name": "PIN"}), Some("person"));
+    assert_eq!(typed.await.unwrap().0, 200);
+
+    let log = page("GET", "/activity", "").await.unwrap();
+    let both: Value = serde_json::from_str(&log).unwrap();
+    assert_eq!(both["entries"], entries(&app).await);
+    let kinds: Vec<&str> = both["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["secret", "took_control", "locked", "used", "text"]);
+    assert_eq!(both["entries"][0]["outcome"], "ok");
+    for private in ["pasted words", "7391", "usages"] {
+        assert!(!log.contains(private), "{private}");
+    }
+}
+
+#[tokio::test]
+async fn keeping_the_activity_is_off_and_only_this_computer_turns_it_on() {
+    let app = app().await;
+    let off = json!({"keep_activity": false});
+    assert_eq!(
+        app.call("GET", "/api/settings", &[], true).await,
+        (200, off)
+    );
+    let on = json!({"keep_activity": true}).to_string();
+    let remote = [("Host", "pc.tail.ts.net:8444")];
+    let (status, _) = app
+        .send("PUT", "/api/settings", &remote, true, on.clone())
+        .await;
+    assert_eq!(status, 403);
+    let (status, _) = app.send("PUT", "/api/settings", &[], true, on).await;
+    assert_eq!(status, 200);
+    assert!(app.registry.config().keep_activity && app.shared.keeps_activity());
 }
