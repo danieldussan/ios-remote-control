@@ -147,6 +147,8 @@ fn spawn(
 
 fn broken(state: &DeviceState, why: &str) {
     state.set_typist(None);
+    state.set_asker(None);
+    state.forget_vitals();
     state.set_video(false);
     state.log(why);
     state.publish(Snapshot {
@@ -215,6 +217,23 @@ mod tests {
             let request = crate::viewer::session::Request { command, done };
             assert!(typist.try_send(request).is_ok());
             assert!(answer.await.is_ok());
+            // A recording reports vitals, gives pictures and can be locked.
+            let vitals = second.kept.reported().vitals;
+            assert_eq!((vitals.battery, vitals.locked), (Some(64), Some(false)));
+            let (reply, picture) = oneshot::channel();
+            let asker = second.asker().unwrap();
+            assert!(
+                asker
+                    .try_send(crate::viewer::side::Ask::Thumb(reply))
+                    .is_ok()
+            );
+            assert!(!picture.await.unwrap().is_empty());
+            let (done, answer) = oneshot::channel();
+            let command = crate::viewer::session::Command::Button("lock");
+            let request = crate::viewer::session::Request { command, done };
+            assert!(typist.try_send(request).is_ok());
+            assert!(answer.await.is_ok());
+            assert_eq!(second.kept.reported().vitals.locked, Some(true));
 
             let asked = Instant::now();
             stop.send_replace(true);

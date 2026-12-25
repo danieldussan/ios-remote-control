@@ -15,6 +15,7 @@ use super::{
     state::{DeviceState, Snapshot},
 };
 use crate::{
+    activity::{Kind, Link},
     config::{Entry, Mode},
     device::{Device, Target, ddi, lockdown::DeviceInfo},
     registry::Registry,
@@ -326,6 +327,12 @@ impl<B: Backend> Supervisor<B> {
 
         let announcement = streaming(&viewer, Some(mode), info);
         self.state.set_typist(Some(viewer.sender.clone()));
+        self.state.set_asker(Some(viewer.asker.clone()));
+        let link = match mode {
+            "usb" => Link::Usb,
+            _ => Link::Network,
+        };
+        self.state.record(Kind::Connected { link });
         self.state.publish(announcement);
         let pictures = follow_video(&self.state, viewer.hub.video());
         let session = async {
@@ -368,11 +375,14 @@ impl<B: Backend> Supervisor<B> {
         let ended = tokio::select! {
             ended = until(session, interrupt, stop) => ended.unwrap_or(Ok(())),
             () = pictures => Err(anyhow!("unreachable")),
-            () = side::run(Some(target), asks) => Err(anyhow!("unreachable")),
+            () = side::run(target, asks, |vitals| self.state.set_vitals(vitals)) => Err(anyhow!("unreachable")),
         };
         viewer.close();
         self.state.set_typist(None);
+        self.state.set_asker(None);
         self.state.set_video(false);
+        self.state.forget_vitals();
+        self.state.record(Kind::Disconnected);
         // The viewer was open: a failure from here on is only a dropped link.
         if let Err(error) = ended {
             self.state.log(&format!("{error:#}"));

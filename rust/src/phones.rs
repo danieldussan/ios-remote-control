@@ -19,13 +19,14 @@ use crate::{
 
 const DEFAULT_AGENT_URL: &str = "http://127.0.0.1:8765";
 
-/// `connected` and `busy` are `null` while no app can tell.
+/// `connected`, `busy` and `locked` are `null` while no app can tell.
 #[derive(serde::Serialize)]
 pub struct Listed {
     id: String,
     name: Option<String>,
     connected: Option<bool>,
     busy: Option<String>,
+    locked: Option<bool>,
 }
 
 /// Reads the settings on each call: the app changes them while this runs.
@@ -145,6 +146,7 @@ impl Phones {
                 Listed {
                     connected: seen.map(|s| s.stage == "streaming"),
                     busy: seen.and_then(|s| s.busy.clone()),
+                    locked: seen.and_then(|s| s.locked),
                     id: entry.id,
                     name: entry.name,
                 }

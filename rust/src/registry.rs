@@ -164,6 +164,13 @@ impl Registry {
         Ok(done)
     }
 
+    pub fn set_keep_activity(&self, on: bool) -> Result<(), Error> {
+        self.change(|config| {
+            config.keep_activity = on;
+            Ok(())
+        })
+    }
+
     pub fn add(&self, udid: String, name: Option<String>) -> Result<Entry, Error> {
         self.change(|config| {
             if taken(config, &udid, None) {

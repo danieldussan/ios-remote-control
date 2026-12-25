@@ -14,6 +14,7 @@ use tokio::{sync::oneshot, time::timeout};
 
 use super::{api::Api, approvals::Refusal, gate, state::DeviceState};
 use crate::{
+    activity::Kind,
     secret::Secret,
     vault::{Unusable, VALUE_LIMIT, Vault, valid_name},
     viewer::{
@@ -192,7 +193,20 @@ fn resolve(api: &Api, id: Option<&str>) -> Result<Arc<DeviceState>, Failure> {
 }
 
 /// `locked`: the caller already holds the iPhone's lock.
-async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Result<bool, Failure> {
+/// Who is typing: the MCP already holds the iPhone's lock, the panel is the person.
+#[derive(Clone, Copy, PartialEq)]
+enum Caller {
+    Ai,
+    Person,
+    Other,
+}
+
+async fn typed(
+    api: &Api,
+    name: &str,
+    device: &DeviceState,
+    caller: Caller,
+) -> Result<bool, Failure> {
     if !api.vault.names().iter().any(|known| known == name) {
         return Err(UNKNOWN);
     }
@@ -202,18 +216,22 @@ async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Res
     let person = device.kept.person();
     // Listening before looking: a `take` in between is not missed.
     let mut taken = person.taking();
-    if person.in_control() {
+    let panel = caller == Caller::Person;
+    if !panel && person.in_control() {
         return Err(PERSON_CONTROL);
     }
+    if panel && !person.act(None) {
+        return Err(AI_BUSY);
+    }
     // A 1.x MCP holds no lock: taken here until the value is typed.
-    let _turn = match locked {
-        true => None,
-        false => person.turn().map_err(|_| AI_BUSY)?,
+    let _turn = match caller {
+        Caller::Other => person.turn().map_err(|_| AI_BUSY)?,
+        Caller::Ai | Caller::Person => None,
     };
     tokio::select! {
         asked = api.approvals.ask(name, &id, device.name()) => asked.map_err(refused)?,
         // Dropping the request withdraws it.
-        Ok(()) = taken.changed() => return Err(PERSON_CONTROL),
+        Ok(()) = taken.changed(), if !panel => return Err(PERSON_CONTROL),
     }
     let key = name.to_string();
     let value = in_vault(api, move |vault| vault.get(&key)).await?;
@@ -228,14 +246,19 @@ async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Res
     if !registered(api, &id) {
         return Err(UNKNOWN_DEVICE);
     }
-    if device.kept.person().in_control() {
+    if !panel && device.kept.person().in_control() {
         return Err(PERSON_CONTROL);
+    }
+    // The approval may have outlasted the person's 5 s hold.
+    if panel && !device.kept.person().act(None) {
+        return Err(AI_BUSY);
     }
     let typist = device.typist().ok_or(NOT_CONNECTED)?;
     let (done, answer) = oneshot::channel();
     let value = value.ok_or(UNKNOWN)?;
     let pasted = value.keys().is_none();
     let command = Command::Secret(value);
+    let _private = api.thumbs.hold(&id);
     typist
         .try_send(Request { command, done })
         .map_err(|_| NOT_CONNECTED)?;
@@ -256,7 +279,11 @@ fn asked_device(body: &[u8]) -> Result<Option<String>, Failure> {
 }
 
 pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Response {
-    let locked = headers.get(ACTOR).is_some_and(|actor| actor == "ai");
+    let caller = match headers.get(ACTOR) {
+        Some(actor) if actor == "ai" => Caller::Ai,
+        Some(actor) if actor == "person" => Caller::Person,
+        _ => Caller::Other,
+    };
     let result = async {
         let name = field(&body, "name")?;
         if !valid_name(&name) {
@@ -264,14 +291,20 @@ pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Re
         }
         let device = resolve(&api, asked_device(&body)?.as_deref());
         let result = match &device {
-            Ok(device) => typed(&api, &name, device, locked).await,
+            Ok(device) => typed(&api, &name, device, caller).await,
             Err(failure) => Err(*failure),
         };
         // Under the bypass this is the only trace the owner has.
         let outcome = result.err().map_or("escrita", |(_, code, _)| code);
         let line = format!("clave {name}: {outcome}");
         match &device {
-            Ok(device) => device.log(&line),
+            Ok(device) => {
+                device.log(&line);
+                device.record(Kind::Secret {
+                    name: name.clone(),
+                    outcome: result.err().map_or("ok", |(_, code, _)| code).into(),
+                });
+            }
             Err(_) => api.shared.log(&line),
         }
         result

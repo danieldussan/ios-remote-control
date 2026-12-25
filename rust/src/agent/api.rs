@@ -19,7 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    account_api, approvals::Approvals, auth, device_api, panel, remote, secret_api, state::Shared,
+    account_api, activity_api, approvals::Approvals, auth, device_api, panel, remote, secret_api,
+    state::Shared, thumbs::Thumbs, tile_api,
 };
 use crate::{account::Account, registry::Registry, vault::Vault, viewer::http::same};
 
@@ -33,6 +34,7 @@ pub struct Api {
     pub registry: Arc<Registry>,
     pub vault: Arc<Vault>,
     pub approvals: Arc<Approvals>,
+    pub thumbs: Arc<Thumbs>,
     pub key: String,
     pub port: u16,
     /// No iPhone behind this agent.
@@ -205,6 +207,13 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/devices/{id}/pair", post(device_api::pair))
         .route("/api/devices/{id}/activate", post(device_api::activate))
         .route("/api/devices/{id}/restart", post(device_api::restart))
+        .route("/api/devices/{id}/thumb", get(tile_api::thumb))
+        .route("/api/devices/{id}/screenshot", get(tile_api::screenshot))
+        .route("/api/devices/{id}/lock", post(tile_api::lock))
+        .route(
+            "/api/devices/{id}/activity",
+            get(activity_api::list).post(activity_api::add),
+        )
         .route("/api/remote/enable", post(remote_enable))
         .route_layer(middleware::from_fn_with_state(
             api.clone(),
@@ -212,6 +221,7 @@ pub fn router(api: Arc<Api>) -> Router {
         ));
     // The browser comes back to 127.0.0.1 of this computer.
     let local = Router::new()
+        .route("/api/settings", put(activity_api::set_settings))
         .route("/api/account/login", post(account_api::login))
         .route("/api/account/logout", post(account_api::logout))
         .route("/api/account/check", post(account_api::check))
@@ -236,6 +246,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/status", get(status))
         .route("/api/secrets", get(secret_api::list))
         .route("/api/mcp", get(mcp_command))
+        .route("/api/settings", get(activity_api::settings))
         .route("/api/logs", get(logs))
         .route("/api/devices", get(device_api::list))
         .route("/api/tailscale/peers", get(peers))

@@ -20,7 +20,10 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::turn::Press;
+use crate::{
+    activity::{Actor, Kind},
+    turn::{Press, now_ms},
+};
 
 use super::{
     Apps,
@@ -172,11 +175,29 @@ async fn input(app: &App, headers: &HeaderMap, command: Option<Command>) -> Resp
             return (StatusCode::LOCKED, body).into_response();
         }
     }
-    run(app, command).await.into_response()
+    let by = if ai { Actor::Ai } else { Actor::Person };
+    // Told before `run` takes the command; letting go is not something done.
+    let done = match &command {
+        Some(Command::Paste(_)) => Some(Kind::Text { by }),
+        Some(Command::Button("lock")) => Some(Kind::Locked { by }),
+        Some(Command::Touch { contact: false, .. }) => None,
+        Some(Command::Keys(usages)) if usages.is_empty() => None,
+        Some(_) => Some(Kind::Used { by }),
+        None => None,
+    };
+    let status = run(app, command).await;
+    if status == StatusCode::NO_CONTENT
+        && let Some(kind) = done
+    {
+        app.hub.activity().add(kind, now_ms());
+    }
+    status.into_response()
 }
 
 async fn take(Extension(app): Shared, Input(_): Input<serde_json::Value>) -> StatusCode {
     if app.hub.person().take().await {
+        let by = Actor::Person;
+        app.hub.activity().add(Kind::TookControl { by }, now_ms());
         StatusCode::NO_CONTENT
     } else {
         StatusCode::SERVICE_UNAVAILABLE
@@ -292,7 +313,14 @@ async fn language(Extension(app): Shared) -> Response {
 
 async fn info(Extension(app): Shared) -> Response {
     let busy = app.hub.person().busy();
-    Json(json!({ "link": app.link, "busy": busy })).into_response()
+    let mut info = json!(app.hub.reported());
+    info["link"] = app.link.into();
+    info["busy"] = json!(busy);
+    Json(info).into_response()
+}
+
+async fn activity(Extension(app): Shared) -> Response {
+    Json(json!({ "entries": app.hub.activity().list() })).into_response()
 }
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
@@ -426,6 +454,7 @@ pub(crate) fn router(apps: Apps) -> Router {
                 .route(&at("/screenshot"), get(screenshot))
                 .route(&at("/language"), get(language))
                 .route(&at("/info"), get(info))
+                .route(&at("/activity"), get(activity))
                 .route(&at("/take"), post(take))
         })
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -543,7 +572,7 @@ mod tests {
                 match ask {
                     Ask::Copied(reply) => drop(reply.send(None)),
                     Ask::Language(reply) => drop(reply.send("es-CO".into())),
-                    Ask::Screenshot(_) => {}
+                    _ => {}
                 }
             }
         });

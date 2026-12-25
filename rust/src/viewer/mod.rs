@@ -35,6 +35,8 @@ pub struct Viewer {
     pub sender: mpsc::Sender<session::Request>,
     pub commands: mpsc::Receiver<session::Request>,
     pub asks: mpsc::Receiver<side::Ask>,
+    /// For requests that do not come over HTTP.
+    pub asker: mpsc::Sender<side::Ask>,
     id: String,
     apps: Apps,
 }
@@ -76,7 +78,7 @@ impl Front {
             link,
             hub: hub.clone(),
             commands: sender.clone(),
-            asks: ask_sender,
+            asks: ask_sender.clone(),
         });
         let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
         apps.insert(id.into(), app);
@@ -87,6 +89,7 @@ impl Front {
             sender,
             commands,
             asks,
+            asker: ask_sender,
             id: id.into(),
             apps: self.apps.clone(),
         }

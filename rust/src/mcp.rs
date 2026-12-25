@@ -311,7 +311,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "iPhones registrados: id, nombre, si está conectado y quién lo usa.",
+        description = "iPhones registrados: id, nombre, si está conectado, quién lo usa y si está bloqueado.",
         annotations(read_only_hint = true)
     )]
     async fn list_devices(&self) -> Reply {
@@ -335,7 +335,7 @@ impl Server {
             let shot = if self.full_screenshots {
                 screen::native(capture)?
             } else {
-                screen::shrink(&capture)?
+                screen::shrink(&capture, screen::MODEL)?
             };
             if let Ok(mut sizes) = self.sizes.lock() {
                 sizes.insert(id, shot.size);
@@ -514,8 +514,12 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     ) -> Reply {
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(phone, |p| async move { p.launch_app(&bundle_id).await })
-                .await
+            self.act(phone, |p| async move {
+                p.launch_app(&bundle_id).await?;
+                p.note_launch(&bundle_id).await;
+                Ok(())
+            })
+            .await
         }
         .await;
         self.ok(result)
@@ -549,7 +553,9 @@ arrastrando. Recorre las paginas, asi que tarda un rato. Lee la respuesta: dice 
         let report = async {
             let phone = self.pick(on).await?;
             self.act(phone, move |p| async move {
-                p.move_to_folder(&folder, &apps, page).await
+                let report = p.move_to_folder(&folder, &apps, page).await?;
+                p.note_moved().await;
+                Ok(report)
             })
             .await
         }

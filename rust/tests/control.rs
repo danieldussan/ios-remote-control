@@ -148,9 +148,15 @@ async fn a_person_is_refused_while_an_ai_holds_the_iphone_but_can_always_release
     assert_eq!(page.post("/key", r#"{"usages":[]}"#).await, 204);
     // The AI itself, which holds the lock.
     assert_eq!(page.send("POST", "/touch", TAP, true).await.0, 204);
-    assert_eq!(page.info().await, r#"{"busy":"ai","link":"usb"}"#);
+    assert_eq!(
+        page.info().await,
+        r#"{"auto_unlock":false,"busy":"ai","link":"usb","unlock_failed":false}"#
+    );
     let_go(ai);
-    assert_eq!(page.info().await, r#"{"busy":null,"link":"usb"}"#);
+    assert_eq!(
+        page.info().await,
+        r#"{"auto_unlock":false,"busy":null,"link":"usb","unlock_failed":false}"#
+    );
 }
 
 #[tokio::test]
@@ -158,7 +164,10 @@ async fn input_takes_the_iphone_until_5_seconds_after_the_last_one() {
     let page = page(Front::bind(0).await.unwrap());
     assert_eq!(page.post("/touch", TAP).await, 204);
     assert!(Turn::try_take(&page.dir, ID).unwrap().is_none());
-    assert_eq!(page.info().await, r#"{"busy":"person","link":"usb"}"#);
+    assert_eq!(
+        page.info().await,
+        r#"{"auto_unlock":false,"busy":"person","link":"usb","unlock_failed":false}"#
+    );
     assert!(
         !turn::person_in_control(&page.dir, ID),
         "only `take` says so"

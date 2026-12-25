@@ -66,6 +66,8 @@ pub struct Config {
     pub viewer_port: u16,
     /// Never empty.
     pub devices: Vec<Entry>,
+    /// Whether the activity log is written to disk.
+    pub keep_activity: bool,
 }
 
 impl Default for Config {
@@ -73,6 +75,7 @@ impl Default for Config {
         Config {
             viewer_port: DEFAULT_VIEWER_PORT,
             devices: vec![Entry::default()],
+            keep_activity: false,
         }
     }
 }
@@ -82,6 +85,8 @@ impl Default for Config {
 struct Raw {
     viewer_port: Option<u16>,
     devices: Option<Vec<Entry>>,
+    #[serde(default)]
+    keep_activity: bool,
     #[serde(flatten)]
     old: Entry,
 }
@@ -90,6 +95,7 @@ struct Raw {
 #[derive(Serialize)]
 struct Stored<'a> {
     viewer_port: u16,
+    keep_activity: bool,
     devices: &'a [Entry],
     mode: &'a Mode,
     host: &'a Option<String>,
@@ -103,6 +109,7 @@ impl Serialize for Config {
         let first = self.first();
         Stored {
             viewer_port: self.viewer_port,
+            keep_activity: self.keep_activity,
             devices: &self.devices,
             mode: &first.mode,
             host: &first.host,
@@ -146,6 +153,7 @@ impl Config {
         let config = Config {
             viewer_port: raw.viewer_port.unwrap_or(DEFAULT_VIEWER_PORT),
             devices,
+            keep_activity: raw.keep_activity,
         };
         valid(&config.devices).then_some((config, old))
     }

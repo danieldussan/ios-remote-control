@@ -331,14 +331,14 @@ fn list_devices_says_who_is_connected_and_busy() {
     let listed: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         listed[0],
-        json!({"id": "aaaaaaaa", "name": "Ana", "connected": null, "busy": null})
+        json!({"id": "aaaaaaaa", "name": "Ana", "connected": null, "busy": null, "locked": null})
     );
     std::fs::write(server.home.join("access.key"), "key").unwrap();
     let (_, text) = server.call("list_devices", json!({}));
     let listed: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         listed[0],
-        json!({"id": "aaaaaaaa", "name": "Ana", "connected": true, "busy": "person"})
+        json!({"id": "aaaaaaaa", "name": "Ana", "connected": true, "busy": "person", "locked": null})
     );
     assert_eq!(listed[2]["connected"], false);
     assert!(!text.contains("test-udid"), "{text}");

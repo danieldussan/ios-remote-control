@@ -1,10 +1,11 @@
 //! Actions on the iPhone over a tunnel kept open between calls.
 
+mod app;
 mod input;
 mod restore;
 mod secret;
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use anyhow::{Context, anyhow, bail};
 use tokio::{sync::Mutex, time::sleep};
@@ -35,6 +36,8 @@ pub struct Phone {
     link: Mutex<Option<Link>>,
     /// Two gestures at once would mix.
     gesture: Mutex<()>,
+    /// App names of the last `list_apps`, by bundle id.
+    names: std::sync::Mutex<HashMap<String, String>>,
 }
 
 #[derive(serde::Serialize)]
@@ -99,6 +102,7 @@ impl Phone {
             agent_url: agent_url.into(),
             link: Mutex::new(None),
             gesture: Mutex::new(()),
+            names: Default::default(),
         }
     }
 
@@ -150,7 +154,14 @@ impl Phone {
     pub async fn list_apps(&self) -> anyhow::Result<Vec<App>> {
         let mut link = self.link.lock().await;
         let result = bounded(async { self.open(&mut link).await?.apps().await }).await;
-        Ok(forget_on_error(&mut link, result)?
+        let apps = forget_on_error(&mut link, result)?;
+        if let Ok(mut names) = self.names.lock() {
+            let listed = apps.iter();
+            *names = listed
+                .map(|a| (a.bundle_identifier.clone(), a.name.clone()))
+                .collect();
+        }
+        Ok(apps
             .into_iter()
             .map(|a| App {
                 name: a.name,
