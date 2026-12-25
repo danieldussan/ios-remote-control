@@ -45,7 +45,7 @@
     <p class="muted">{t(lang, 'account_checking')}</p>
   </div>
 {:else}
-  <section class="card" aria-live="polite">
+  <section class="card stand" aria-live="polite">
     <img src="/favicon.svg" alt="" width="64" height="64" />
     <h1>{t(lang, texts[account][0])}</h1>
     <p class="muted">{t(lang, texts[account][1])}</p>
@@ -73,6 +73,6 @@
 {/if}
 
 <style>
-  .late { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); animation: late 150ms 400ms both; }
+  .late { display: flex; flex-direction: column; align-items: center; gap: 12px; animation: late 150ms 400ms both; }
   @keyframes late { from { opacity: 0; } }
 </style>

@@ -45,7 +45,7 @@ fn main() {
             );
             WebviewWindowBuilder::new(app, "main", url)
                 .title("Ares Connect")
-                .inner_size(1000.0, 800.0)
+                .inner_size(1200.0, 820.0)
                 .min_inner_size(420.0, 520.0)
                 .icon(Image::from_bytes(include_bytes!("../icons/icon.png"))?)?
                 .on_new_window(|url, _| {
@@ -57,6 +57,10 @@ fn main() {
                     Navigation::Stay => true,
                     Navigation::Update => {
                         update::apply(handle.clone());
+                        false
+                    }
+                    Navigation::Check => {
+                        update::check_now(handle.clone());
                         false
                     }
                     Navigation::Secret(Order::Attention) => {

@@ -10,6 +10,8 @@ pub enum Navigation {
     Stay,
     /// The panel's "update now".
     Update,
+    /// The panel's "check for updates".
+    Check,
     /// A decision about secrets: only the app window can give it.
     Secret(Order),
     /// Cancelled and nothing else.
@@ -69,6 +71,7 @@ pub fn route(url: &Url, nonce: &str) -> Navigation {
         "http" => matches!(url.host_str(), Some("127.0.0.1" | "tauri.localhost")),
         "tauri" | "about" | "blob" | "data" => true,
         "ares-connect" if url.host_str() == Some("update") => return Navigation::Update,
+        "ares-connect" if url.as_str() == "ares-connect://check" => return Navigation::Check,
         "ares-connect" if url.host_str() == Some("secret") => {
             return order(url, nonce).map_or(Navigation::Ignore, Navigation::Secret)
         }
@@ -135,6 +138,21 @@ mod tests {
             "ares-connect://other",
         ] {
             assert_eq!(to(url), Navigation::Outside, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_check_for_updates_needs_the_exact_address() {
+        let to = |url: &str| route(&url.parse().unwrap(), "n0");
+        assert_eq!(to("ares-connect://check"), Navigation::Check);
+        for url in [
+            "ares-connect://check/",
+            "ares-connect://check/now",
+            "ares-connect://check?k=n0",
+            "ares-connect://check#x",
+            "ares-connect://checks",
+        ] {
+            assert_ne!(to(url), Navigation::Check, "{url}");
         }
     }
 

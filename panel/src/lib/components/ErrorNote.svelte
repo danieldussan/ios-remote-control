@@ -14,6 +14,6 @@
 
 <style>
   .note { align-self: stretch; }
-  p { color: var(--danger); font-size: 0.875rem; }
-  pre { margin: 0; padding: var(--s-2); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; background: var(--background); border-radius: var(--r-md); }
+  p { color: var(--err); font-size: 0.875rem; }
+  pre { margin: 0; padding: 8px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; background: var(--bg); border-radius: 10px; }
 </style>

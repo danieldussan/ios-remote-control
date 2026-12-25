@@ -20,6 +20,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 pub struct Updates {
     found: Mutex<Option<Update>>,
     installing: AtomicBool,
+    checking: AtomicBool,
 }
 
 /// `install` where the updater can replace the app; a `.deb` or a native install cannot.
@@ -71,7 +72,31 @@ pub fn watch(app: AppHandle) {
     });
 }
 
-async fn check(app: &AppHandle) {
+/// What the panel's button waits for. Never more than one at a time.
+pub fn check_now(app: AppHandle) {
+    if app.state::<Updates>().checking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let ok = check(&app).await;
+        app.state::<Updates>()
+            .checking
+            .store(false, Ordering::SeqCst);
+        if let Some(window) = app.get_webview_window("main") {
+            if let Err(error) = window.eval(checked(ok)) {
+                eprintln!("actualización: {error}");
+            }
+        }
+    });
+}
+
+fn checked(ok: bool) -> String {
+    let result = if ok { "ok" } else { "error" };
+    format!("dispatchEvent(new CustomEvent(\"ares:update-checked\", {{ detail: \"{result}\" }}))")
+}
+
+/// False when it could not find out.
+async fn check(app: &AppHandle) -> bool {
     let found = match app.updater() {
         Ok(updater) => updater.check().await,
         Err(error) => Err(error),
@@ -82,9 +107,13 @@ async fn check(app: &AppHandle) {
             if let Some(window) = app.get_webview_window("main") {
                 announce(&window);
             }
+            true
         }
-        Ok(None) => {}
-        Err(error) => eprintln!("actualización: {error}"),
+        Ok(None) => true,
+        Err(error) => {
+            eprintln!("actualización: {error}");
+            false
+        }
     }
 }
 
