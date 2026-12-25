@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="9" fill="#0b1220"/><svg x="1" y="1" width="38" height="38" viewBox="80 65 260 260" fill="none">
+<title>Ares Bot - A maestra de cristal, propuesta 2</title><desc>Vector editable sin imágenes incrustadas. Geometría conservada; transmisión, biseles ópticos y reflejos especulares reconstruidos.</desc>
+<defs>
+<path id="arch" d="M116 247 177 129C184 116 194 110 206 110C220 109 231 117 238 131L302 245C309 258 302 269 292 271C282 274 273 268 268 257L216 149C213 142 208 141 204 148L146 258C139 270 127 275 119 268C113 264 112 256 116 247Z"/><path id="ribbon" d="M119 248C150 219 210 196 271 179C288 174 298 176 300 184C305 198 283 210 258 216C208 225 170 244 143 264C132 273 123 272 118 266C114 261 115 254 119 248Z"/>
+<clipPath id="a"><use href="#arch"/></clipPath><clipPath id="b"><use href="#ribbon"/></clipPath>
+<linearGradient id="glass" x1="126" y1="252" x2="239" y2="119" gradientUnits="userSpaceOnUse">
+<stop stop-color="#29cce5" stop-opacity=".30"/><stop offset=".24" stop-color="#166b9c" stop-opacity=".13"/><stop offset=".49" stop-color="#183a68" stop-opacity=".18"/><stop offset=".72" stop-color="#7087d3" stop-opacity=".55"/><stop offset=".86" stop-color="#3a3a83" stop-opacity=".35"/><stop offset="1" stop-color="#b5bded" stop-opacity=".5"/>
+</linearGradient>
+<linearGradient id="edge" x1="122" y1="268" x2="242" y2="118" gradientUnits="userSpaceOnUse"><stop stop-color="#b4faff"/><stop offset=".26" stop-color="#08daf6"/><stop offset=".52" stop-color="#1a6094"/><stop offset=".78" stop-color="#b0bcfa"/><stop offset="1" stop-color="#d6d0ff"/></linearGradient>
+<linearGradient id="rim" x1="214" y1="134" x2="291" y2="267" gradientUnits="userSpaceOnUse"><stop stop-color="#d5dcff"/><stop offset=".15" stop-color="#829aca" stop-opacity=".5"/><stop offset=".48" stop-color="#648ad0" stop-opacity=".2"/><stop offset=".75" stop-color="#08b6e7"/><stop offset="1" stop-color="#9bffff"/></linearGradient>
+<linearGradient id="ribbonGlass" x1="175" y1="220" x2="188" y2="244" gradientUnits="userSpaceOnUse"><stop stop-color="#b6c0ff" stop-opacity=".6"/><stop offset=".22" stop-color="#6b67c8" stop-opacity=".55"/><stop offset=".5" stop-color="#5898ca" stop-opacity=".12"/><stop offset=".78" stop-color="#1c9eb9" stop-opacity=".3"/><stop offset="1" stop-color="#3eeaff" stop-opacity=".85"/></linearGradient>
+<linearGradient id="sheen" x1="181" y1="118" x2="211" y2="139" gradientUnits="userSpaceOnUse"><stop stop-color="#c5d3ff" stop-opacity=".05"/><stop offset=".45" stop-color="#d0d8ff" stop-opacity=".66"/><stop offset="1" stop-color="#9298df" stop-opacity="0"/></linearGradient>
+<filter id="blur" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2"/></filter><filter id="soft" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation=".75"/></filter><filter id="broad" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="4"/></filter>
+<filter id="bevel" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="2.3" result="height"/>
+<feSpecularLighting in="height" surfaceScale="6" specularConstant="1.15" specularExponent="24" lighting-color="#c9e9ff" result="light"><fePointLight x="150" y="80" z="100"/></feSpecularLighting>
+<feComposite in="light" in2="SourceAlpha" operator="in" result="clipped"/>
+<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="clipped"/></feMerge>
+</filter>
+</defs>
+<!-- Low-opacity glass core with a rounded optical edge. -->
+<use href="#arch" fill="url(#glass)" stroke="url(#edge)" stroke-width=".55" filter="url(#bevel)"/>
+<g clip-path="url(#a)">
+<path d="M120 250 180 132Q194 109 214 116" stroke="url(#edge)" stroke-width="7" filter="url(#blur)"/>
+<path d="M126 245 187 134Q199 117 213 120" stroke="#b8bcff" stroke-opacity=".34" stroke-width="4" filter="url(#blur)"/>
+<path d="M144 246 201 149Q211 127 223 133L288 262" stroke="url(#rim)" stroke-width="5.5" filter="url(#blur)"/>
+<path d="M233 133 298 249Q306 268 289 269" stroke="url(#rim)" stroke-width="7" filter="url(#blur)"/>
+<path d="M221 148 277 256" stroke="#041c39" stroke-opacity=".6" stroke-width="7" filter="url(#blur)"/>
+<path d="M225 143 284 260" stroke="#658ee8" stroke-opacity=".40" stroke-width="3.4" filter="url(#soft)"/>
+<ellipse cx="201" cy="124" rx="33" ry="22" fill="url(#sheen)" filter="url(#broad)"/>
+<ellipse cx="288" cy="264" rx="12" ry="12" fill="#05e2fb" fill-opacity=".7" filter="url(#broad)"/>
+<path d="M116 255 154 186" stroke="#38f1ff" stroke-opacity=".8" stroke-width="1.1" filter="url(#soft)"/>
+<path d="M119 251 179 131Q190 109 212 113" stroke="#def1ff" stroke-width=".65" stroke-linecap="round"/>
+<path d="M151 239 202 148Q212 131 222 133" stroke="#c8e4ff" stroke-width=".65" stroke-linecap="round"/>
+<path d="M234 136 299 249Q305 261 296 268" stroke="#d5f8ff" stroke-width=".7" stroke-linecap="round"/>
+<path d="M276 250Q283 274 297 263" stroke="#70f4ff" stroke-width="2" filter="url(#soft)"/>
+</g>
+<!-- Crossing transparent ribbon with refraction at the overlap. -->
+<use href="#ribbon" fill="url(#ribbonGlass)" stroke="url(#edge)" stroke-width=".45" filter="url(#bevel)"/>
+<g clip-path="url(#b)">
+<path d="M119 253C160 221 217 203 276 184Q292 179 299 185" stroke="#bbabff" stroke-opacity=".65" stroke-width="4" filter="url(#blur)"/>
+<path d="M122 266Q131 273 149 260C183 237 218 224 260 216Q289 209 299 193" stroke="#24e6ff" stroke-width="5" filter="url(#blur)"/>
+<path d="M151 250C184 230 215 222 247 216" stroke="#c6f6ff" stroke-opacity=".65" stroke-width="1.8" filter="url(#soft)"/>
+<path d="M238 184 253 219" stroke="#081e46" stroke-opacity=".6" stroke-width="6" filter="url(#blur)"/>
+<path d="M248 183 262 217" stroke="#d4f3ff" stroke-opacity=".74" stroke-width="1.8" filter="url(#soft)"/>
+<path d="M252 183 266 217" stroke="#7cb8ff" stroke-opacity=".6" stroke-width=".6"/>
+<path d="M282 177Q304 177 296 194" stroke="#d9d8ff" stroke-width="1.6" filter="url(#soft)"/>
+</g>
+<path d="M120 251C157 222 213 203 274 181Q291 175 297 182" stroke="#d8d8ff" stroke-opacity=".8" stroke-width=".5" stroke-linecap="round"/>
+<path d="M119 261Q123 276 144 263C179 239 217 223 258 216Q287 210 298 195" stroke="#a4faff" stroke-width=".7" stroke-linecap="round"/>
+<path d="M118 251Q113 260 122 266" stroke="#efffff" stroke-width=".75" stroke-linecap="round"/>
+</svg></svg>

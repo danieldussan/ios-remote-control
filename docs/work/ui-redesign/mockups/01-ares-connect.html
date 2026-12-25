@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ares Connect 2.x</title>
+<link rel="stylesheet" href="_shared/tokens.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{--bg:#eef2f8;--panel:#fff;--panel-2:#f4f7fc;--line:#dbe2ee;--fg:#0b1220;--fg-2:#46536b;--sig:#0a6f8a;--sig-fg:#fff;--sig-soft:#0a6f8a17;--ai:#5b4fd1;--ok:#137a48;--warn:#9a5b00;--err:#c0282d;--glow:#08b6e733;
+--font:"Schibsted Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#070c16;--panel:#0d1525;--panel-2:#121c30;--line:#1f2c47;--fg:#eaf2ff;--fg-2:#9aabc8;--sig:#24e6ff;--sig-fg:#041c39;--sig-soft:#24e6ff14;--ai:#b6c0ff;--ok:#4fe39a;--warn:#ffc35a;--err:#ff7b80;--glow:#24e6ff2e}}
+:root[data-theme=dark]{--bg:#070c16;--panel:#0d1525;--panel-2:#121c30;--line:#1f2c47;--fg:#eaf2ff;--fg-2:#9aabc8;--sig:#24e6ff;--sig-fg:#041c39;--sig-soft:#24e6ff14;--ai:#b6c0ff;--ok:#4fe39a;--warn:#ffc35a;--err:#ff7b80;--glow:#24e6ff2e}
+::selection{background:var(--sig-soft);color:var(--fg)}*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}input,textarea{caret-color:var(--sig)}
+:root{--out:cubic-bezier(.23,1,.32,1)}
+body{font-variant-numeric:tabular-nums;background:var(--bg);color:var(--fg);font:400 14px/1.5 var(--font);height:100dvh;overflow:hidden}
+h1,h2,h3,p{margin:0;max-width:none}p{color:var(--fg-2)}
+h1{font-size:22px;font-weight:800;letter-spacing:-.02em}h2{font-size:15px;font-weight:600}
+h3{font-size:13px;font-weight:600;color:var(--fg-2)}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:10px;min-height:38px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:500;transition:background-color .15s ease,border-color .15s ease,transform .14s var(--out)}
+button:active:not(:disabled){transform:scale(.97)}
+@media (hover:hover) and (pointer:fine){button:hover:not(:disabled){border-color:var(--sig)}.primary:hover{filter:brightness(1.08)}}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primary{background:var(--sig);border-color:var(--sig);color:var(--sig-fg);font-weight:600}
+.ghost{border-color:transparent;background:none}.danger{color:var(--err)}
+:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);height:100dvh}
+.side{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:14px;padding:14px;min-height:0}
+.brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:16px}
+.brand img{width:30px;height:30px}
+.nav{display:grid;gap:2px}.nav button{justify-content:flex-start;border-color:transparent;background:none}
+.nav button[aria-current=page]{background:var(--sig-soft);color:var(--sig)}
+.devs{display:grid;gap:4px;overflow:auto;align-content:start;flex:1;min-height:0}
+.dev{justify-content:flex-start;text-align:left;min-height:50px;padding:6px 10px;gap:10px;background:none;border-color:transparent}
+.dev[aria-pressed=true]{border-color:var(--sig);background:var(--sig-soft)}
+.dev b{display:block;font-weight:600;line-height:1.25}.dev small{display:block;font-size:12px;color:var(--fg-2)}
+.dev kbd{margin-left:auto}
+kbd{font:10px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--fg-2)}
+.led{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.led.ai{background:var(--ai);animation:pulse 1.4s infinite}.led.lock{background:var(--warn)}.led.off{background:var(--fg-2);opacity:.5}
+@keyframes pulse{50%{opacity:.35}}
+main{overflow:auto;min-width:0}
+.view{padding:20px 24px;display:grid;gap:18px;align-content:start}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.head{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.head .grow{flex:1;min-width:180px}
+.chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:12px;color:var(--fg-2);white-space:nowrap}
+.chip.ai{color:var(--ai);border-color:var(--ai)}.chip.warn{color:var(--warn);border-color:var(--warn)}.chip.soon{border-style:dashed}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:12px;align-content:start}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(196px,1fr))}
+.tile{padding:0;overflow:hidden;gap:0;text-align:left}
+.tile .shot{height:210px;display:grid;place-items:end center;background:radial-gradient(120% 80% at 50% 0,var(--sig-soft),transparent),var(--panel-2);padding-top:16px;overflow:hidden}
+.mini{width:112px;height:230px;border-radius:20px 20px 0 0;border:3px solid #060a12;border-bottom:0;overflow:hidden}
+.tile .meta{padding:12px 14px;display:grid;gap:6px;border-top:1px solid var(--line)}
+.tile .row{display:flex;gap:8px;align-items:center;font-weight:600}
+.tile .actions{display:flex;gap:6px;padding:0 14px 12px}.tile .actions button{flex:1;min-height:32px;font-size:12px}
+.control{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;min-height:0}
+.stage{display:grid;justify-items:center;align-content:start;gap:12px}
+.phone{position:relative;width:min(100%,calc((100dvh - 190px)*.462));min-width:240px;aspect-ratio:1170/2532;border-radius:42px;border:9px solid #04070d;box-shadow:0 0 0 1px var(--line),0 30px 60px -30px #000a;overflow:hidden}
+.phone.ai{box-shadow:0 0 0 3px var(--ai),0 30px 60px -30px #000a}
+.screen{position:absolute;inset:0;background:radial-gradient(90% 60% at 80% 75%,#24e6ff55,transparent),radial-gradient(80% 50% at 10% 20%,#6b67c8aa,transparent),#081e46;color:#fff;padding:10% 7% 7%;display:flex;flex-direction:column}
+.clock{display:flex;justify-content:space-between;font:600 12px var(--font)}
+.icons{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 10px;margin-top:22px}
+.icons i,.dock i{aspect-ratio:1;border-radius:24%;background:linear-gradient(150deg,var(--a),var(--b))}
+.dock{margin-top:auto;background:#ffffff22;border-radius:24px;padding:10px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.veil{position:absolute;inset:0;background:#04070dd9;color:#eaf2ff;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;padding:24px}.veil p{color:#b8c6e0}
+.veil button{background:#ffffff18;border-color:#ffffff40;color:#fff}
+.hw{display:flex;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:5px;flex-wrap:wrap;justify-content:center}
+.hw button{flex-direction:column;gap:2px;min-width:58px;min-height:50px;font-size:11px;border-color:transparent}
+.tabs{display:grid;grid-auto-flow:column;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:3px}
+.tabs button{border:0;background:none;min-height:32px;padding:0 8px;font-size:13px}.tabs button[aria-selected=true]{background:var(--panel);box-shadow:0 1px 4px #0003;color:var(--sig)}
+textarea,input[type=text],input[type=password]{width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.log{display:grid;gap:0;font-size:13px}.log div{display:grid;grid-template-columns:52px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line)}.log time{font:11px var(--mono);color:var(--fg-2)}
+.line{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}.line:first-of-type{border:0}.line small{display:block;color:var(--fg-2)}
+.switch{width:44px;min-width:44px;height:26px;min-height:26px;border-radius:99px;padding:0;position:relative;background:var(--panel-2)}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--fg-2);transition:transform .18s}
+.switch[aria-checked=true]{background:var(--sig);border-color:var(--sig)}.switch[aria-checked=true]::after{transform:translateX(18px);background:var(--sig-fg)}
+.cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+.steps{display:flex;gap:6px;list-style:none;margin:0;padding:0}.steps li{flex:1;height:4px;border-radius:4px;background:var(--line)}.steps li.done{background:var(--sig)}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--fg);padding:22px;width:min(440px,calc(100vw - 32px));box-shadow:0 30px 80px #0008}
+dialog[open]{display:grid;gap:14px;transition:opacity .2s var(--out),transform .2s var(--out);@starting-style{opacity:0;transform:scale(.96)}}
+dialog.instant{transition:none}dialog::backdrop{background:#040812b3;backdrop-filter:blur(3px)}
+.end{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.pal button{width:100%;justify-content:flex-start;border-color:transparent}
+.toast{position:fixed;left:50%;bottom:64px;translate:-50% 0;background:var(--fg);color:var(--bg);border-radius:10px;padding:9px 16px;opacity:0;pointer-events:none;translate:-50% 0;transform:translateY(8px);transition:opacity .2s var(--out),transform .2s var(--out);z-index:9}.toast.on{opacity:1;transform:none}
+.demo{position:fixed;right:10px;bottom:10px;z-index:5;display:flex;gap:4px;align-items:center;background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:5px 8px;font:11px var(--mono);max-width:calc(100vw - 20px);overflow:auto}
+.demo button{min-height:28px;padding:0 8px;font-size:11px}.demo button[aria-pressed=true]{border-color:var(--sig);color:var(--sig)}
+.tabbar{display:none}
+@media (max-width:1100px){.control{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){
+ .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+ .side{border:0;border-bottom:1px solid var(--line);padding:10px 12px;gap:8px}.brand,.side h3,.side .nav,.side .account,.dev kbd,.dev small{display:none}
+ .devs{display:flex;overflow-x:auto;flex:none}.dev{min-height:40px;white-space:nowrap;border-color:var(--line)}
+ .view{padding:14px 12px 60px}.phone{width:min(78vw,calc((100dvh - 410px)*.462));min-width:180px}
+ .hw button{min-width:48px}
+ .grid{grid-template-columns:minmax(0,1fr);gap:8px}.tile{grid-template-columns:76px minmax(0,1fr)}.tile>button{grid-column:1/-1;display:grid!important;grid-template-columns:76px minmax(0,1fr)}.tile .shot{height:92px;padding-top:10px}.mini{width:48px;border-radius:10px 10px 0 0;border-width:2px}.mini .screen{display:none}.mini{height:100px;background:#081e46}.tile .meta{border:0;align-content:center}.tile .actions{display:none}
+ .head button:not(.primary) span,.head kbd{display:none}.head .grow{min-width:0}
+ .tabbar .later{display:none}.tabbar{display:grid;grid-auto-flow:column;border-top:1px solid var(--line);background:var(--panel)}.tabbar button{flex-direction:column;gap:2px;border:0;background:none;border-radius:0;min-height:56px;font-size:10px;padding:0}.tabbar button[aria-current=page]{color:var(--sig)}
+ .demo{position:static;margin:0 12px 8px;grid-row:4}.app{height:calc(100dvh - 44px)}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Navegación">
+    <div class="brand"><img src="_shared/icon.svg" alt="">Ares Connect</div>
+    <nav class="nav" data-nav></nav>
+    <h3>iPhones · <span id="count"></span> de 10</h3>
+    <div class="devs" id="devs"></div>
+    <button class="account ghost" data-go="ajustes">Plan Ares activo</button>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+  <nav class="tabbar" data-nav aria-label="Secciones"></nav>
+</div>
+<div class="demo" role="group" aria-label="Estados de ejemplo"><span>demo:</span></div>
+<dialog id="dlg" aria-labelledby="dt"></dialog>
+<div class="toast" role="status" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+const P={grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',phone:'M8 2h8a2 2 0 012 2v16a2 2 0 01-2 2H8a2 2 0 01-2-2V4a2 2 0 012-2zM11 18h2',key:'M15 7a4 4 0 11-3.5 5.9L5 19v-3H3v-3l6-4A4 4 0 0115 7z',gear:'M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',spark:'M12 3l2 6 6 3-6 2-2 7-2-7-6-2 6-3z',clock:'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2',home:'M4 11l8-7 8 7v9H4z',lock:'M6 11h12v9H6zM9 11V8a3 3 0 016 0v3',vol:'M4 9v6h4l5 4V5L8 9zM17 9a5 5 0 010 6',cam:'M4 8h3l2-3h6l2 3h3v11H4zM12 10a3 3 0 100 6 3 3 0 000-6z',full:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',plus:'M12 5v14M5 12h14',search:'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4'};
+const ic=n=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+const D=[
+ {n:'iPhone 13 · Trabajo',link:'USB',s:'live',ios:'27.2.1',bat:'80%',h:195},
+ {n:'iPhone 13 · Casa',link:'Tailscale',s:'ai',ios:'27.2.1',bat:'64%',h:262},
+ {n:'iPhone XR · Ventas',link:'Tailscale',s:'lock',ios:'27.1',bat:'41%',h:150},
+ {n:'iPhone 15 · Soporte',link:'USB',s:'live',ios:'27.2',bat:'97%',h:20},
+ {n:'iPhone 12 · Reserva',link:'Tailscale',s:'off',ios:'27.0',bat:'—',h:220}];
+const ST={live:['Conectado',''],ai:['La IA lo está usando','ai'],lock:['Bloqueado','warn'],off:['Sin conexión',''],re:['Reconectando…','warn'],nov:['Video en pausa','']};
+const led=s=>`<span class="led ${s==='ai'?'ai':s==='lock'||s==='re'?'lock':s==='off'?'off':''}"></span>`;
+let view='flota', cur=0, tab='acciones', step=1, empty=false;
+const NAV=[['flota','Flota','grid'],['control','Control','phone'],['secretos','Secretos','key'],['auto','Automatizar','clock'],['asistente','Asistente','spark'],['ajustes','Ajustes','gear']];
+const icons=(h,n=12)=>Array.from({length:n},(_,i)=>`<i style="--a:hsl(${h+i*23} 80% 68%);--b:hsl(${h+i*23+30} 70% 45%)"></i>`).join('');
+const screen=d=>`<div class="screen"><div class="clock"><span>9:41</span><span>${d.bat}</span></div><div class="icons">${icons(d.h)}</div><div class="dock">${icons(d.h+90,4)}</div></div>`;
+const head=(t,sub,right='')=>`<header class="head"><div class="grow"><h1>${t}</h1><p>${sub}</p></div>${right}<button data-act="palette">${ic('search')}<span>Buscar</span> <kbd>Ctrl K</kbd></button></header>`;
+const sw=(label,desc,on)=>`<div class="line"><div><b>${label}</b><small>${desc}</small></div><button class="switch" role="switch" aria-checked="${on}" aria-label="${label}"></button></div>`;
+
+const V={
+flota(){
+ if(empty) return head('Tu flota','Todavía no hay iPhones')+`<div class="card" style="justify-items:center;text-align:center;padding:56px 24px">${ic('phone')}<h2>Conecta tu primer iPhone</h2><p>Necesitas un cable una sola vez. Te guiamos paso a paso.</p><button class="primary" data-act="add">${ic('plus')}Agregar iPhone</button></div>`;
+ const n=s=>D.filter(d=>d.s===s).length;
+ return head('Tu flota',`${D.length-n('off')} conectados · ${n('ai')} en uso por la IA · ${n('lock')} bloqueado`,`<button class="primary" data-act="add">${ic('plus')}Agregar iPhone</button>`)+
+ `<div class="grid">${D.map((d,i)=>`<article class="card tile"><button class="ghost" style="padding:0;display:block;border-radius:0;text-align:left" data-open="${i}" aria-label="Controlar ${d.n}, ${ST[d.s][0]}">
+ <div class="shot"><div class="mini" style="position:relative;${d.s==='off'?'filter:grayscale(1) opacity(.4)':d.s==='lock'?'filter:brightness(.45)':''}">${screen(d)}</div></div>
+ <div class="meta"><div class="row">${led(d.s)}<span>${d.n}</span></div><p>${d.link} · <span style="${d.s==='ai'?'color:var(--ai)':d.s==='lock'?'color:var(--warn)':''}">${ST[d.s][0]}</span></p></div></button>
+ <div class="actions">${d.s==='off'?'<button data-act="retry">Reintentar</button>':d.s==='lock'?'<button data-act="unlock">Desbloquear</button>':'<button data-act="shot">Captura</button><button data-act="lockp">Bloquear</button>'}</div></article>`).join('')}
+</div>
+ <p style="font-size:12px"><b>Futuro:</b> las miniaturas mostrarían la última captura; no están en la 2.0.</p>`;
+},
+control(){
+ const d=D[cur], s=d.s;
+ const veil={lock:`<div class="veil">${ic('lock')}<b>iPhone bloqueado</b><p>Se desbloquea solo cuando haya una acción, o hazlo ahora.</p><button data-act="unlock">Desbloquear</button></div>`,
+  off:`<div class="veil">${ic('phone')}<b>Sin conexión</b><p>Revisa que Tailscale esté activo en el iPhone.</p><button data-act="retry">Reintentar</button></div>`,
+  re:`<div class="veil"><span class="led lock"></span><b>Reconectando…</b><p>Los otros iPhones siguen funcionando.</p></div>`,
+  nov:`<div class="veil"><b>Video en pausa</b><p>Sigue conectado sin gastar datos.</p><button data-act="resume">Reanudar video</button></div>`}[s]||'';
+ const panes={
+ acciones:`<div class="card"><h3>Acciones rápidas</h3><button data-act="shot">${ic('cam')}Guardar captura</button><button data-act="secret">${ic('key')}Escribir un secreto</button><button data-act="pause">Pausar video</button><button data-act="restart">Reiniciar conexión</button>${sw('Modo ligero','Menos nitidez, menos datos',false)}</div>`,
+ texto:`<div class="card"><h3>Portapapeles</h3><label for="tx">Texto para el iPhone</label><textarea id="tx" rows="4" placeholder="Escribe o pega aquí"></textarea><button class="primary" data-act="paste">Pegar en el iPhone</button><button data-act="fetch">Traer lo copiado</button></div><div class="card"><h3>Teclado</h3><div class="line"><div><b>Español (Colombia)</b><small>Escribe directo con tu teclado</small></div><button data-act="kb">Cambiar</button></div></div>`,
+ actividad:`<div class="card"><h3>Actividad de este iPhone</h3><div class="log"><div><time>09:41</time><span>La IA abrió <b>Calendario</b></span></div><div><time>09:38</time><span>Escribiste un texto</span></div><div><time>09:30</time><span>Secreto <b>PIN_CODE</b> aprobado por ti</span></div><div><time>09:12</time><span>Se desbloqueó solo</span></div><div><time>08:55</time><span>Reconectado por Tailscale</span></div></div></div>`};
+ return head(d.n,`iOS ${d.ios} · ${d.link} · batería ${d.bat}`,`<span class="chip ${ST[s][1]}">${led(s)}${ST[s][0]}${s==='live'?' · 28 fps':''}</span>`)+
+ `<div class="control"><section class="stage" aria-label="Pantalla del iPhone">
+ ${s==='ai'?`<div class="card" style="grid-auto-flow:column;align-items:center;border-color:var(--ai)">${led('ai')}<span>La IA está usando este iPhone</span><button data-act="take">Tomar control</button></div>`:''}
+ <div class="phone ${s==='ai'?'ai':''}">${screen(d)}${veil}</div>
+ <div class="hw" role="toolbar" aria-label="Botones del iPhone">${[['home','Inicio'],['lock','Bloquear'],['vol','Vol −'],['vol','Vol +'],['cam','Captura'],['full','Ampliar']].map(([i,l])=>`<button data-act="hw" data-l="${l}" ${s==='off'?'disabled':''}>${ic(i)}${l}</button>`).join('')}</div></section>
+ <aside style="display:grid;gap:12px;align-content:start" aria-label="Herramientas"><div class="tabs" role="tablist">${[['acciones','Acciones'],['texto','Texto'],['actividad','Actividad']].map(([k,l])=>`<button role="tab" aria-selected="${tab===k}" data-tab="${k}">${l}</button>`).join('')}</div>${panes[tab]}<div class="card"><h3>Este iPhone</h3>${[['Conexión',d.link+' · automática'],['Desbloqueo automático','Desactivado'],['Última actividad','Hace 2 min']].map(([k,v])=>`<div class="line"><span>${k}</span><b>${v}</b></div>`).join('')}<button data-go="ajustes">Ajustes de este iPhone</button></div></aside></div>`;
+},
+secretos(){return head('Secretos','Se guardan en el llavero de tu equipo. La IA nunca ve el valor.','<button class="primary" data-act="newsecret">Nuevo secreto</button>')+
+ `<div class="cols"><div class="card"><h3>Guardados</h3>${[['PIN_CODE','Desbloqueo · 2 iPhones'],['WIFI_OFICINA','Pide aprobación siempre'],['CORREO_SOPORTE','Usado hace 2 días']].map(([n,s])=>`<div class="line"><div><b style="font-family:var(--mono)">${n}</b><small>${s}</small></div><button data-act="edit">Editar</button></div>`).join('')}</div>
+ <div class="card"><h3>Aprobaciones</h3>${sw('Pedir aprobación','Antes de escribir cualquier secreto',true)}<p>La aprobación dice siempre en qué iPhone se va a escribir.</p><button data-act="secret">Ver ejemplo de solicitud</button></div></div>`},
+auto(){return head('Automatizar','Revisiones que corren solas y avisos','<span class="chip soon">Futuro · fase 2</span>')+
+ `<div class="cols"><div class="card"><h3>Programadas</h3>${sw('Revisar conexión','Cada 5 min · todos los iPhones',true)}${sw('Batería baja','Avisar por debajo del 20 %',true)}${sw('Captura diaria','9:00 · solo Ventas',false)}<button>${ic('plus')}Nueva tarea</button></div>
+ <div class="card"><h3>Últimos avisos</h3><div class="log"><div><time>08:50</time><span><b>Reserva</b> dejó de responder</span></div><div><time>07:00</time><span><b>Ventas</b> con 18 % de batería</span></div></div></div></div>`},
+asistente(){return head('Asistente','Pide cosas sobre tus iPhones con tu propia API key','<span class="chip soon">Futuro · fase 3</span>')+
+ `<div class="card" style="max-width:760px"><p style="justify-self:end;background:var(--sig-soft);color:var(--fg);padding:10px 14px;border-radius:14px">Revisa si el iPhone de Ventas tiene mensajes sin leer</p><p>Voy a desbloquear <b>iPhone XR · Ventas</b> y abrir Mensajes. No envío nada sin preguntarte.</p>
+ <div class="line"><div><b>Desbloquear iPhone XR · Ventas</b><small>Usa PIN_CODE · un solo intento</small></div><span><button data-act="deny">Rechazar</button> <button class="primary" data-act="unlock">Permitir</button></span></div>
+ <label for="ask">Mensaje</label><input id="ask" type="text" placeholder="¿Qué quieres que haga?"><div class="end"><span class="chip">Modelo: el tuyo (OpenRouter, DeepSeek, Claude…)</span><button class="primary" data-act="send">Enviar</button></div></div>`},
+ajustes(){const d=D[cur];return head('Ajustes',`Los de iPhone aplican a ${d.n}`)+
+ `<div class="cols"><div class="card"><h3>Este iPhone</h3><label for="nm">Nombre</label><input id="nm" type="text" value="${d.n}"><div class="line"><div><b>Conexión</b><small>Cable si está conectado, si no Tailscale</small></div><div class="tabs" role="radiogroup" aria-label="Conexión"><button role="radio" aria-selected="true" data-seg>Auto</button><button role="radio" aria-selected="false" data-seg>USB</button><button role="radio" aria-selected="false" data-seg>Red</button></div></div>
+ ${sw('Desbloqueo automático','Usa el PIN guardado. Quien controle tu IA podrá entrar.',false)}<button class="danger" data-act="remove">Quitar este iPhone</button></div>
+ <div class="card"><h3>Conectar tu IA</h3><p>Copia el comando y pégalo en Claude Code u otro cliente MCP.</p><input type="text" readonly aria-label="Comando MCP" value="claude mcp add iphone -- ares-connect-agent mcp"><button data-act="copy">Copiar comando</button></div>
+ <div class="card"><h3>Acceso remoto</h3>${sw('Entrar desde tu teléfono','Por tu red de Tailscale, nunca pública',true)}<div class="line"><div><b style="font-family:var(--mono)">mi-pc.tailnet.ts.net</b><small>Escanea para abrir en el teléfono</small></div><button data-act="qr">Ver QR</button></div></div>
+ <div class="card"><h3>Aplicación</h3><div class="line"><div><b>Versión 2.0.0</b><small>Al día</small></div><button data-act="upd">Buscar actualización</button></div><div class="line"><div><b>Cuenta</b><small>Plan Ares activo</small></div><button data-act="out">Cerrar sesión</button></div></div></div>`}
+};
+
+function render(){
+ $('#count').textContent=empty?0:D.length;
+ $('#devs').innerHTML=(empty?'':D.map((d,i)=>`<button class="dev" data-open="${i}" aria-pressed="${view==='control'&&i===cur}">${led(d.s)}<span><b>${d.n.split(' · ')[1]}</b><small>${d.n.split(' · ')[0]} · ${d.link}</small></span><kbd>${i+1}</kbd></button>`).join(''))+`<button class="ghost" data-act="add">${ic('plus')}Agregar</button>`;
+ all('[data-nav]').forEach(n=>n.innerHTML=NAV.map(([k,l,i])=>`<button data-go="${k}" class="${k==='auto'?'later':''}" aria-label="${l}" ${view===k?'aria-current="page"':''}>${ic(i)}<span>${l}</span></button>`).join(''));
+ $('#main').innerHTML=`<div class="view">${V[view]()}</div>`;
+}
+const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),1800)};
+function dialog(html){const d=$('#dlg');if(d.open)d.classList.add('instant');d.innerHTML=html;if(!d.open)d.showModal()}
+const close='<button data-act="close">Cancelar</button>';
+function wizard(){
+ const S=[['Conecta el cable','Conecta el iPhone a este equipo y desbloquéalo.','Buscando iPhone…'],['Confía en este equipo','En el iPhone pulsa «Confiar» y escribe tu código.','Esperando confirmación…'],['Modo de desarrollador','Lo activamos por ti. El iPhone se reiniciará.','Se hace una sola vez.'],['Acceso sin cable','Opcional: emparejar para usarlo por Tailscale.','Puedes hacerlo después.'],['Ponle un nombre','Así lo verás en la lista y lo llamará tu IA.','']][step-1];
+ dialog(`<ol class="steps" aria-label="Paso ${step} de 5">${[1,2,3,4,5].map(i=>`<li class="${i<=step?'done':''}"></li>`).join('')}</ol><h2 id="dt">${S[0]}</h2><p>${S[1]}</p>${step===5?'<label for="wn">Nombre</label><input id="wn" type="text" value="iPhone 14 · Bodega">':`<span class="chip">${S[2]}</span>`}<div class="end">${close}${step>1?'<button data-act="back">Atrás</button>':''}<button class="primary" data-act="next">${step===5?'Terminar':step===3?'Activar':step===4?'Emparejar':'Continuar'}</button></div>`);
+}
+function palette(keyed){
+ $('#dlg').classList.toggle('instant',!!keyed);
+ dialog(`<h2 id="dt">Ir a…</h2><label for="q">Buscar iPhone o sección</label><input id="q" type="text" autocomplete="off" autofocus><div class="pal">${D.map((d,i)=>`<button data-open="${i}">${led(d.s)}${d.n}</button>`).join('')}${NAV.map(([k,l,i])=>`<button data-go="${k}">${ic(i)}${l}</button>`).join('')}</div>`);
+ $('#q').oninput=e=>all('.pal button').forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+}
+const go=v=>{view=v;$('#dlg').close();$('#dlg').classList.remove('instant');render();$('#main').focus({preventScroll:true})};
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.go)return go(b.dataset.go);
+ if(b.dataset.open){cur=+b.dataset.open;empty=false;return go('control')}
+ if(b.dataset.tab){tab=b.dataset.tab;return render()}
+ if(b.dataset.state){const s=b.dataset.state;empty=s==='empty';if(!empty){D[cur].s=s;view='control'}else view='flota';all('.demo button').forEach(x=>x.setAttribute('aria-pressed',x===b));return render()}
+ if(b.role==='switch')return b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true');
+ if('seg' in b.dataset)return[...b.parentNode.children].forEach(x=>x.setAttribute('aria-selected',x===b));
+ const a=b.dataset.act;if(!a)return;
+ if(a==='add'){step=1;return wizard()}
+ if(a==='next'){if(step===5){$('#dlg').close();return toast('iPhone agregado')}step++;return wizard()}
+ if(a==='back'){step--;return wizard()}
+ if(a==='close')return $('#dlg').close();
+ if(a==='palette')return palette();
+ if(a==='secret')return dialog(`<h2 id="dt">¿Escribir PIN_CODE en ${D[cur].n}?</h2><p>Lo pide la IA. El valor no se muestra ni se comparte con ella.</p><div class="end"><button data-act="close">Rechazar</button><button class="primary" data-act="ok">Aprobar solo en este iPhone</button></div>`);
+ if(a==='remove')return dialog(`<h2 id="dt">¿Quitar ${D[cur].n}?</h2><p>Dejará de aparecer. El emparejamiento se conserva en este equipo.</p><div class="end">${close}<button class="danger" data-act="ok">Quitar</button></div>`);
+ if(a==='newsecret'||a==='edit')return dialog(`<h2 id="dt">Secreto</h2><label for="sn">Nombre</label><input id="sn" type="text" placeholder="PIN_CODE"><label for="sv">Valor</label><input id="sv" type="password" autocomplete="new-password"><div class="end">${close}<button class="primary" data-act="ok">Guardar</button></div>`);
+ if(a==='ok'){$('#dlg').close();return toast('Hecho')}
+ const set=(s,m)=>{D[cur].s=s;render();toast(m)};
+ if(a==='unlock'||a==='resume'||a==='retry'){const t=b.closest('.tile');if(t)cur=+t.querySelector('[data-open]').dataset.open;return set('live',a==='unlock'?'Desbloqueado':'Conectado')}
+ if(a==='take')return set('live','Tienes el control');
+ if(a==='pause')return set('nov','Video en pausa');
+ if(a==='restart')return set('re','Reiniciando conexión');
+ toast({shot:'Captura guardada',paste:'Pegado en el iPhone',copy:'Comando copiado',hw:b.dataset.l,fetch:'Texto traído'}[a]||'Ejemplo: sin efecto en el mockup');
+});
+addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();return palette(true)}
+ if(!$('#dlg').open&&!e.target.matches('input,textarea')&&D[+e.key-1]){cur=+e.key-1;go('control')}
+});
+[['live','Normal'],['ai','IA'],['lock','Bloqueado'],['re','Reconecta'],['off','Sin red'],['nov','Sin video'],['empty','Vacío']].forEach(([s,l])=>$('.demo').insertAdjacentHTML('beforeend',`<button data-state="${s}">${l}</button>`));
+const h=location.hash.slice(1);if(V[h])view=h;render();
+</script>
+</body>
+</html>
