@@ -58,7 +58,6 @@ body {
   background: var(--bg);
   color: var(--fg);
   font: 400 14px/1.5 var(--font);
-  font-variant-numeric: tabular-nums;
 }
 ::selection {
   background: var(--sig-soft);

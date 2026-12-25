@@ -14,10 +14,12 @@
   const empty = $derived(noIphones(devices));
   const states = $derived(devices.map((d) => tileState(d, agent.online)));
   const count = (...of: string[]) => String(states.filter((s) => of.includes(s)).length);
+  // An unknown lock state is not "unlocked", so no count until every connected iPhone reports one.
+  const lockKnown = $derived(devices.every((d, i) => !['connected', 'ai', 'locked'].includes(states[i]) || d.locked !== undefined));
   const summary = $derived(
     empty
       ? t(lang, 'fleet_none')
-      : t(lang, 'fleet_sub').replace('{on}', count('connected', 'ai', 'locked')).replace('{ai}', count('ai')).replace('{locked}', count('locked'))
+      : t(lang, 'fleet_sub').replace('{on}', count('connected', 'ai', 'locked')).replace('{ai}', count('ai')) + (lockKnown ? t(lang, 'fleet_locked').replace('{locked}', count('locked')) : '')
   );
 </script>
 
