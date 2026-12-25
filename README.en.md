@@ -10,7 +10,7 @@
 
 ## What it is
 
-A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an [MCP server](docs/mcp.md) (guide in Spanish) so your AI can control the phone while you watch, and remote access from another device on your private network.
+A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an [MCP server](docs/mcp.md) (guide in Spanish) so your AI can control the phone while you watch, and remote access from another device on your private network. With the app open, the MCP's screenshots are light and work on slow networks; without it, or with `--full-screenshots`, they are the iPhone's originals, several MB each.
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
