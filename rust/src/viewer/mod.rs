@@ -3,6 +3,7 @@
 
 pub mod codec;
 pub mod http;
+pub mod key_picture;
 pub mod level;
 pub mod private;
 pub mod session;

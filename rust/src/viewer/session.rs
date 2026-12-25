@@ -3,8 +3,9 @@
 use std::{
     cell::Cell,
     future::{Future, pending},
+    io,
     path::PathBuf,
-    pin::pin,
+    pin::{Pin, pin},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -27,7 +28,12 @@ use crate::{
     secret::Secret,
     stats::Stats,
     turn::{Person, now_ms},
-    viewer::{codec, level::Level, private::Private},
+    viewer::{
+        codec,
+        key_picture::{KeyPicture, Requests},
+        level::Level,
+        private::Private,
+    },
 };
 
 /// Pictures waiting for a slow page before its deltas are dropped.
@@ -54,6 +60,8 @@ const LINGER: Duration = Duration::from_secs(3);
 const PING_EVERY: Duration = Duration::from_secs(15);
 /// A question takes at least three round trips, and a slow link has seconds of each.
 const PING_TIMEOUT: Duration = Duration::from_secs(20);
+/// A round trip that takes longer gives up on the pictures that wait for it.
+const TRIP_LIMIT: Duration = Duration::from_secs(8);
 /// Late answers in a row that mean the tunnel is gone.
 const PING_MISSES: u32 = 2;
 /// A session that failed sooner than this would only fail again in a loop.
@@ -78,6 +86,8 @@ pub struct Hub {
     /// When any viewer was last seen.
     seen: Arc<Mutex<Option<Instant>>>,
     subscribed: Arc<Notify>,
+    /// Who waits for one key picture without watching.
+    captures: Arc<Mutex<Requests>>,
     /// Pictures are flowing.
     video: Arc<watch::Sender<bool>>,
     kept: Kept,
@@ -214,6 +224,7 @@ impl Hub {
             h264_seen: Arc::default(),
             seen: Arc::default(),
             subscribed: Arc::default(),
+            captures: Arc::default(),
             video: Arc::new(watch::Sender::new(false)),
             kept,
         }
@@ -244,13 +255,31 @@ impl Hub {
         self.lock().iter().any(|sub| !sub.queue.is_closed())
     }
 
-    /// How long nobody has been watching; zero while someone is, `None` if nobody ever did.
+    /// One key picture the iPhone sends from now on; `hevc` says whether whoever asks
+    /// can decode it. A dropped sender means there is none; dropping the receiver
+    /// withdraws the request.
+    pub fn key_picture(&self, hevc: bool) -> oneshot::Receiver<KeyPicture> {
+        let picture = self.captures().add(hevc);
+        self.subscribed.notify_one();
+        picture
+    }
+
+    pub(crate) fn captures(&self) -> MutexGuard<'_, Requests> {
+        self.captures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How long the video has been wanted by nobody: zero while a page watches or a
+    /// capture waits, `None` if no page ever did and none does.
     pub fn unwatched(&self, now: Instant) -> Option<Duration> {
         let mut subscribers = self.lock();
         subscribers.retain(|sub| !sub.queue.is_closed());
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         if !subscribers.is_empty() {
             *seen = Some(now);
+        }
+        // Without touching `seen`: once served, the video does not linger.
+        if self.captures().waiting() {
+            return Some(Duration::ZERO);
         }
         seen.map(|at| now - at)
     }
@@ -299,7 +328,9 @@ impl Hub {
             *seen = Some(now);
             return true;
         }
+        // A capture decides only when no page is there to have its codec changed.
         seen.is_some_and(|at| now - at < H264_GRACE)
+            || (subscribers.is_empty() && self.captures().needs_h264())
     }
 
     pub fn codec(&self) -> Option<String> {
@@ -322,6 +353,7 @@ impl Hub {
         if unit.key
             && let Some(codec) = codec::codec_string(&unit.annexb)
         {
+            self.captures().deliver(&codec, &unit.annexb);
             self.codec.send_if_modified(|current| {
                 let changed = current.as_ref() != Some(&codec);
                 if changed {
@@ -363,6 +395,7 @@ impl Hub {
     /// Ends every video response.
     pub fn close(&self) {
         self.lock().clear();
+        self.captures().clear();
     }
 
     /// The stream is being replaced: everyone restarts from the next key picture.
@@ -597,6 +630,25 @@ enum Over<'a> {
     Level(Open<'a, ()>),
 }
 
+/// Whether the round trip answered in time.
+type Trip = Pin<Box<dyn Future<Output = bool> + Send>>;
+
+fn trip(ask: impl Future<Output = io::Result<Duration>> + Send + 'static) -> Trip {
+    Box::pin(async { matches!(timeout(TRIP_LIMIT, ask).await, Ok(Ok(_))) })
+}
+
+async fn answered(trip: &mut Option<Trip>) -> bool {
+    match trip {
+        Some(trip) => trip.await,
+        None => pending().await,
+    }
+}
+
+/// A failure to stream that is only the failure of captures: nobody else wanted the video.
+fn only_captures(hub: &Hub, held: &Cell<bool>) -> bool {
+    !hub.watched() && !held.get()
+}
+
 /// Pumps the open stream, of level `open`, until it has to end, or fails.
 async fn video<'a>(
     device: &mut Device,
@@ -607,6 +659,9 @@ async fn video<'a>(
     gate: &'a Gate<()>,
 ) -> anyhow::Result<Over<'a>> {
     let mut wait = KeyWait::default();
+    // For the captures: the round trip that makes one fresh, and the last key request.
+    let mut round = None;
+    let mut asked: Option<Instant> = None;
     let mut have_key = false;
     let mut last = Instant::now();
     let mut tick = interval(Duration::from_millis(100));
@@ -616,8 +671,18 @@ async fn video<'a>(
             // Kept across ticks: dropping it could lose the picture being acknowledged.
             let mut next = pin!(stream.next());
             loop {
+                // In order: what was queued before the answer of a round trip is read first.
                 tokio::select! {
+                    biased;
                     unit = &mut next => break Event::Picture(unit),
+                    in_time = answered(&mut round) => {
+                        round = None;
+                        if in_time {
+                            hub.captures().round_answered();
+                        } else {
+                            hub.captures().round_failed();
+                        }
+                    }
                     _ = tick.tick() => {
                         let now = Instant::now();
                         if !should_be_open(true, hub.unwatched(now), held.get()) {
@@ -634,7 +699,29 @@ async fn video<'a>(
                         }
                         let wanted = !have_key || last.elapsed() >= SILENCE || hub.wants_key();
                         let latency = hub.kept.stats.latency_ms(now_ms());
-                        let step = wait.poll(wanted, now, latency.map(Duration::from_millis));
+                        let latency = latency.map(Duration::from_millis);
+                        let mut step = wait.poll(wanted, now, latency);
+                        let mut captures = hub.captures();
+                        if round.is_none() && captures.wants_round() {
+                            captures.round_started();
+                            match device.round_trip() {
+                                Ok(ask) => round = Some(trip(ask)),
+                                Err(_) => captures.round_failed(),
+                            }
+                            asked = None;
+                        }
+                        // Their requests stay out of `wait`: they never restart the stream.
+                        let retry = (latency.unwrap_or_default() * 2).max(KEY_RETRY);
+                        if step == Step::Idle
+                            && captures.waiting()
+                            && asked.is_none_or(|at| now - at >= retry)
+                        {
+                            step = Step::Request;
+                        }
+                        drop(captures);
+                        if step == Step::Request {
+                            asked = Some(now);
+                        }
                         if step != Step::Idle {
                             break Event::Act(step);
                         }
@@ -659,8 +746,22 @@ async fn video<'a>(
                 }
                 hub.reset();
                 have_key = false;
-                *slot = Some(start_stream(device).await?);
+                hub.captures().freshen();
+                round = None;
+                match start_stream(device).await {
+                    Ok(stream) => *slot = Some(stream),
+                    Err(error) if !broken(&error) && only_captures(hub, held) => {
+                        eprintln!("capture: {error:#}");
+                        hub.captures().clear();
+                        return Ok(Over::Unwatched);
+                    }
+                    Err(error) => return Err(error),
+                }
                 last = Instant::now();
+            }
+            Event::Act(Step::Rebuild) if only_captures(hub, held) => {
+                hub.captures().clear();
+                return Ok(Over::Unwatched);
             }
             Event::Act(Step::Rebuild) => bail!("no key picture arrived"),
             Event::Act(Step::Idle) => {}
@@ -733,7 +834,18 @@ async fn viewing(
         let level = hub.level();
         device.bitrate_cap = level.ceiling();
         device.h264 = hub.needs_h264(Instant::now());
-        *slot = Some(start_stream(device).await?);
+        hub.captures().freshen();
+        match start_stream(device).await {
+            Ok(stream) => *slot = Some(stream),
+            Err(error) if !broken(&error) && only_captures(hub, held) => {
+                eprintln!("capture: {error:#}");
+                hub.captures().clear();
+                shut = None;
+                hub.set_video(false);
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
         drop(shut.take());
         match video(device, slot, hub, held, level, gate).await? {
             Over::Codec => return Ok(()),
@@ -916,7 +1028,8 @@ pub async fn replay(
                     continue;
                 }
                 // Like a key frame request: the file starts on one.
-                if hub.wants_key() {
+                let capture = hub.captures().freshen();
+                if capture || hub.wants_key() {
                     at = 0;
                 }
                 hub.publish(&units[at]);
