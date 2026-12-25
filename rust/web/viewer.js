@@ -17,15 +17,14 @@ $("#reconnect").addEventListener("click", async () => {
   else failed(t("open_again"));
 });
 
-// Inside the app this bar is the only one: the panel hides its own and opens its settings for us.
+// Inside the app the panel owns search, secrets and settings: this page only asks for them.
 // Nothing secret is sent, so any parent origin will do.
 if (window.parent !== window) {
   addEventListener("message", ({ source, data }) => {
     if (source === window.parent && data?.iosrc === "device") $("#title").textContent = data.name;
   });
-  for (const [id, iosrc] of [["#settings", "settings"], ["#ai", "ai"]]) {
-    $(id).hidden = false;
+  for (const node of document.querySelectorAll(".in-app")) node.hidden = false;
+  for (const [id, iosrc] of [["#search", "palette"], ["#secret", "secret"], ["#settings", "settings"]])
     $(id).addEventListener("click", () => window.parent.postMessage({ iosrc }, "*"));
-  }
   window.parent.postMessage({ iosrc: "ready" }, "*");
 }

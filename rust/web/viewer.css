@@ -1,20 +1,38 @@
-:root {
-  color-scheme: light dark;
-  /* Same names and values as the panel: no color jump when the viewer opens. */
-  --background: light-dark(oklch(0.972 0.008 250), oklch(0.145 0.014 258));
-  --card: light-dark(oklch(1 0 0), oklch(0.185 0.02 260));
-  --foreground: light-dark(oklch(0.2 0.03 262), oklch(0.968 0.007 248));
-  --muted-fg: light-dark(oklch(0.38 0.03 260), oklch(0.767 0.027 261));
-  --primary: light-dark(oklch(0.55 0.11 222), oklch(0.9 0.065 215));
-  --on-primary: light-dark(oklch(0.99 0 0), oklch(0.24 0.045 245));
-  --border: light-dark(oklch(0.9 0.014 255), oklch(0.75 0.03 255 / 16%));
-  --ring: light-dark(oklch(0.65 0.12 215), oklch(0.9 0.065 215));
-  --danger: light-dark(oklch(0.577 0.245 27), oklch(0.704 0.191 22));
-  --ok: light-dark(oklch(0.55 0.13 150), oklch(0.78 0.16 155));
-  --warn: light-dark(oklch(0.6 0.13 70), oklch(0.8 0.14 75));
-  --hover: color-mix(in oklab, var(--foreground) 6%, var(--card));
-  --radius: 10px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+/* Colors and fonts come from tokens.css, shared with the panel. */
+
+/* Relative urls: the session cookie only covers /d/{id}/. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("fonts/schibsted-grotesk-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
+    U+2122, U+2212;
+}
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("fonts/schibsted-grotesk-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02AF, U+1E00-1EFF, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
+    U+2122, U+2212;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02AF, U+1E00-1EFF, U+2C60-2C7F, U+A720-A7FF;
 }
 
 * {
@@ -28,11 +46,11 @@
 
 body {
   margin: 0;
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--bg);
+  color: var(--fg);
   font:
-    15px/1.45 system-ui,
-    sans-serif;
+    400 14px/1.5 var(--font);
+  font-variant-numeric: tabular-nums;
 }
 
 h1,
@@ -44,47 +62,77 @@ dd {
 }
 
 h1 {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
 }
 
 h2 {
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  color: var(--fg-2);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.note {
-  color: var(--muted-fg);
-  font-size: 13px;
+.note,
+small {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* ---- controls ---- */
 
 button,
 textarea {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
   color: inherit;
   font: inherit;
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-width: 44px;
-  min-height: 44px;
-  padding: 8px 14px;
+  min-height: 40px;
+  padding: 6px 14px;
+  font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 120ms var(--ease),
-    transform 100ms var(--ease),
-    opacity 120ms var(--ease);
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 140ms var(--out),
+    opacity 150ms ease;
 }
 
-button:hover:not(:disabled) {
-  background: var(--hover);
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) {
+    border-color: var(--sig);
+  }
+
+  button.primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+}
+
+@media (pointer: coarse) {
+  button {
+    min-height: 44px;
+  }
 }
 
 button:active:not(:disabled) {
@@ -101,37 +149,33 @@ button[aria-busy="true"] {
   animation: pulse 700ms ease-in-out infinite alternate;
 }
 
-button[aria-pressed="true"],
 button.primary {
-  border-color: transparent;
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
-button[aria-pressed="true"]:hover,
-button.primary:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+  border-color: var(--sig);
+  background: var(--sig);
+  color: var(--sig-fg);
+  font-weight: 600;
 }
 
 textarea {
   width: 100%;
   padding: 10px 12px;
+  background: var(--panel-2);
+  caret-color: var(--sig);
   font-size: 16px;
   resize: vertical;
 }
 
 kbd {
-  padding: 1px 6px;
-  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border: 1px solid var(--line);
   border-bottom-width: 2px;
   border-radius: 5px;
-  font:
-    12px ui-monospace,
-    monospace;
+  color: var(--fg-2);
+  font: 10px var(--mono);
 }
 
 :focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--sig);
   outline-offset: 2px;
 }
 
@@ -139,28 +183,28 @@ kbd {
 
 dialog {
   width: min(440px, calc(100vw - 32px));
-  padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--card);
-  color: var(--foreground);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--fg);
   transition:
-    opacity 180ms var(--ease),
-    transform 180ms var(--ease);
+    opacity 180ms var(--out),
+    transform 180ms var(--out);
 }
 
 @starting-style {
   dialog[open] {
     opacity: 0;
-    transform: translateY(8px);
+    transform: scale(0.96);
   }
 }
 
 dialog::backdrop {
-  background: rgb(0 0 0 / 0.5);
+  background: rgb(4 8 18 / 0.6);
 }
 
-dl {
+#help dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 10px 16px;
@@ -173,8 +217,8 @@ dialog form {
 
 .toasts {
   position: fixed;
-  top: 68px;
   right: 16px;
+  bottom: 96px;
   left: 16px;
   display: grid;
   justify-items: center;
@@ -184,16 +228,15 @@ dialog form {
 
 /* No motion: they can sit over the video. */
 .toasts p {
-  padding: 10px 16px;
-  border-radius: var(--radius);
-  background: var(--foreground);
-  color: var(--background);
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: var(--fg);
+  color: var(--bg);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
 }
 
 #failed {
-  background: var(--danger);
-  color: light-dark(#ffffff, var(--background));
+  background: var(--err);
 }
 
 .toasts p:empty {
@@ -203,13 +246,14 @@ dialog form {
 
 @keyframes pulse {
   to {
-    opacity: 0.3;
+    opacity: 0.35;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
-  *::before {
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }

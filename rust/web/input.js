@@ -1,6 +1,6 @@
 // Pointer and physical keyboard, forwarded to the iPhone.
 import { send } from "./remote.js";
-import { $, toggleFullscreen } from "./ui.js";
+import { $, covered, toggleFullscreen } from "./ui.js";
 
 const canvas = $("#screen");
 
@@ -96,7 +96,7 @@ const USAGES = Object.fromEntries([
 const held = new Set();
 const sendKeys = () => send("key", { usages: [...held] });
 
-function releaseKeys() {
+export function releaseKeys() {
   if (!held.size) return;
   held.clear();
   sendKeys();
@@ -106,6 +106,7 @@ function releaseKeys() {
 const SHORTCUTS = {
   F1: () => ($("#help").open ? $("#help").close() : openHelp()),
   F2: () => $('[data-button="home"]').click(),
+  F3: () => $("#search").click(),
   F4: () => $("#shot-save").click(),
   F8: () => $("#shot-copy").click(),
   F9: toggleFullscreen,
@@ -118,23 +119,26 @@ export function openHelp() {
 
 // The page's own controls keep the keys they need.
 function ownsKey(event) {
-  // An open menu needs Escape to close.
-  if ($("#help").open || $("#more").matches(":popover-open")) return true;
+  if ($("#help").open) return true;
   if (event.target.closest("input, textarea")) return true;
   if (event.code === "Tab" && event.shiftKey) return true;
+  // Arrows, Home and End move between tabs.
+  if (event.target.closest('[role="tab"]') && /^(Arrow|Home|End)/.test(event.code)) return true;
   const control = event.target.closest("button, summary");
   return Boolean(control) && ["Enter", "Space", "Tab"].includes(event.code);
 }
 
 window.addEventListener("keydown", (event) => {
   const shortcut = SHORTCUTS[event.code];
+  // Search belongs to the app: opened on its own, F3 stays the browser's.
+  if (event.code === "F3" && $("#search").hidden) return;
   if (shortcut && !event.ctrlKey && !event.altKey && !event.metaKey) {
     event.preventDefault();
     if (!event.repeat && (event.code === "F1" || !$("#help").open)) shortcut();
     return;
   }
   const usage = USAGES[event.code];
-  if (!usage || ownsKey(event)) return;
+  if (!usage || ownsKey(event) || covered()) return;
   // Left to the browser so it fires "paste" with this computer's clipboard.
   if (event.code === "KeyV" && (event.ctrlKey || event.metaKey)) return;
   event.preventDefault();
@@ -165,7 +169,7 @@ for (const button of document.querySelectorAll("[data-button]")) {
 $("#help-open").addEventListener("click", openHelp);
 
 window.addEventListener("paste", (event) => {
-  if (event.target.closest?.("input, textarea") || $("#help").open) return;
+  if (event.target.closest?.("input, textarea") || $("#help").open || covered()) return;
   const text = event.clipboardData.getData("text/plain");
   if (!text) return;
   event.preventDefault();

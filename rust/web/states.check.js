@@ -1,0 +1,25 @@
+// Run with `bun web/states.check.js`; not served.
+import assert from "node:assert/strict";
+import { blocks, veil } from "./states.js";
+
+const locked = { locked: true, auto_unlock: true };
+const on = (state, info = {}, seen = false) => veil({ state, info, seen });
+
+// session expired > unsupported > paused > reconnecting > locked > nothing
+for (const state of ["expired", "unsupported", "paused", "reconnecting", "connecting"])
+  assert.equal(on(state, locked), state);
+assert.equal(on("live", locked), "locked");
+assert.equal(on("live"), null);
+// Unknown is not locked, and without auto unlock the owner unlocks by hand.
+assert.equal(on("live", { auto_unlock: true }), null);
+assert.equal(on("live", { locked: true, auto_unlock: false }), null);
+assert.equal(on("live", { locked: false, auto_unlock: true, unlock_failed: true }), null);
+assert.equal(on("live", { ...locked, unlock_failed: true }), "unlock_failed");
+// "Ver pantalla".
+assert.equal(on("live", locked, true), null);
+assert.equal(on("live", { ...locked, unlock_failed: true }, true), null);
+
+// What is covered takes no taps and no keys; a lost picture behaves as it always did.
+for (const kind of ["paused", "locked", "unlock_failed"]) assert.ok(blocks(kind), kind);
+for (const kind of [null, "connecting", "reconnecting"]) assert.ok(!blocks(kind), String(kind));
+console.log("states ok");

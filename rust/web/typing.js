@@ -1,7 +1,7 @@
 // The on-screen keyboard of a phone or tablet: a hidden field whose changes go to the iPhone.
 import { BACKSPACE, edits, steps } from "./keys.js";
 import { send } from "./remote.js";
-import { $ } from "./ui.js";
+import { $, covered } from "./ui.js";
 
 // Something to delete: without it Android reports nothing on Backspace.
 const PAD = "....";
@@ -20,6 +20,7 @@ function press(usages) {
 }
 
 field.addEventListener("input", (event) => {
+  if (covered()) return reset();
   const { deletes, insert } = edits(seen, field.value);
   seen = field.value;
   for (let i = 0; i < deletes; i++) press([BACKSPACE]);

@@ -1,5 +1,7 @@
 // Status, messages and everything about how the page looks.
 import { t } from "./i18n.js";
+import { blocks, veil } from "./states.js";
+import { setupTabs } from "./tabs.js";
 
 export const $ = (selector) => document.querySelector(selector);
 
@@ -12,10 +14,45 @@ export function setState(next) {
   // Nothing brings an expired session back without reloading.
   if (state() === next || state() === "expired") return;
   document.body.dataset.state = next;
-  $("#status").textContent = t(`state_${next}`);
-  if (next !== "live") $("#overlay-text").textContent = t(`help_${next}`);
+  render();
   syncControls();
   document.dispatchEvent(new CustomEvent("viewerstate", { detail: next }));
+}
+
+// ---- what is known and what covers the picture ----
+
+let info = {};
+let seen = false;
+const inApp = window.parent !== window;
+
+/** Whether the picture is covered and takes neither taps nor keys. */
+export const covered = () => blocks(veil({ state: state(), info, seen }));
+
+function text(node, value) {
+  // Both are live regions: writing the same text again would announce it again.
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function render() {
+  const kind = veil({ state: state(), info, seen });
+  const locked = state() === "live" && info.locked === true;
+  text($("#status"), t(locked ? "locked_chip" : `state_${state()}`));
+  document.body.toggleAttribute("data-locked", locked);
+  if (state() !== "live") $("#fps").textContent = "";
+  $("#overlay").hidden = !kind;
+  $("#overlay").classList.toggle("blocks", blocks(kind));
+  if (kind) text($("#overlay-text"), t(`help_${kind}`));
+  $("#reconnect").hidden = kind !== "expired";
+  $("#resume").hidden = kind !== "paused";
+  $("#unlock").hidden = kind !== "locked" || !inApp;
+  $("#see-screen").hidden = kind !== "locked" && kind !== "unlock_failed";
+  $("#pause-label").textContent = t(state() === "paused" ? "resume" : "pause");
+}
+
+/** "See the screen": the veil stays away until the next lock. */
+export function seeScreen() {
+  seen = true;
+  render();
 }
 
 export function syncControls() {
@@ -23,6 +60,7 @@ export function syncControls() {
     control.disabled = OFFLINE.includes(state()) || control.getAttribute("aria-busy") === "true";
   }
   $("#restart").disabled = state() === "expired";
+  $("#pause").disabled = ["expired", "unsupported"].includes(state());
 }
 
 /** Disables `button` while `work` runs, so it cannot be fired twice. */
@@ -52,8 +90,33 @@ export const failed = (text) => toast("#failed", text);
 export const showAiBusy = (busy) => ($("#ai-card").hidden = !busy);
 
 const LINKS = ["usb", "network", "replay"];
-export const showLink = (link) =>
-  ($("#link").textContent = LINKS.includes(link) ? t(`link_${link}`) : "");
+
+const LOW_BATTERY = 20;
+
+function charge({ battery, charging }) {
+  if (!Number.isFinite(battery)) return "";
+  const low = battery <= LOW_BATTERY;
+  const node = document.createElement("span");
+  // Said in words too, not by the color alone.
+  node.className = low ? "low" : "";
+  node.textContent = `${t(low ? "battery_low" : "battery")} ${battery} %`;
+  if (charging) node.textContent += `, ${t("charging")}`;
+  return node;
+}
+
+/** The header line, the "this iPhone" card and the lock. What is unknown is left out. */
+export function showInfo(next) {
+  info = next;
+  if (info.locked === false) seen = false;
+  const { ios, link, auto_unlock: auto } = info;
+  const via = LINKS.includes(link) ? t(`link_${link}`) : "";
+  const parts = [ios && `iOS ${ios}`, via, charge(info)].filter(Boolean);
+  $("#meta").replaceChildren(...parts.flatMap((part, i) => (i ? [" · ", part] : [part])));
+  $("#connection").textContent = via || "—";
+  $("#auto-unlock").textContent = typeof auto === "boolean" ? t(auto ? "on" : "off") : "—";
+  render();
+}
+
 export const showFps = (fps) => ($("#fps").textContent = state() === "live" ? `${fps} fps` : "");
 
 // ---- zoom and fullscreen ----
@@ -76,18 +139,8 @@ export function toggleFullscreen() {
   change.catch(() => failed(t("no_fullscreen")));
 }
 
-// Beside the iPhone on wide screens; closed under it on narrow ones.
-function setupPanels() {
-  const wide = matchMedia("(min-width: 761px)");
-  const fit = () => {
-    for (const panel of document.querySelectorAll("details.panel")) panel.open = wide.matches;
-  };
-  wide.addEventListener("change", fit);
-  fit();
-}
-
 export function setupView() {
-  setupPanels();
+  setupTabs($(".tabs"));
   $("#zoom-out").addEventListener("click", () => zoom(level - 1));
   $("#zoom-in").addEventListener("click", () => zoom(level + 1));
   $("#zoom-fit").addEventListener("click", () => zoom(ZOOMS.indexOf(1)));
@@ -98,7 +151,7 @@ export function setupView() {
     full.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement))),
   );
   // Buttons never take the focus from the iPhone keyboard. Keyboard users still reach them.
-  const controls = "header button, .dock button, .panel button, #ai-card button, summary";
+  const controls = "header button, .dock button, .tools button, #ai-card button, #overlay button";
   for (const button of document.querySelectorAll(controls)) {
     button.addEventListener("mousedown", (event) => event.preventDefault());
   }
