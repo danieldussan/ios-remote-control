@@ -465,6 +465,11 @@ form,
     padding-inline: 12px;
   }
 
+  /* No basis: state and search stay beside the name, which wraps instead. */
+  .brand {
+    flex-basis: 0;
+  }
+
   main {
     padding-inline: 12px;
   }
