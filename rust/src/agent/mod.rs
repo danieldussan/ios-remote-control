@@ -18,6 +18,8 @@ pub mod state;
 pub mod supervisor;
 pub mod thumbs;
 mod tile_api;
+mod unlock;
+mod unlock_api;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 

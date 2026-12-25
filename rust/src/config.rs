@@ -40,6 +40,8 @@ pub struct Entry {
     pub mode: Mode,
     pub host: Option<String>,
     pub port: u16,
+    /// Unlock it with its PIN, which is in the key store and nowhere else.
+    pub auto_unlock: bool,
 }
 
 impl Default for Entry {
@@ -51,6 +53,7 @@ impl Default for Entry {
             mode: Mode::Usb,
             host: None,
             port: DEFAULT_PORT,
+            auto_unlock: false,
         }
     }
 }

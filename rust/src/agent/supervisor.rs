@@ -328,6 +328,7 @@ impl<B: Backend> Supervisor<B> {
         let announcement = streaming(&viewer, Some(mode), info);
         self.state.set_typist(Some(viewer.sender.clone()));
         self.state.set_asker(Some(viewer.asker.clone()));
+        self.state.set_screen(Some(viewer.hub.clone()));
         let link = match mode {
             "usb" => Link::Usb,
             _ => Link::Network,
@@ -380,6 +381,7 @@ impl<B: Backend> Supervisor<B> {
         viewer.close();
         self.state.set_typist(None);
         self.state.set_asker(None);
+        self.state.set_screen(None);
         self.state.set_video(false);
         self.state.forget_vitals();
         self.state.record(Kind::Disconnected);

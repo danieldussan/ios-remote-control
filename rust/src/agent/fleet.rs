@@ -84,6 +84,7 @@ impl Fleet {
             match running.get_mut(&entry.id) {
                 Some(session) => {
                     session.state.set_name(entry.name.clone());
+                    session.state.set_auto_unlock(entry.auto_unlock);
                     if connection(&session.entry) != connection(&entry) {
                         session.state.reconfigure.notify_one();
                     }
@@ -99,6 +100,7 @@ impl Fleet {
 
     fn start(&self, entry: Entry) -> Running {
         let state = self.shared.add(&entry.id, entry.name.clone());
+        state.set_auto_unlock(entry.auto_unlock);
         let (stop, stopped) = watch::channel(false);
         let (finished, done) = oneshot::channel();
         let (registry, front) = (self.registry.clone(), self.front.clone());
@@ -148,6 +150,7 @@ fn spawn(
 fn broken(state: &DeviceState, why: &str) {
     state.set_typist(None);
     state.set_asker(None);
+    state.set_screen(None);
     state.forget_vitals();
     state.set_video(false);
     state.log(why);
@@ -234,6 +237,15 @@ mod tests {
             assert!(typist.try_send(request).is_ok());
             assert!(answer.await.is_ok());
             assert_eq!(second.kept.reported().vitals.locked, Some(true));
+            // Its fake lock screen opens with 123456.
+            let (done, answer) = oneshot::channel();
+            let pin = crate::secret::Secret::new("123456".into());
+            let command = crate::viewer::session::Command::Secret(pin);
+            let request = crate::viewer::session::Request { command, done };
+            assert!(typist.try_send(request).is_ok());
+            assert!(answer.await.is_ok());
+            assert_eq!(second.kept.reported().vitals.locked, Some(false));
+            assert!(second.watch_screen().is_some());
 
             let asked = Instant::now();
             stop.send_replace(true);

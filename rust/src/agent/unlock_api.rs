@@ -1,0 +1,332 @@
+//! The unlock routes. The PIN comes in once, goes to the key store and leaves it
+//! only for the iPhone: it is in no answer, log or file.
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::{Duration, timeout},
+};
+
+use super::{
+    api::{Api, ok},
+    device_api::refused,
+    gate,
+    secret_api::{field, in_vault},
+    state::DeviceState,
+    unlock::{self, Failure, Sent, Steps},
+};
+use crate::{
+    activity::{Actor, Kind},
+    secret::Secret,
+    turn::{Person, Turn},
+    viewer::{
+        http::ACTOR,
+        session::{Command, Request},
+        side::Ask,
+    },
+};
+
+const READ_WITHIN: Duration = Duration::from_secs(10);
+const SEND_WITHIN: Duration = Duration::from_secs(15);
+
+type Ctx = State<Arc<Api>>;
+
+fn answer(failure: Failure) -> (StatusCode, &'static str, &'static str) {
+    use Failure as F;
+    use StatusCode as S;
+    match failure {
+        F::Off => (
+            S::CONFLICT,
+            "locked",
+            "el iPhone está bloqueado y el desbloqueo automático está desactivado: pide a la persona que lo desbloquee",
+        ),
+        F::Failed => (
+            S::CONFLICT,
+            "unlock_failed",
+            "el PIN guardado no abrió el iPhone: pide a la persona que lo desbloquee a mano o cambie el PIN",
+        ),
+        F::NoKeypad => (
+            S::BAD_GATEWAY,
+            "no_keypad",
+            "no se pudo llegar a escribir el PIN: pide a la persona que desbloquee el iPhone",
+        ),
+        F::LockUnknown => (
+            S::SERVICE_UNAVAILABLE,
+            "lock_unknown",
+            "no se sabe si el iPhone está bloqueado",
+        ),
+        F::PersonControl => (
+            S::CONFLICT,
+            "person_control",
+            "una persona está usando el iPhone",
+        ),
+        F::AiBusy => (S::LOCKED, "ai_busy", "otro asistente está usando el iPhone"),
+        F::KeyStore => (
+            S::INTERNAL_SERVER_ERROR,
+            "key_store",
+            "no se pudo usar el almacén de claves del sistema",
+        ),
+        F::Marker => (
+            S::INTERNAL_SERVER_ERROR,
+            "write",
+            "no se pudo anotar el intento, así que no se escribió el PIN",
+        ),
+        F::AccountClosed => (
+            S::FORBIDDEN,
+            "account_required",
+            "la cuenta ya no está activa",
+        ),
+        F::UnknownDevice => (S::NOT_FOUND, "unknown_device", "iPhone desconocido"),
+    }
+}
+
+fn respond(failure: Failure) -> Response {
+    let (status, code, detail) = answer(failure);
+    refused(status, code, detail)
+}
+
+/// Who asks. The MCP already holds the iPhone's lock; the panel is the person.
+#[derive(Clone, Copy, PartialEq)]
+enum Caller {
+    Ai,
+    Person,
+    Other,
+}
+
+/// The real iPhone behind the sequence.
+struct Iphone<'a> {
+    api: &'a Api,
+    device: &'a DeviceState,
+    caller: Caller,
+    taken: watch::Receiver<()>,
+    turn: Option<Turn>,
+    /// The video, open while this lives.
+    screen: Option<mpsc::Receiver<Bytes>>,
+}
+
+impl Iphone<'_> {
+    fn person(&self) -> &Arc<Person> {
+        self.device.kept.person()
+    }
+
+    fn entry_enabled(&self, id: &str) -> Option<bool> {
+        let entries = self.api.registry.list();
+        entries.iter().find(|e| e.id == id).map(|e| e.auto_unlock)
+    }
+}
+
+impl Steps for Iphone<'_> {
+    async fn locked(&mut self) -> Option<bool> {
+        let asker = self.device.asker()?;
+        let (reply, answer) = oneshot::channel();
+        asker.try_send(Ask::Locked(reply)).ok()?;
+        let locked = timeout(READ_WITHIN, answer).await.ok()?.ok()?;
+        self.device.set_locked(locked);
+        Some(locked)
+    }
+
+    async fn send(&mut self, command: Command) -> Sent {
+        let Some(typist) = self.device.typist() else {
+            return Sent::No;
+        };
+        let (done, answer) = oneshot::channel();
+        if typist.try_send(Request { command, done }).is_err() {
+            return Sent::No;
+        }
+        match timeout(SEND_WITHIN, answer).await {
+            Ok(Ok(())) => Sent::Done,
+            _ => Sent::Lost,
+        }
+    }
+
+    fn watch(&mut self) {
+        self.screen = self.device.watch_screen();
+    }
+
+    fn enabled(&self) -> bool {
+        self.entry_enabled(&self.device.id()) == Some(true)
+    }
+
+    fn take_turn(&mut self) -> Result<(), Failure> {
+        if self.caller == Caller::Other {
+            self.turn = self.person().turn().map_err(|_| Failure::AiBusy)?;
+        }
+        Ok(())
+    }
+
+    fn check(&mut self) -> Result<(), Failure> {
+        if gate::refusal(&self.api.shared.account()).is_some() {
+            return Err(Failure::AccountClosed);
+        }
+        match self.entry_enabled(&self.device.id()) {
+            None => return Err(Failure::UnknownDevice),
+            Some(false) => return Err(Failure::Off),
+            Some(true) => {}
+        }
+        // The person's hold lasts 5 s: renewed here so no AI slips in.
+        if self.caller == Caller::Person {
+            return match self.person().act(None) {
+                true => Ok(()),
+                false => Err(Failure::AiBusy),
+            };
+        }
+        if self.taken.has_changed().unwrap_or(true) || self.person().in_control() {
+            return Err(Failure::PersonControl);
+        }
+        Ok(())
+    }
+
+    async fn pin(&mut self) -> Result<Secret, Failure> {
+        let id = self.device.id();
+        let pin = in_vault(self.api, move |vault| vault.pin(&id)).await;
+        // Anything but digits would go through the pasteboard.
+        pin.ok()
+            .flatten()
+            .filter(|pin| valid_pin(pin.expose()))
+            .ok_or(Failure::KeyStore)
+    }
+}
+
+/// The status follows the marker, also when the caller gives up half way.
+struct Synced<'a>(&'a DeviceState);
+
+impl Drop for Synced<'_> {
+    fn drop(&mut self) {
+        self.0.sync_marker();
+    }
+}
+
+async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<bool, Failure> {
+    let marker = device.marker().ok_or(Failure::Marker)?;
+    let _one = device.unlocking.lock().await;
+    let _synced = Synced(device);
+    // No picture of the keypad is taken or kept.
+    let _private = api.thumbs.hold(&device.id());
+    let mut iphone = Iphone {
+        api,
+        device,
+        caller,
+        // Listening before looking: a `take` in between is not missed.
+        taken: device.kept.person().taking(),
+        turn: None,
+        screen: None,
+    };
+    unlock::run(&mut iphone, &marker).await
+}
+
+fn registered(api: &Api, id: &str) -> bool {
+    api.registry.list().iter().any(|entry| entry.id == id)
+}
+
+pub async fn unlock(State(api): Ctx, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let caller = match headers.get(ACTOR) {
+        Some(actor) if actor == "ai" => Caller::Ai,
+        Some(actor) if actor == "person" => Caller::Person,
+        _ => Caller::Other,
+    };
+    if !registered(&api, &id) {
+        return respond(Failure::UnknownDevice);
+    }
+    let Some(device) = api.shared.device(&id) else {
+        let detail = "el iPhone no está conectado";
+        return refused(StatusCode::SERVICE_UNAVAILABLE, "not_connected", detail);
+    };
+    let by = match caller {
+        Caller::Ai => Actor::Ai,
+        Caller::Person | Caller::Other => Actor::Person,
+    };
+    // Whether this call is the one that typed: a refusal for an old attempt is no new one.
+    let tried = |device: &DeviceState| device.marker().is_some_and(|m| m.exists());
+    let before = tried(&device);
+    match run(&api, &device, caller).await {
+        Ok(was_locked) => {
+            if was_locked {
+                device.log("desbloqueado");
+                device.record(Kind::Unlocked { by });
+            }
+            Json(json!({ "was_locked": was_locked })).into_response()
+        }
+        Err(failure) => {
+            device.log(&format!("desbloqueo: {}", answer(failure).1));
+            if failure == Failure::Failed && !before {
+                device.record(Kind::UnlockFailed { by });
+            }
+            respond(failure)
+        }
+    }
+}
+
+fn valid_pin(pin: &str) -> bool {
+    matches!(pin.len(), 4 | 6) && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// On: the PIN, then the flag, then another attempt is allowed. Off: the flag, then the PIN.
+pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {
+    if !registered(&api, &id) {
+        return respond(Failure::UnknownDevice);
+    }
+    // Parsed by hand: the errors of the `Json` extractor quote what was sent.
+    let enabled = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|body| body.get("enabled").and_then(Value::as_bool));
+    let Some(enabled) = enabled else {
+        return refused(StatusCode::BAD_REQUEST, "bad_body", "petición no válida");
+    };
+    let flag = |on| {
+        let kept = api.registry.set_auto_unlock(&id, on);
+        if kept.is_ok()
+            && let Some(device) = api.shared.device(&id)
+        {
+            device.set_auto_unlock(on);
+        }
+        kept.map_err(|_| {
+            refused(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "write",
+                "no se pudo guardar",
+            )
+        })
+    };
+    let owned = id.clone();
+    if !enabled {
+        if let Err(response) = flag(false) {
+            return response;
+        }
+        return match in_vault(&api, move |vault| vault.forget_pin(&owned)).await {
+            Ok(()) => ok(),
+            Err(_) => respond(Failure::KeyStore),
+        };
+    }
+    let pin = match field(&body, "pin") {
+        Ok(pin) if valid_pin(&pin) => Secret::new(pin),
+        _ => {
+            let detail = "el PIN debe tener 4 o 6 dígitos";
+            return refused(StatusCode::BAD_REQUEST, "bad_pin", detail);
+        }
+    };
+    if in_vault(&api, move |vault| vault.keep_pin(&owned, &pin))
+        .await
+        .is_err()
+    {
+        return respond(Failure::KeyStore);
+    }
+    if let Err(response) = flag(true) {
+        return response;
+    }
+    if let Some(marker) = api.shared.marker(&id) {
+        let _ = std::fs::remove_file(marker);
+    }
+    if let Some(device) = api.shared.device(&id) {
+        device.sync_marker();
+    }
+    ok()
+}

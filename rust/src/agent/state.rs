@@ -18,7 +18,10 @@ use super::{gate, history};
 use crate::{
     account::{self, Status},
     device::lockdown::DeviceInfo,
-    viewer::{session, side::Ask},
+    viewer::{
+        session::{self, Hub},
+        side::Ask,
+    },
 };
 
 const LOG_LINES: usize = 200;
@@ -164,6 +167,10 @@ pub struct DeviceState {
     typist: Mutex<Option<mpsc::Sender<session::Request>>>,
     /// Takes requests while a viewer is up.
     asker: Mutex<Option<mpsc::Sender<Ask>>>,
+    /// The video of the viewer that is up.
+    screen: Mutex<Option<Hub>>,
+    /// One unlock at a time.
+    pub unlocking: tokio::sync::Mutex<()>,
     /// When `last_activity` last changed in the status.
     pub(super) published: Mutex<Option<Instant>>,
     /// Kept until the wizard is ready for it.
@@ -215,7 +222,42 @@ impl DeviceState {
         self.change(|card| std::mem::replace(&mut card.busy, busy) != busy);
     }
 
+    /// Exists while the PIN was typed and the iPhone has not been seen unlocked since.
+    pub fn marker(&self) -> Option<PathBuf> {
+        self.shared.marker(&self.id())
+    }
+
+    /// The status follows the marker.
+    pub fn sync_marker(&self) {
+        let tried = self.marker().is_some_and(|marker| marker.exists());
+        self.set_unlock_failed(tried);
+    }
+
+    /// A reading taken for an unlock: the status must not wait for the next one.
+    pub fn set_locked(&self, locked: bool) {
+        let mut vitals = self.kept.reported().vitals;
+        vitals.locked = Some(locked);
+        self.set_vitals(vitals);
+    }
+
+    pub fn set_screen(&self, screen: Option<Hub>) {
+        *locked(&self.screen) = screen;
+    }
+
+    /// Keeps the video open while held: typing on a lock screen was only tried that way.
+    pub fn watch_screen(&self) -> Option<mpsc::Receiver<axum::body::Bytes>> {
+        locked(&self.screen)
+            .as_ref()
+            .map(|hub| hub.subscribe(false))
+    }
+
     pub fn set_vitals(&self, vitals: Vitals) {
+        if vitals.locked == Some(false) {
+            if let Some(marker) = self.marker() {
+                let _ = std::fs::remove_file(marker);
+            }
+            self.set_unlock_failed(false);
+        }
         self.kept
             .report(|reported| reported.vitals = vitals.clone());
         self.change(|card| {
@@ -357,6 +399,11 @@ impl Shared {
         locked(&self.devices).clone()
     }
 
+    pub fn marker(&self, id: &str) -> Option<PathBuf> {
+        let folder = self.locks.as_ref()?.with_file_name("unlock");
+        Some(folder.join(format!("{id}.tried")))
+    }
+
     pub fn add(self: &Arc<Self>, id: &str, name: Option<String>) -> Arc<DeviceState> {
         let device = Arc::new(DeviceState {
             shared: self.clone(),
@@ -373,6 +420,8 @@ impl Shared {
             }),
             typist: Mutex::default(),
             asker: Mutex::default(),
+            screen: Mutex::default(),
+            unlocking: tokio::sync::Mutex::default(),
             published: Mutex::default(),
             activate: Notify::new(),
             restart: Notify::new(),
@@ -386,6 +435,7 @@ impl Shared {
             device.kept.activity().restore(history::read(dir, id));
         }
         locked(&self.devices).push(device.clone());
+        device.sync_marker();
         self.compose();
         device
     }

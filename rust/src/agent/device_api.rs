@@ -157,6 +157,15 @@ pub async fn remove(State(api): Ctx, Path(id): Path<String>) -> Response {
     if let Err(e) = api.registry.remove(&id) {
         return registry_error(e);
     }
+    if let Some(marker) = api.shared.marker(&id) {
+        let _ = std::fs::remove_file(marker);
+    }
+    let (vault, gone) = (api.vault.clone(), id.clone());
+    let forgotten = tokio::task::spawn_blocking(move || vault.forget_pin(&gone)).await;
+    if !matches!(forgotten, Ok(Ok(()))) {
+        api.shared
+            .log("no se pudo borrar el PIN del iPhone quitado");
+    }
     api.approvals.drop_device(&id);
     api.thumbs.erase(&id);
     api.shared.forget_activity_of(&id);

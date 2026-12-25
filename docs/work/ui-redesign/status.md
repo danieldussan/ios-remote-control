@@ -5,7 +5,7 @@
 - [x] A 01 spike (owner present), result in `spike.md`
 - [x] A 02a vitals, thumbnails, tile actions
 - [x] A 02b activity
-- [ ] A 02c automatic unlock (blocked by 01)
+- [x] A 02c automatic unlock
 - [x] B 03a shell and fleet
 - [x] B 03b secrets and settings
 - [x] B 03c wizard, desktop, docs

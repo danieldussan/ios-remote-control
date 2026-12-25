@@ -33,6 +33,7 @@ async fn answer(asks: &mut mpsc::Receiver<Ask>, position: usize, vitals: impl Fn
         match ask {
             Ask::Screenshot(reply) | Ask::Thumb(reply) => drop(reply.send(picture(position))),
             Ask::Vitals(reply) => drop(reply.send(vitals())),
+            Ask::Locked(reply) => drop(reply.send(vitals().locked == Some(true))),
             // Dropped: there is no iPhone to ask.
             Ask::Copied(_) | Ask::Language(_) => {}
         }
@@ -71,6 +72,7 @@ impl<B: Backend> Supervisor<B> {
             let pictures = follow_video(&self.state, viewer.hub.video());
             self.state.set_typist(Some(viewer.sender.clone()));
             self.state.set_asker(Some(viewer.asker.clone()));
+            self.state.set_screen(Some(viewer.hub.clone()));
             self.state.set_vitals(vitals());
             self.state.publish(streaming(&viewer, None, &device));
             let source = session::replay(
@@ -79,10 +81,14 @@ impl<B: Backend> Supervisor<B> {
                 &mut viewer.commands,
                 &mut stopped,
                 |command| {
-                    if matches!(command, session::Command::Button("lock")) {
-                        locked.set(true);
-                        self.state.set_vitals(vitals());
-                    }
+                    // The fake lock screen: its PIN is 123456.
+                    let lock = match command {
+                        session::Command::Button("lock") => true,
+                        session::Command::Secret(pin) if pin.expose() == "123456" => false,
+                        _ => return,
+                    };
+                    locked.set(lock);
+                    self.state.set_vitals(vitals());
                 },
             );
             let interrupt = async {
@@ -100,6 +106,7 @@ impl<B: Backend> Supervisor<B> {
             viewer.close();
             self.state.set_typist(None);
             self.state.set_asker(None);
+            self.state.set_screen(None);
             self.state.set_video(false);
             self.state.forget_vitals();
             if !*shutdown.borrow() {

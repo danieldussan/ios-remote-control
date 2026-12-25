@@ -82,6 +82,11 @@ impl KeyStore for SystemStore {
     }
 }
 
+/// Like `BYPASS`, no secret name: it can be neither listed nor typed as one.
+fn pin_name(id: &str) -> String {
+    format!("unlock-{id}")
+}
+
 /// `^[A-Z][A-Z0-9_]{0,63}$`
 pub fn valid_name(name: &str) -> bool {
     name.len() <= NAME_LIMIT
@@ -127,21 +132,38 @@ impl Vault {
 
     pub fn save(&self, name: &str, value: Secret) -> Result<(), Unusable> {
         let _turn = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        self.store.set(name, &value)?;
-        // Some stores accept a write and keep nothing.
-        match self.store.get(name) {
-            Ok(Some(read)) if read.expose() == value.expose() => {}
-            _ => {
-                let _ = self.store.delete(name);
-                return Err(Unusable);
-            }
-        }
+        self.keep(name, &value)?;
         let mut names = self.names();
         if !names.iter().any(|known| known == name) {
             names.push(name.to_string());
             names.sort();
         }
         self.keep_names(&names)
+    }
+
+    fn keep(&self, name: &str, value: &Secret) -> Result<(), Unusable> {
+        self.store.set(name, value)?;
+        // Some stores accept a write and keep nothing.
+        match self.store.get(name) {
+            Ok(Some(read)) if read.expose() == value.expose() => Ok(()),
+            _ => {
+                let _ = self.store.delete(name);
+                Err(Unusable)
+            }
+        }
+    }
+
+    /// The unlock PIN of one iPhone.
+    pub fn keep_pin(&self, id: &str, pin: &Secret) -> Result<(), Unusable> {
+        self.keep(&pin_name(id), pin)
+    }
+
+    pub fn pin(&self, id: &str) -> Result<Option<Secret>, Unusable> {
+        self.store.get(&pin_name(id))
+    }
+
+    pub fn forget_pin(&self, id: &str) -> Result<(), Unusable> {
+        self.store.delete(&pin_name(id))
     }
 
     pub fn remove(&self, name: &str) -> Result<(), Unusable> {

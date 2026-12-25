@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, bail};
+use anyhow::anyhow;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -17,6 +17,23 @@ pub(super) const NO_APP: &str = "abre la app Ares Connect: ella guarda y escribe
 const NOTE_WITHIN: Duration = Duration::from_secs(2);
 /// What the app accepts as the name of an app.
 const APP_LIMIT: usize = 64;
+/// Covers waking it, typing the PIN and waiting for it to open.
+const UNLOCK_WITHIN: Duration = Duration::from_secs(60);
+
+/// The app answered, and said no.
+#[derive(Debug)]
+struct Refusal {
+    code: String,
+    detail: String,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for Refusal {}
 
 impl Phone {
     /// Without a body it is a `GET`. Async down to the socket: dropping this closes the
@@ -69,9 +86,29 @@ impl Phone {
             .is_some_and(|status| status.starts_with('2'));
         let answer: Value = serde_json::from_str(text).map_err(|_| anyhow!(NO_APP))?;
         if !ok {
-            bail!("{}", answer["detail"].as_str().unwrap_or(NO_APP));
+            let text = |key: &str, or: &str| answer[key].as_str().unwrap_or(or).to_owned();
+            return Err(Refusal {
+                code: text("code", ""),
+                detail: text("detail", NO_APP),
+            }
+            .into());
         }
         Ok(answer)
+    }
+
+    /// Asks the app to unlock it. Whether it was locked; `None` when the app cannot
+    /// say, and then the tool acts as if nobody had asked.
+    pub async fn ensure_unlocked(&self) -> anyhow::Result<Option<bool>> {
+        let route = format!("/api/devices/{}/unlock", self.id);
+        match self.ask_app(&route, Some(json!({})), UNLOCK_WITHIN).await {
+            Ok(answer) => Ok(answer["was_locked"].as_bool()),
+            Err(error) => match error.downcast_ref::<Refusal>() {
+                Some(refusal) if !matches!(&*refusal.code, "lock_unknown" | "not_connected") => {
+                    Err(error)
+                }
+                _ => Ok(None),
+            },
+        }
     }
 
     /// For the app's activity log; a failure changes nothing.

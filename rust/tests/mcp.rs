@@ -376,6 +376,50 @@ fn two_assistants_take_turns_on_one_iphone_but_not_on_two() {
     );
 }
 
+#[cfg_attr(not(debug_assertions), ignore)]
+#[test]
+fn a_locked_iphone_is_unlocked_before_acting_only_where_that_is_safe() {
+    let app = FakeApp::start();
+    let (mut server, _) = Server::with_agent(true, &app.url);
+    std::fs::write(server.home.join("access.key"), "key").unwrap();
+    let config = json!({"devices":[
+        {"id":"aaaaaaaa","udid":"test-udid","auto_unlock":true},
+        {"id":"bbbbbbbb","udid":"test-udid-b","auto_unlock":true}]});
+    std::fs::write(server.home.join("agent.json"), config.to_string()).unwrap();
+    let a = |mut arguments: Value| {
+        arguments["device"] = "aaaaaaaa".into();
+        arguments
+    };
+    let (failed, text) = server.call("press_button", a(json!({"button": "lock"})));
+    assert!(!failed, "{text}");
+    // It was locked: what was asked for belonged to the lock screen.
+    let (failed, text) = server.call("type_text", a(json!({"text": "hola"})));
+    assert!(failed && text.contains("no se hizo la acción"), "{text}");
+    // Just confirmed unlocked: not asked again.
+    let (failed, text) = server.call("press_key", a(json!({"key": "enter"})));
+    assert!(!failed, "{text}");
+    // `lock` forgets that; `home` goes on after unlocking.
+    server.call("press_button", a(json!({"button": "lock"})));
+    let (failed, text) = server.call("press_button", a(json!({"button": "home"})));
+    assert!(!failed, "{text}");
+    let route = |route: &str| format!("/d/aaaaaaaa/{route}");
+    let unlock = "/api/devices/aaaaaaaa/unlock".to_string();
+    let posts = app.posts();
+    assert_eq!(posts[..2], [route("button"), unlock.clone()]);
+    let after = &posts[posts.len() - 3..];
+    assert_eq!(after, [route("button"), unlock, route("button")]);
+    assert!(!posts.contains(&route("clipboard")));
+
+    // A refusal stops the tool.
+    let sent = app.posts().len();
+    let (failed, text) = server.call(
+        "press_button",
+        json!({"button": "home", "device": "bbbbbbbb"}),
+    );
+    assert!(failed && text.contains("está bloqueado"), "{text}");
+    assert_eq!(app.posts()[sent..], ["/api/devices/bbbbbbbb/unlock"]);
+}
+
 /// A 2.0 app streaming the first two iPhones of `SEVERAL`.
 struct FakeApp {
     url: String,
@@ -417,17 +461,25 @@ impl FakeApp {
                 }
                 reader.read_exact(&mut vec![0; length]).unwrap();
                 let (method, rest) = first.split_once(' ').unwrap();
+                let mut code = 200;
                 let reply = if method == "GET" {
                     status.as_str()
                 } else {
-                    seen.lock()
-                        .unwrap()
-                        .push(rest.split(' ').next().unwrap().to_owned());
-                    ""
+                    let path = rest.split(' ').next().unwrap().to_owned();
+                    let reply = match path.as_str() {
+                        "/api/devices/aaaaaaaa/unlock" => r#"{"was_locked":true}"#,
+                        "/api/devices/bbbbbbbb/unlock" => {
+                            code = 409;
+                            r#"{"code":"locked","detail":"está bloqueado"}"#
+                        }
+                        _ => "",
+                    };
+                    seen.lock().unwrap().push(path);
+                    reply
                 };
                 write!(
                     reader.get_mut(),
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+                    "HTTP/1.1 {code} X\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
                     reply.len()
                 )
                 .unwrap();

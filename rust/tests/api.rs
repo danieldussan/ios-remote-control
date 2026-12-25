@@ -208,7 +208,7 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 14] = [
+const GATED: [(&str, &str); 16] = [
     ("POST", "/api/secret/type"),
     ("POST", "/api/devices/a1b2c3d4/activate"),
     ("POST", "/api/devices/a1b2c3d4/restart"),
@@ -223,6 +223,8 @@ const GATED: [(&str, &str); 14] = [
     ("POST", "/api/devices/a1b2c3d4/lock"),
     ("GET", "/api/devices/a1b2c3d4/activity"),
     ("POST", "/api/devices/a1b2c3d4/activity"),
+    ("POST", "/api/devices/a1b2c3d4/unlock"),
+    ("PUT", "/api/devices/a1b2c3d4/unlock"),
 ];
 
 #[tokio::test]
@@ -1155,4 +1157,177 @@ async fn keeping_the_activity_is_off_and_only_this_computer_turns_it_on() {
     let (status, _) = app.send("PUT", "/api/settings", &[], true, on).await;
     assert_eq!(status, 200);
     assert!(app.registry.config().keep_activity && app.shared.keeps_activity());
+}
+
+const UNLOCK: &str = "/api/devices/a1b2c3d4/unlock";
+const PIN: &str = "482913";
+
+/// A locked iPhone that opens with `PIN`, and how many times a PIN was typed on it.
+#[derive(Clone)]
+struct Lockable {
+    locked: Arc<AtomicBool>,
+    typed: Arc<Mutex<Vec<bool>>>,
+}
+
+fn lockable(app: &App) -> Lockable {
+    let phone = Lockable {
+        locked: Arc::new(AtomicBool::new(true)),
+        typed: Arc::default(),
+    };
+    let (typist, mut commands) = mpsc::channel::<Request>(64);
+    let (asker, mut asks) = mpsc::channel::<Ask>(8);
+    app.device.set_typist(Some(typist));
+    app.device.set_asker(Some(asker));
+    let on = phone.clone();
+    tokio::spawn(async move {
+        while let Some(Request { command, done }) = commands.recv().await {
+            if let Command::Secret(secret) = command {
+                let right = secret.expose() == PIN;
+                on.typed.lock().unwrap().push(right);
+                on.locked.store(!right, Relaxed);
+            }
+            let _ = done.send(());
+        }
+    });
+    let on = phone.clone();
+    tokio::spawn(async move {
+        while let Some(ask) = asks.recv().await {
+            if let Ask::Locked(reply) = ask {
+                let _ = reply.send(on.locked.load(Relaxed));
+            }
+        }
+    });
+    phone
+}
+
+/// Every file under `dir`, as text.
+fn files(dir: &std::path::Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        all += &path.display().to_string();
+        match path.is_dir() {
+            true => all += &files(&path),
+            false => all += &String::from_utf8_lossy(&std::fs::read(path).unwrap()),
+        }
+    }
+    all
+}
+
+#[tokio::test]
+async fn an_unlock_pin_is_set_only_from_this_computer_and_only_digits() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let enable = |pin: &str| json!({"enabled": true, "pin": pin}).to_string();
+    let remote = [("Host", "pc.tail.ts.net:8444")];
+    let (status, text) = app.send("PUT", UNLOCK, &remote, true, enable(PIN)).await;
+    assert!(status == 403 && text.contains("local_only"), "{text}");
+    for pin in ["", "123", "12345", "1234567", "12a4", "１２３４"] {
+        let (status, text) = app.send("PUT", UNLOCK, &[], true, enable(pin)).await;
+        assert!(status == 400 && text.contains("bad_pin"), "{pin:?}: {text}");
+    }
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, "{".into()).await;
+    assert!(status == 400 && text.contains("bad_body"), "{text}");
+    app.store.broken.store(true, Relaxed);
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable(PIN)).await;
+    assert!(status == 500 && text.contains("key_store"), "{text}");
+    assert!(!text.contains(PIN));
+    app.store.broken.store(false, Relaxed);
+    assert!(app.store.values.lock().unwrap().is_empty());
+    assert!(!app.registry.list()[0].auto_unlock);
+
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable(PIN)).await;
+    assert_eq!((status, text.as_str()), (200, r#"{"ok":true}"#));
+    assert!(app.registry.list()[0].auto_unlock);
+    assert!(app.shared.snapshot().devices[0].auto_unlock);
+    // Neither listed as a secret nor typed as one.
+    let (_, names) = app.call("GET", "/api/secrets", &[], true).await;
+    assert_eq!(names, json!({"names": []}));
+    let body = json!({"name": "unlock-a1b2c3d4"}).to_string();
+    let (_, text) = app.send("POST", "/api/secret/type", &[], true, body).await;
+    assert!(text.contains("bad_name"), "{text}");
+
+    let off = json!({"enabled": false}).to_string();
+    app.store.broken.store(true, Relaxed);
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, off.clone()).await;
+    assert!(status == 500 && text.contains("key_store"), "{text}");
+    assert!(!app.registry.list()[0].auto_unlock, "stays off");
+    app.store.broken.store(false, Relaxed);
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, off).await.0, 200);
+    assert!(app.store.values.lock().unwrap().is_empty());
+
+    // Removing the iPhone removes its PIN.
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable(PIN)).await.0, 200);
+    app.call("DELETE", "/api/devices/a1b2c3d4", &[], true).await;
+    assert!(app.store.values.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_panel_and_the_ai_unlock_and_the_pin_is_typed_once() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let phone = lockable(&app);
+    let person = [("x-ares-actor", "person")];
+    let ai = [("x-ares-actor", "ai")];
+    let (status, body) = app.call("POST", UNLOCK, &person, true).await;
+    assert_eq!((status, &body["code"]), (409, &json!("locked")));
+
+    let mut bodies = String::new();
+    let enable = |pin: &str| json!({"enabled": true, "pin": pin}).to_string();
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable(PIN)).await.1;
+    // From a phone too, and two at once type it once.
+    let remote = [("Host", "pc.tail.ts.net:8444"), ("x-ares-actor", "person")];
+    let (first, second) = tokio::join!(
+        app.send("POST", UNLOCK, &remote, true, "{}".into()),
+        app.send("POST", UNLOCK, &person, true, "{}".into())
+    );
+    assert_eq!((first.0, second.0), (200, 200), "{} {}", first.1, second.1);
+    let mut answers = [first.1, second.1];
+    answers.sort();
+    assert_eq!(
+        answers,
+        [r#"{"was_locked":false}"#, r#"{"was_locked":true}"#]
+    );
+    assert_eq!(*phone.typed.lock().unwrap(), [true]);
+    let card = &app.shared.snapshot().devices[0];
+    assert_eq!(card.vitals.locked, Some(false));
+    assert!(!card.unlock_failed);
+
+    // A wrong PIN: one attempt.
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable("000000")).await.1;
+    phone.locked.store(true, Relaxed);
+    // The panel's hold on the iPhone lasts 5 s: an AI could not have taken it before.
+    sleep(Duration::from_millis(5200)).await;
+    for _ in 0..2 {
+        let (status, text) = app.send("POST", UNLOCK, &ai, true, "{}".into()).await;
+        assert!(status == 409 && text.contains("unlock_failed"), "{text}");
+        bodies += &text;
+    }
+    assert_eq!(*phone.typed.lock().unwrap(), [true, false]);
+    assert!(app.shared.snapshot().devices[0].unlock_failed);
+    // A new PIN allows another one.
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable(PIN)).await.1;
+    assert!(!app.shared.snapshot().devices[0].unlock_failed);
+
+    // The AI never types while a person is in control.
+    assert!(app.device.kept.person().act(None));
+    let (status, body) = app.call("POST", UNLOCK, &ai, true).await;
+    assert_eq!((status, &body["code"]), (409, &json!("person_control")));
+    assert_eq!(phone.typed.lock().unwrap().len(), 2);
+
+    let activity = app.device.kept.activity().list();
+    let activity = serde_json::to_string(&activity).unwrap();
+    assert!(
+        activity.contains(r#""kind":"unlocked","by":"person""#),
+        "{activity}"
+    );
+    assert!(
+        activity.contains(r#""kind":"unlock_failed","by":"ai""#),
+        "{activity}"
+    );
+    let logs = app.shared.logs().join("\n");
+    let status = serde_json::to_string(&app.shared.snapshot()).unwrap();
+    for text in [bodies, activity, logs, status, files(&app.dir)] {
+        assert!(!text.contains(PIN) && !text.contains("000000"), "{text}");
+    }
 }

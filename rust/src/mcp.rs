@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rmcp::{
@@ -169,6 +169,24 @@ fn seconds(value: f64, min: f64, max: f64) -> Duration {
     Duration::from_secs_f64(value.max(min).min(max))
 }
 
+/// iOS locks on its own after 30 s at the earliest: a confirmation is good this long.
+const UNLOCKED_FOR: Duration = Duration::from_secs(20);
+/// iOS drops a `launch_app` that arrives during the animation of unlocking.
+const UNLOCK_SETTLES: Duration = Duration::from_secs(1);
+const UNLOCKED_INSTEAD: &str = "el iPhone estaba bloqueado y ya se desbloqueó; no se hizo la \
+acción: toma otra captura";
+
+/// What a tool does about a locked iPhone.
+#[derive(Clone, Copy)]
+enum IfLocked {
+    /// Its coordinates or its focus were those of the lock screen: unlock, do not act.
+    Stop,
+    /// It means the same on any screen: unlock, then act.
+    Unlock,
+    /// The buttons that work locked.
+    Ignore,
+}
+
 #[derive(Clone)]
 pub struct Server {
     phones: Arc<Phones>,
@@ -176,6 +194,8 @@ pub struct Server {
     account: Account,
     /// Size of the last screenshot of each iPhone: coordinates refer to it.
     sizes: Arc<Mutex<HashMap<String, Size>>>,
+    /// When each iPhone was last confirmed unlocked.
+    unlocked: Arc<Mutex<HashMap<String, Instant>>>,
     full_screenshots: bool,
 }
 
@@ -210,6 +230,7 @@ impl Server {
             phones,
             account,
             sizes: Arc::default(),
+            unlocked: Arc::default(),
             full_screenshots,
         }
     }
@@ -260,10 +281,39 @@ impl Server {
         drive(self.pick(on).await?, None, action).await
     }
 
+    /// Inside the turn, before acting on an iPhone that has automatic unlock.
+    async fn unlock(&self, phone: Arc<Phone>, if_locked: IfLocked) -> anyhow::Result<()> {
+        let id = phone.id().to_owned();
+        let seen = || self.unlocked.lock().ok();
+        if matches!(if_locked, IfLocked::Ignore) {
+            return Ok(());
+        }
+        let config = Config::read(self.phones.config_path())?;
+        let fresh =
+            seen().is_some_and(|seen| seen.get(&id).is_some_and(|at| at.elapsed() < UNLOCKED_FOR));
+        if fresh || !config.devices.iter().any(|d| d.id == id && d.auto_unlock) {
+            return Ok(());
+        }
+        let Some(was_locked) =
+            drive(phone, None, |p| async move { p.ensure_unlocked().await }).await?
+        else {
+            return Ok(());
+        };
+        if let Some(mut seen) = seen() {
+            seen.insert(id, Instant::now());
+        }
+        if was_locked {
+            anyhow::ensure!(!matches!(if_locked, IfLocked::Stop), UNLOCKED_INSTEAD);
+            tokio::time::sleep(UNLOCK_SETTLES).await;
+        }
+        Ok(())
+    }
+
     /// For tools that act: nobody else uses that iPhone meanwhile.
     async fn act<T, F>(
         &self,
         phone: Arc<Phone>,
+        if_locked: IfLocked,
         action: impl FnOnce(Arc<Phone>) -> F + Send + 'static,
     ) -> anyhow::Result<T>
     where
@@ -282,6 +332,7 @@ impl Server {
                 Refused::Io(error) => anyhow::anyhow!("no se pudo reservar {name}: {error}"),
             }
         })?;
+        self.unlock(phone.clone(), if_locked).await?;
         drive(phone, Some(turn), action).await
     }
 
@@ -355,8 +406,12 @@ impl Server {
         let result = async {
             let phone = self.pick(on).await?;
             let point = self.hid(&phone, x, y)?;
-            self.act(phone, move |p| async move { p.tap(point).await })
-                .await
+            self.act(
+                phone,
+                IfLocked::Stop,
+                move |p| async move { p.tap(point).await },
+            )
+            .await
         }
         .await;
         self.ok(result)
@@ -377,7 +432,7 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
             let duration = seconds(swipe.duration, 0.05, 3.0);
             let hold = seconds(swipe.hold, 0.0, 3.0);
             let hold_end = seconds(swipe.hold_end, 0.0, 3.0);
-            self.act(phone, move |p| async move {
+            self.act(phone, IfLocked::Stop, move |p| async move {
                 p.swipe(start, end, duration, hold, hold_end).await
             })
             .await
@@ -392,8 +447,10 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     async fn type_text(&self, Parameters(TypeText { on, text }): Parameters<TypeText>) -> Reply {
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(phone, |p| async move { p.type_text(&text).await })
-                .await
+            self.act(phone, IfLocked::Stop, |p| async move {
+                p.type_text(&text).await
+            })
+            .await
         }
         .await;
         self.ok(result)
@@ -426,7 +483,7 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
         // Dropping the call closes its connection: the app then withdraws the request.
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(phone, |p| async move {
+            self.act(phone, IfLocked::Stop, |p| async move {
                 tokio::select! {
                     typed = p.type_secret(&name) => typed,
                     () = context.ct.cancelled() => Err(anyhow::anyhow!("cancelado")),
@@ -469,10 +526,9 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
         let count = count.clamp(1, 100) as u32;
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(
-                phone,
-                move |p| async move { p.press_key(name, count).await },
-            )
+            self.act(phone, IfLocked::Stop, move |p| async move {
+                p.press_key(name, count).await
+            })
             .await
         }
         .await;
@@ -492,8 +548,21 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
         };
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(phone, move |p| async move { p.press_button(name).await })
-                .await
+            // `lock` is a new lock: what was confirmed no longer holds.
+            let if_locked = if name == "home" {
+                IfLocked::Unlock
+            } else {
+                IfLocked::Ignore
+            };
+            if name == "lock"
+                && let Ok(mut seen) = self.unlocked.lock()
+            {
+                seen.remove(phone.id());
+            }
+            self.act(phone, if_locked, move |p| async move {
+                p.press_button(name).await
+            })
+            .await
         }
         .await;
         self.ok(result)
@@ -514,7 +583,7 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     ) -> Reply {
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(phone, |p| async move {
+            self.act(phone, IfLocked::Unlock, |p| async move {
                 p.launch_app(&bundle_id).await?;
                 p.note_launch(&bundle_id).await;
                 Ok(())
@@ -552,7 +621,7 @@ arrastrando. Recorre las paginas, asi que tarda un rato. Lee la respuesta: dice 
     ) -> Reply {
         let report = async {
             let phone = self.pick(on).await?;
-            self.act(phone, move |p| async move {
+            self.act(phone, IfLocked::Unlock, move |p| async move {
                 let report = p.move_to_folder(&folder, &apps, page).await?;
                 p.note_moved().await;
                 Ok(report)

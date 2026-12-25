@@ -213,6 +213,13 @@ impl Registry {
         })
     }
 
+    pub fn set_auto_unlock(&self, id: &str, on: bool) -> Result<(), Error> {
+        self.change(|config| {
+            entry(config, id)?.auto_unlock = on;
+            Ok(())
+        })
+    }
+
     pub fn set_connection(
         &self,
         id: &str,

@@ -28,7 +28,7 @@ const VAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const TYPE_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Ctx = State<Arc<Api>>;
-type Failure = (StatusCode, &'static str, &'static str);
+pub(super) type Failure = (StatusCode, &'static str, &'static str);
 
 const BAD_NAME: Failure = (
     StatusCode::BAD_REQUEST,
@@ -118,7 +118,7 @@ fn respond(result: Result<(), Failure>) -> Response {
 
 /// The string in `field`, moved out of the body. Parsed by hand: the errors of
 /// the `Json` extractor quote what was sent.
-fn field(body: &[u8], field: &str) -> Result<String, Failure> {
+pub(super) fn field(body: &[u8], field: &str) -> Result<String, Failure> {
     let mut body: Value = serde_json::from_slice(body).map_err(|_| BAD_BODY)?;
     match body.get_mut(field).map(Value::take) {
         Some(Value::String(text)) => Ok(text),
@@ -126,7 +126,7 @@ fn field(body: &[u8], field: &str) -> Result<String, Failure> {
     }
 }
 
-async fn in_vault<T: Send + 'static>(
+pub(super) async fn in_vault<T: Send + 'static>(
     api: &Api,
     work: impl FnOnce(&Vault) -> Result<T, Unusable> + Send + 'static,
 ) -> Result<T, Failure> {

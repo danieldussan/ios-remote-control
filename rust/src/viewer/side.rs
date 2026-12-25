@@ -25,6 +25,8 @@ pub enum Ask {
     /// System language of the iPhone, such as `es-CO`.
     Language(oneshot::Sender<String>),
     Vitals(oneshot::Sender<Vitals>),
+    /// A fresh reading of the lock; dropped when it cannot be read.
+    Locked(oneshot::Sender<bool>),
     /// The screen as fast as the iPhone gives it, to be shrunk.
     Thumb(oneshot::Sender<Vec<u8>>),
 }
@@ -36,6 +38,7 @@ impl Ask {
             Ask::Copied(reply) => reply.is_closed(),
             Ask::Language(reply) => reply.is_closed(),
             Ask::Vitals(reply) => reply.is_closed(),
+            Ask::Locked(reply) => reply.is_closed(),
             Ask::Thumb(reply) => reply.is_closed(),
         }
     }
@@ -51,8 +54,8 @@ async fn vitals(device: &mut Device, ios: &mut Option<String>) -> anyhow::Result
         ios: ios.clone(),
         battery,
         charging,
-        // ponytail: unknown until the spike picks where to read it.
-        locked: None,
+        // A failed read means unknown, never unlocked.
+        locked: device.password_protected().await.ok(),
     })
 }
 
@@ -63,6 +66,7 @@ async fn answer(device: &mut Device, ask: Ask, ios: &mut Option<String>) -> anyh
         Ask::Copied(reply) => drop(reply.send(Box::pin(device.copied_text()).await?)),
         Ask::Language(reply) => drop(reply.send(Box::pin(device.language()).await?)),
         Ask::Vitals(reply) => drop(reply.send(vitals(device, ios).await?)),
+        Ask::Locked(reply) => drop(reply.send(Box::pin(device.password_protected()).await?)),
         Ask::Thumb(reply) => drop(reply.send(Box::pin(device.capture()).await?)),
     }
     Ok(())
@@ -114,6 +118,10 @@ pub async fn run(target: &Target, asks: &mut mpsc::Receiver<Ask>, report: impl F
             eprintln!("request failed: {error:#}");
         }
         if let Some(vitals) = own.and_then(|mut answer| answer.try_recv().ok()) {
+            // The link broke while reading the lock: connect again next time.
+            if vitals.locked.is_none() {
+                device = None;
+            }
             report(vitals);
         }
     }
