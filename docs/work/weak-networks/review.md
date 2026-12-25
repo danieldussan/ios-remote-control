@@ -132,3 +132,26 @@ Checks run on this sha: `cargo fmt --check`, `clippy --all-targets -D warnings` 
 | `/ws/decoder`: key, same origin, this computer | ✔ `only_the_panel_of_this_computer_opens_the_decoder_socket` |
 | A failed capture does not end the session | ✔ by reading: refusals and missing key pictures end only the capture; a broken link still reconnects |
 | Remainder of round 2 | ✔ `InFlight`, `Held::tapped` and their two tests |
+
+## Round 4
+
+`5e44316de27280997bc880084ebdd9589eb2260e` (fixes `1542c28..HEAD`) | tier high | scope: only the 3 findings and doubts 1 and 3 of round 3, plus the tests | reviewer: blind
+
+**Verdict: APPROVE** (no blockers; 2 doubts, neither blocking)
+
+Checks run on this sha: `cargo fmt --check`, `clippy --all-targets -D warnings` and `cargo test` pass (unit 245 passed, 2 ignored; all integration suites pass); panel `bun test` 68 pass, `svelte-check` 0 errors; the 6 `rust/web/*.check.js` pass. The fake tunnel tests passed 5 more times in a row. Not run: panel production build, desktop app, installers, a browser, a real iPhone.
+
+"Fails without it" below: in a copy outside the repository, since deleted, that part of the fix was undone and the test failed.
+
+| Round 3 | Result | Evidence |
+|---|---|---|
+| 1. Measuring the lag stopped video and input | ✔ fixed | `device/probe.rs` asks over a lockdown connection opened before the stream (`viewer/session.rs`, `viewing`). No port is opened on that tunnel while it streams. `a_slow_answer_holds_back_neither_video_nor_input` fails if the question opens a port again; `measuring_the_lag_does_not_stop_the_video` covers the whole loop (passes; not tried without the fix) |
+| 2. A picture from before the tap | ✔ fixed | `jktcp` hands over the datagrams of each packet before any TCP data, and `Stream::next_or` gives the answer only with that queue empty and no picture half read. After a restart, answers of the old round are discarded. `a_picture_sent_before_the_answer_is_never_the_fresh_one` fails without the half-read condition |
+| 3. Automatic did not go down on a full link | ✔ both cases fixed | The lowest round trip survives `choose` and no longer expires. `choosing_automatic_on_a_link_already_full_goes_down` and `automatic_lowers_a_link_that_was_full_when_it_was_chosen` fail without it; `minutes_moving_in_light_do_not_raise_the_zero` covers the second case (passes; not tried without the fix). See doubt 1 |
+| Doubt 1. CPU in the session's task | ✔ settled | The JPEG is decoded in `spawn_blocking`. `a_picture_is_measured_off_the_sessions_task` fails without it |
+| Doubt 3. A decoder that fails once | ✔ settled | It connects again after 60 s, and `retry` does not skip that wait. `a decoder that failed once comes back after a while`. Suspending a real computer was not tried |
+
+### Doubts
+
+1. **The zero after reconnecting with the screen moving.** `live` forgets the lowest round trip every time it starts (`viewer/session.rs:1108`): a dropped link, the page's restart, or a change of codec. If the page stays open and the screen keeps moving, the new zero may be measured with the link already full, and automatic stays in Normal until one quiet sample arrives. That sample then fixes it for the rest of the connection, so it is much milder than finding 3. Not reproduced: it depends on whether the first sample, or the one of the vitals connection every 15 s, comes before the link fills. `device.probe()` already times opening its port before the stream, and `viewing` throws that time away. Passing `device.latency()` to `hub.idle_trip` after a successful probe would probably close it.
+2. **A probe that dies with the video open.** Any error in one answer ends the probe for good (`device/probe.rs`), and it is only opened again with the next stream. Until then automatic does not measure, and captures on that open stream fall back or fail. The session itself goes on. Settle with a long session on a real iPhone: `video.lag_ms` in `/stats` should not stay `null` while automatic is on and the video is open.
