@@ -14,6 +14,8 @@ pub mod remote;
 mod secret_api;
 pub mod state;
 pub mod supervisor;
+pub mod thumbs;
+mod tile_api;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -107,7 +109,11 @@ async fn stop_signal(approvals: Arc<Approvals>, vault: Arc<Vault>) -> anyhow::Re
 }
 
 /// Approvals do not outlive the account.
-async fn forget_when_closed(shared: Arc<state::Shared>, approvals: Arc<Approvals>) {
+async fn forget_when_closed(
+    shared: Arc<state::Shared>,
+    approvals: Arc<Approvals>,
+    thumbs: Arc<thumbs::Thumbs>,
+) {
     let mut account = shared.watch_account();
     while account
         .wait_for(|status| !gate::is_open(status))
@@ -115,6 +121,7 @@ async fn forget_when_closed(shared: Arc<state::Shared>, approvals: Arc<Approvals
         .is_ok()
     {
         approvals.reset();
+        thumbs.reset();
         if account.wait_for(gate::is_open).await.is_err() {
             return;
         }
@@ -148,7 +155,12 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
             }
         });
     }
-    tokio::spawn(forget_when_closed(shared.clone(), approvals.clone()));
+    let thumbs = Arc::new(thumbs::Thumbs::default());
+    tokio::spawn(forget_when_closed(
+        shared.clone(),
+        approvals.clone(),
+        thumbs.clone(),
+    ));
     // After the port is ours: a second `serve` must not write the settings.
     let registry = Arc::new(match options.devices {
         Some(count) => fake(Config::load(&config_path).viewer_port, count),
@@ -162,6 +174,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         registry: registry.clone(),
         vault: vault.clone(),
         approvals: approvals.clone(),
+        thumbs,
         key,
         port: listener.local_addr()?.port(),
         replay: units.is_some(),

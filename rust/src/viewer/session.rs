@@ -21,6 +21,7 @@ use tokio::{
 };
 
 use crate::{
+    agent::state::Vitals,
     device::{AccessUnit, Device, Input, Stream},
     secret::Secret,
     turn::Person,
@@ -76,6 +77,15 @@ pub struct Hub {
 /// Lower ceilings did not make pictures any smaller over mobile data.
 const LIGHT_BITRATE: u64 = 600_000;
 
+/// What the iPhone and the agent last said about it, for both servers.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct Reported {
+    #[serde(flatten)]
+    pub vitals: Vitals,
+    pub auto_unlock: bool,
+    pub unlock_failed: bool,
+}
+
 /// What one iPhone keeps across viewers. Outside the `Hub`, which is rebuilt after
 /// every dropped link, exactly when this matters.
 #[derive(Clone, Default)]
@@ -86,6 +96,7 @@ pub struct Kept {
     pasteboard: Arc<PasteboardGuard>,
     /// A person's hold on the iPhone does not end with a viewer.
     person: Arc<Person>,
+    reported: Arc<Mutex<Reported>>,
 }
 
 impl Kept {
@@ -99,6 +110,16 @@ impl Kept {
 
     pub fn person(&self) -> &Arc<Person> {
         &self.person
+    }
+
+    pub fn reported(&self) -> Reported {
+        let reported = self.reported.lock();
+        reported.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn report(&self, edit: impl FnOnce(&mut Reported)) {
+        let reported = self.reported.lock();
+        edit(&mut reported.unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -174,6 +195,10 @@ impl Hub {
 
     pub fn person(&self) -> &Arc<Person> {
         self.kept.person()
+    }
+
+    pub fn reported(&self) -> Reported {
+        self.kept.reported()
     }
 
     pub fn pasteboard(&self) -> &PasteboardGuard {
@@ -717,6 +742,7 @@ pub async fn replay(
     hub: Hub,
     commands: &mut mpsc::Receiver<Request>,
     stop: &mut watch::Receiver<bool>,
+    mut pressed: impl FnMut(&Command),
 ) {
     let mut tick = interval(Duration::from_secs(1) / 60);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -741,6 +767,7 @@ pub async fn replay(
                     hub.reset();
                     at = 0;
                 }
+                pressed(&request.command);
                 let _ = request.done.send(());
             }
             _ = stop.wait_for(|stop| *stop) => return,
@@ -974,7 +1001,7 @@ mod tests {
             let _ = stop.send(true);
         };
         let units = [unit(true), unit(false)];
-        let source = replay(&units, hub.clone(), &mut requests, &mut stopped);
+        let source = replay(&units, hub.clone(), &mut requests, &mut stopped, |_| {});
         let done = timeout(Duration::from_secs(5), async { tokio::join!(source, page) });
         assert!(done.await.is_ok());
     }
@@ -999,7 +1026,7 @@ mod tests {
             let _ = stop.send(true);
         };
         let units = [unit(true)];
-        let source = replay(&units, hub.clone(), &mut requests, &mut stopped);
+        let source = replay(&units, hub.clone(), &mut requests, &mut stopped, |_| {});
         tokio::join!(source, page);
     }
 

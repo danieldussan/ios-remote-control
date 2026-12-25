@@ -18,7 +18,7 @@ use super::gate;
 use crate::{
     account::{self, Status},
     device::lockdown::DeviceInfo,
-    viewer::session,
+    viewer::{session, side::Ask},
 };
 
 const LOG_LINES: usize = 200;
@@ -162,6 +162,8 @@ pub struct DeviceState {
     card: Mutex<Card>,
     /// Takes commands for the iPhone while a viewer is up.
     typist: Mutex<Option<mpsc::Sender<session::Request>>>,
+    /// Takes requests while a viewer is up.
+    asker: Mutex<Option<mpsc::Sender<Ask>>>,
     /// Kept until the wizard is ready for it.
     pub activate: Notify,
     /// Only heard while there is a stream to restart.
@@ -212,6 +214,8 @@ impl DeviceState {
     }
 
     pub fn set_vitals(&self, vitals: Vitals) {
+        self.kept
+            .report(|reported| reported.vitals = vitals.clone());
         self.change(|card| {
             let changed = card.vitals != vitals;
             card.vitals = vitals;
@@ -219,11 +223,22 @@ impl DeviceState {
         });
     }
 
+    /// Without a connection only the iOS version is still known.
+    pub fn forget_vitals(&self) {
+        let ios = self.kept.reported().vitals.ios;
+        self.set_vitals(Vitals {
+            ios,
+            ..Vitals::default()
+        });
+    }
+
     pub fn set_auto_unlock(&self, on: bool) {
+        self.kept.report(|reported| reported.auto_unlock = on);
         self.change(|card| std::mem::replace(&mut card.auto_unlock, on) != on);
     }
 
     pub fn set_unlock_failed(&self, failed: bool) {
+        self.kept.report(|reported| reported.unlock_failed = failed);
         self.change(|card| std::mem::replace(&mut card.unlock_failed, failed) != failed);
     }
 
@@ -238,6 +253,17 @@ impl DeviceState {
     /// `None` once the viewer is gone.
     pub fn typist(&self) -> Option<mpsc::Sender<session::Request>> {
         locked(&self.typist)
+            .clone()
+            .filter(|sender| !sender.is_closed())
+    }
+
+    pub fn set_asker(&self, asker: Option<mpsc::Sender<Ask>>) {
+        *locked(&self.asker) = asker;
+    }
+
+    /// `None` once the viewer is gone.
+    pub fn asker(&self) -> Option<mpsc::Sender<Ask>> {
+        locked(&self.asker)
             .clone()
             .filter(|sender| !sender.is_closed())
     }
@@ -323,6 +349,7 @@ impl Shared {
                 last_activity: None,
             }),
             typist: Mutex::default(),
+            asker: Mutex::default(),
             activate: Notify::new(),
             restart: Notify::new(),
             reconfigure: Notify::new(),

@@ -292,7 +292,10 @@ async fn language(Extension(app): Shared) -> Response {
 
 async fn info(Extension(app): Shared) -> Response {
     let busy = app.hub.person().busy();
-    Json(json!({ "link": app.link, "busy": busy })).into_response()
+    let mut info = json!(app.hub.reported());
+    info["link"] = app.link.into();
+    info["busy"] = json!(busy);
+    Json(info).into_response()
 }
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
@@ -543,7 +546,7 @@ mod tests {
                 match ask {
                     Ask::Copied(reply) => drop(reply.send(None)),
                     Ask::Language(reply) => drop(reply.send("es-CO".into())),
-                    Ask::Screenshot(_) => {}
+                    _ => {}
                 }
             }
         });

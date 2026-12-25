@@ -335,7 +335,7 @@ impl Server {
             let shot = if self.full_screenshots {
                 screen::native(capture)?
             } else {
-                screen::shrink(&capture)?
+                screen::shrink(&capture, screen::MODEL)?
             };
             if let Ok(mut sizes) = self.sizes.lock() {
                 sizes.insert(id, shot.size);

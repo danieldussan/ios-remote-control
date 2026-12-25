@@ -1,15 +1,43 @@
 //! The same flow with a recording in place of the iPhone.
 
-use std::future::pending;
+use std::{cell::Cell, io::Cursor};
 
-use tokio::sync::watch;
+use image::{ImageFormat, Rgb, RgbImage};
+use tokio::sync::{mpsc, watch};
 
 use super::{Supervisor, follow_video, streaming, until};
 use crate::{
-    agent::devmode::Backend,
+    agent::{devmode::Backend, state::Vitals},
     device::{AccessUnit, lockdown::DeviceInfo},
-    viewer::{session, side},
+    viewer::{session, side::Ask},
 };
+
+/// By position, so that several fake iPhones look apart.
+const BATTERY: [u8; 10] = [80, 64, 41, 27, 93, 55, 12, 70, 33, 48];
+
+fn picture(position: usize) -> Vec<u8> {
+    let tint = (position * 70 % 256) as u8;
+    let image = RgbImage::from_fn(390, 844, |x, y| {
+        Rgb([tint, (x * 255 / 390) as u8, (y * 255 / 844) as u8])
+    });
+    let mut png = Cursor::new(Vec::new());
+    // Writing into memory: it does not fail.
+    let _ = image.write_to(&mut png, ImageFormat::Png);
+    png.into_inner()
+}
+
+/// What an iPhone would answer. Never returns while the viewer is up.
+async fn answer(asks: &mut mpsc::Receiver<Ask>, position: usize, vitals: impl Fn() -> Vitals) {
+    while let Some(ask) = asks.recv().await {
+        match ask {
+            Ask::Screenshot(reply) | Ask::Thumb(reply) => drop(reply.send(picture(position))),
+            Ask::Vitals(reply) => drop(reply.send(vitals())),
+            // Dropped: there is no iPhone to ask.
+            Ask::Copied(_) | Ask::Language(_) => {}
+        }
+    }
+    std::future::pending().await
+}
 
 impl<B: Backend> Supervisor<B> {
     /// Serves a recording: everything but the iPhone.
@@ -18,18 +46,35 @@ impl<B: Backend> Supervisor<B> {
             name: "Grabación".into(),
             ..DeviceInfo::default()
         };
+        let entries = self.registry.list();
+        let position = entries.iter().position(|e| e.id == self.id).unwrap_or(0);
+        let locked = Cell::new(false);
+        let vitals = || Vitals {
+            ios: Some("27.0".into()),
+            battery: Some(BATTERY[position % BATTERY.len()]),
+            charging: Some(position == 0),
+            locked: Some(locked.get()),
+        };
         while !*shutdown.borrow() {
             let kept = self.state.kept.clone();
             let mut viewer = self.front.open(&self.id, "replay", kept);
             let (stop, mut stopped) = watch::channel(false);
             let pictures = follow_video(&self.state, viewer.hub.video());
             self.state.set_typist(Some(viewer.sender.clone()));
+            self.state.set_asker(Some(viewer.asker.clone()));
+            self.state.set_vitals(vitals());
             self.state.publish(streaming(&viewer, None, &device));
             let source = session::replay(
                 units,
                 viewer.hub.clone(),
                 &mut viewer.commands,
                 &mut stopped,
+                |command| {
+                    if matches!(command, session::Command::Button("lock")) {
+                        locked.set(true);
+                        self.state.set_vitals(vitals());
+                    }
+                },
             );
             let interrupt = async {
                 tokio::select! {
@@ -41,11 +86,13 @@ impl<B: Backend> Supervisor<B> {
             tokio::select! {
                 _ = until(source, interrupt, &stop) => {}
                 () = pictures => {}
-                () = side::run(None, &mut viewer.asks) => pending().await,
+                () = answer(&mut viewer.asks, position, vitals) => {}
             }
             viewer.close();
             self.state.set_typist(None);
+            self.state.set_asker(None);
             self.state.set_video(false);
+            self.state.forget_vitals();
             if !*shutdown.borrow() {
                 self.reconnecting().await;
             }

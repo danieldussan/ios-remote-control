@@ -29,7 +29,7 @@ const NEEDS_USB: &str = "conecta el iPhone por USB";
 
 type Ctx = State<Arc<Api>>;
 
-fn refused(status: StatusCode, code: &str, detail: impl std::fmt::Display) -> Response {
+pub(super) fn refused(status: StatusCode, code: &str, detail: impl std::fmt::Display) -> Response {
     let body = json!({ "detail": detail.to_string(), "code": code });
     (status, Json(body)).into_response()
 }
@@ -158,6 +158,7 @@ pub async fn remove(State(api): Ctx, Path(id): Path<String>) -> Response {
         return registry_error(e);
     }
     api.approvals.drop_device(&id);
+    api.thumbs.erase(&id);
     ok()
 }
 
@@ -276,7 +277,14 @@ pub async fn activate(State(api): Ctx, Path(id): Path<String>) -> Response {
 }
 
 pub async fn restart(State(api): Ctx, Path(id): Path<String>) -> Response {
-    tell(&api, &id, |device| device.restart.notify_waiters())
+    tell(&api, &id, |device| {
+        device.restart.notify_waiters();
+        // No stream to restart: connect again now. Never `devmode`, it would cut a reboot short.
+        let lost = ["unreachable", "error", "reconnecting"];
+        if lost.contains(&device.snapshot().stage) {
+            device.reconfigure.notify_one();
+        }
+    })
 }
 
 #[cfg(test)]
