@@ -17,6 +17,27 @@ let lastFrame = 0;
 let frames = 0;
 let screen = null;
 
+let paused = false;
+let current = null; // the AbortController of the stream being played
+let wake = () => {};
+
+/** Drops the stream: the agent closes the video a few seconds after nobody watches. */
+export function pause() {
+  if (paused) return;
+  paused = true;
+  setState("paused");
+  if (!current) return;
+  current.paused = true;
+  current.abort();
+}
+
+export function resume() {
+  if (!paused) return;
+  paused = false;
+  setState("connecting");
+  wake();
+}
+
 // Only a screenshot tells the real screen size. Until it arrives the whole frame is drawn.
 async function measure() {
   try {
@@ -40,6 +61,8 @@ async function codec(signal) {
 }
 
 function draw(frame) {
+  // Frames already in the decoder come out after a pause.
+  if (paused) return frame.close();
   frames++;
   const size = [frame.displayWidth, frame.displayHeight];
   const { source, target } = fit(size, screen, canvas.clientWidth, devicePixelRatio);
@@ -126,12 +149,18 @@ async function play(abort) {
 export async function watch() {
   if (!("VideoDecoder" in window)) return setState("unsupported");
   for (;;) {
+    if (paused) await new Promise((resolve) => (wake = resolve));
+    current = new AbortController();
+    const stream = current;
     try {
-      await play(new AbortController());
+      await play(stream);
     } catch (error) {
       if (error instanceof Stop) return setState(error.state);
     }
-    setState("reconnecting");
+    // Ended by a pause, even one already resumed: nothing was lost.
+    if (paused || stream.paused) continue;
+    // An iPhone nobody was viewing takes a moment to send its first picture.
+    if (state() !== "connecting") setState("reconnecting");
     await sleep(1000);
   }
 }

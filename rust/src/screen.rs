@@ -15,11 +15,14 @@ pub struct Shot {
     pub size: Size,
 }
 
-/// JPEG with the long side at most 1280.
-pub fn shrink(capture: &[u8]) -> anyhow::Result<Shot> {
+/// What `shrink` fits a capture for the model into.
+pub const MODEL: Size = (MAX_SIDE, MAX_SIDE);
+
+/// JPEG that fits in `bounds`.
+pub fn shrink(capture: &[u8], (width, height): Size) -> anyhow::Result<Shot> {
     let mut image = image::load_from_memory(capture).context("unreadable screenshot")?;
-    if image.width().max(image.height()) > MAX_SIDE {
-        image = image.resize(MAX_SIDE, MAX_SIDE, FilterType::CatmullRom);
+    if image.width() > width || image.height() > height {
+        image = image.resize(width, height, FilterType::CatmullRom);
     }
     let image = image.to_rgb8();
     let mut bytes = Vec::new();
@@ -68,7 +71,7 @@ mod tests {
             .write_to(&mut png, ImageFormat::Png)
             .unwrap();
         let png = png.into_inner();
-        let shot = shrink(&png).unwrap();
+        let shot = shrink(&png, MODEL).unwrap();
         assert_eq!(shot.size, (591, 1280));
         assert_eq!(
             image::load_from_memory(&shot.bytes)

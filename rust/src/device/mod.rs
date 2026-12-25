@@ -4,6 +4,8 @@ pub mod ddi;
 mod h264;
 mod input;
 pub mod lockdown;
+mod lockstate;
+pub mod model;
 mod offer;
 pub mod pairing;
 pub mod services;
@@ -99,16 +101,58 @@ impl Device {
         Ok(snapshot.text())
     }
 
-    /// System language. The keyboard layout in use is not exposed by the iPhone.
-    pub async fn language(&mut self) -> anyhow::Result<String> {
+    async fn value(
+        &mut self,
+        key: Option<&str>,
+        domain: Option<&str>,
+    ) -> anyhow::Result<plist::Value> {
         let mut client =
             LockdownClient::connect_rsd(&mut self.tunnel.adapter, &mut self.tunnel.handshake)
                 .await
                 .map_err(|e| anyhow!("lockdown service: {e}"))?;
-        let value = client
-            .get_value(Some("Language"), Some("com.apple.international"))
+        client
+            .get_value(key, domain)
             .await
-            .map_err(|e| anyhow!("language: {e}"))?;
+            .map_err(|e| anyhow!("lockdown value: {e}"))
+    }
+
+    pub async fn product_type(&mut self) -> anyhow::Result<String> {
+        let value = self.value(Some("ProductType"), None).await?;
+        value.into_string().context("product type: not a string")
+    }
+
+    pub async fn ios(&mut self) -> anyhow::Result<String> {
+        let value = self.value(Some("ProductVersion"), None).await?;
+        value.into_string().context("iOS version: not a string")
+    }
+
+    /// Percent and whether it charges; `None` for what the iPhone does not say.
+    pub async fn battery(&mut self) -> anyhow::Result<(Option<u8>, Option<bool>)> {
+        let value = self.value(None, Some("com.apple.mobile.battery")).await?;
+        let battery = value.as_dictionary().context("battery: not a dictionary")?;
+        let percent = battery
+            .get("BatteryCurrentCapacity")
+            .and_then(plist::Value::as_unsigned_integer)
+            .and_then(|percent| u8::try_from(percent).ok());
+        let charging = battery
+            .get("BatteryIsCharging")
+            .and_then(plist::Value::as_boolean);
+        Ok((percent, charging))
+    }
+
+    /// Unverified whether this follows the lock screen: the live spike says.
+    pub async fn password_protected(&mut self) -> anyhow::Result<bool> {
+        let value = self.value(Some("PasswordProtected"), None).await?;
+        value
+            .as_boolean()
+            .context("password protected: not a boolean")
+    }
+
+    /// System language. The keyboard layout in use is not exposed by the iPhone.
+    pub async fn language(&mut self) -> anyhow::Result<String> {
+        let value = self
+            .value(Some("Language"), Some("com.apple.international"))
+            .await?;
         value.into_string().context("language: not a string")
     }
 

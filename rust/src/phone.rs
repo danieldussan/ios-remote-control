@@ -1,23 +1,23 @@
 //! Actions on the iPhone over a tunnel kept open between calls.
 
+mod app;
 mod input;
 mod restore;
 mod secret;
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use anyhow::{Context, anyhow, bail};
 use tokio::{sync::Mutex, time::sleep};
 
 use crate::{
-    config::{self, Config, Mode},
-    device::{Device, Target},
+    config::{self, Config, Entry, Mode},
+    device::{Device, Target, lockdown},
     layout::{self, State},
 };
 
 pub type Point = (u16, u16);
 
-const DEFAULT_AGENT_URL: &str = "http://127.0.0.1:8765";
 /// How long a written layout may take to be readable.
 const LAYOUT_TIMEOUT: Duration = Duration::from_secs(5);
 /// idevice calls have no timeout of their own: a dead link must not hang a tool.
@@ -28,12 +28,16 @@ struct Link {
     device: Device,
 }
 
+/// One registered iPhone.
 pub struct Phone {
+    id: String,
     config_path: PathBuf,
     agent_url: String,
     link: Mutex<Option<Link>>,
     /// Two gestures at once would mix.
     gesture: Mutex<()>,
+    /// App names of the last `list_apps`, by bundle id.
+    names: std::sync::Mutex<HashMap<String, String>>,
 }
 
 #[derive(serde::Serialize)]
@@ -42,34 +46,39 @@ pub struct App {
     pub bundle_id: String,
 }
 
-fn usb_present() -> impl Future<Output = bool> {
-    use idevice::usbmuxd::{Connection, UsbmuxdConnection};
-    let lookup = async {
-        let mut usbmuxd = UsbmuxdConnection::default().await.ok()?;
-        usbmuxd.get_devices().await.ok()
+/// How to reach this entry's iPhone, never another entry's.
+async fn target(config: &Config, entry: &Entry) -> anyhow::Result<Target> {
+    let others: Vec<&String> = config
+        .devices
+        .iter()
+        .filter(|d| d.id != entry.id)
+        .filter_map(|d| d.udid.as_ref())
+        .collect();
+    let cabled = async || {
+        let attached = lockdown::attached().await;
+        attached.into_iter().find(|udid| match &entry.udid {
+            Some(own) => own == udid,
+            None => !others.contains(&udid),
+        })
     };
-    async {
-        tokio::time::timeout(Duration::from_secs(5), lookup)
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|d| d.iter().any(|d| d.connection_type == Connection::Usb))
-    }
-}
-
-async fn target(config: &Config) -> anyhow::Result<Target> {
-    let network = match config.mode {
+    let network = match entry.mode {
         Mode::Usb => false,
         Mode::Network => true,
-        Mode::Auto => !usb_present().await,
+        Mode::Auto => cabled().await.is_none(),
     };
     if !network {
-        return Ok(Target::Usb { udid: None });
+        let udid = match &entry.udid {
+            Some(udid) => Some(udid.clone()),
+            // Alone, an unassigned entry takes whatever is on the cable.
+            None if others.is_empty() => None,
+            None => Some(cabled().await.context("no iPhone on USB")?),
+        };
+        return Ok(Target::Usb { udid });
     }
-    match (&config.host, &config.udid) {
+    match (&entry.host, &entry.udid) {
         (Some(host), Some(udid)) => Ok(Target::Network {
             host: host.clone(),
-            port: config.port,
+            port: entry.port,
             udid: udid.clone(),
         }),
         _ => bail!("network mode needs host and udid: pair over USB first"),
@@ -86,22 +95,28 @@ fn arrangement(state: &State) -> Vec<serde_json::Value> {
 }
 
 impl Phone {
-    pub fn new(config_path: PathBuf, agent_url: impl Into<String>) -> Phone {
+    pub fn new(config_path: PathBuf, agent_url: impl Into<String>, id: impl Into<String>) -> Phone {
         Phone {
+            id: id.into(),
             config_path,
             agent_url: agent_url.into(),
             link: Mutex::new(None),
             gesture: Mutex::new(()),
+            names: Default::default(),
         }
     }
 
-    pub fn from_env() -> Phone {
-        let url = std::env::var("IOSRC_AGENT_URL").unwrap_or_else(|_| DEFAULT_AGENT_URL.into());
-        Phone::new(config::path(), url)
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
-    pub fn config_path(&self) -> &std::path::Path {
-        &self.config_path
+    /// What people call it: its name, or its id while it has none.
+    pub fn label(&self) -> String {
+        let config = Config::load(&self.config_path);
+        let entry = config.devices.into_iter().find(|d| d.id == self.id);
+        entry
+            .and_then(|d| d.name)
+            .unwrap_or_else(|| self.id.clone())
     }
 
     /// Drops the tunnel, after whatever is using it has finished.
@@ -111,7 +126,10 @@ impl Phone {
 
     /// The tunnel for the current config, reused while the route stays the same.
     async fn open<'a>(&self, link: &'a mut Option<Link>) -> anyhow::Result<&'a mut Device> {
-        let target = target(&Config::load(&self.config_path)).await?;
+        let config = Config::read(&self.config_path)?;
+        let entry = config.devices.iter().find(|d| d.id == self.id);
+        let entry = entry.context("ese iPhone ya no está registrado")?;
+        let target = target(&config, entry).await?;
         if link.as_ref().is_some_and(|l| l.target != target) {
             link.take(); // The cable or the mode changed.
         }
@@ -136,7 +154,14 @@ impl Phone {
     pub async fn list_apps(&self) -> anyhow::Result<Vec<App>> {
         let mut link = self.link.lock().await;
         let result = bounded(async { self.open(&mut link).await?.apps().await }).await;
-        Ok(forget_on_error(&mut link, result)?
+        let apps = forget_on_error(&mut link, result)?;
+        if let Ok(mut names) = self.names.lock() {
+            let listed = apps.iter();
+            *names = listed
+                .map(|a| (a.bundle_identifier.clone(), a.name.clone()))
+                .collect();
+        }
+        Ok(apps
             .into_iter()
             .map(|a| App {
                 name: a.name,
@@ -180,7 +205,7 @@ impl Phone {
             };
             tokio::time::timeout(LAYOUT_TIMEOUT, confirmed)
                 .await
-                .map_err(|_| anyhow!("the iPhone did not report the new layout"))?
+                .map_err(|_| anyhow!("the device did not report the new layout"))?
         })
         .await;
         forget_on_error(&mut link, result)
@@ -205,7 +230,8 @@ impl Phone {
         let (new, moves, lost) = crate::gaps::plan(&state, &new, &cells);
 
         // Writing replaces the whole home screen: keep the previous one.
-        let backup = self.config_path.with_file_name("home-layout-backup.plist");
+        let name = format!("home-layout-backup-{}.plist", self.id);
+        let backup = self.config_path.with_file_name(name);
         let mut xml = Vec::new();
         layout::to_plist(&state).to_writer_xml(&mut xml)?;
         config::write_private(&backup, &xml)?;
@@ -218,7 +244,7 @@ impl Phone {
             report.push(format!("huecos no restaurados: {error:#}"));
         }
         if !gaps {
-            report.push("huecos no restaurados: deteccion sin validar en este iPhone".into());
+            report.push("huecos no restaurados: deteccion sin validar en este dispositivo".into());
         }
         if !skipped.is_empty() {
             report.push(format!(
@@ -235,7 +261,7 @@ impl Phone {
 async fn bounded<T>(action: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     tokio::time::timeout(ACTION_TIMEOUT, action)
         .await
-        .map_err(|_| anyhow!("the iPhone did not answer in {ACTION_TIMEOUT:?}"))?
+        .map_err(|_| anyhow!("the device did not answer in {ACTION_TIMEOUT:?}"))?
 }
 
 /// Never retried: repeating a touch or a write could run it twice.

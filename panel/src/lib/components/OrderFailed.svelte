@@ -13,5 +13,5 @@
 {/if}
 
 <style>
-  .failed { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); color: var(--danger); font-size: 0.875rem; }
+  .failed { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--err); font-size: 0.875rem; }
 </style>

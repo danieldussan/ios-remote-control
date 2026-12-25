@@ -1,21 +1,32 @@
-//! What the panel sees, and what it can ask the supervisor for.
+//! What the panel sees, and what it can ask each iPhone's session for: `Shared` is the
+//! app, `DeviceState` one iPhone. Every change recomposes the message of both.
 
 use std::{
-    collections::VecDeque,
-    sync::{Mutex, PoisonError},
+    collections::{HashMap, VecDeque},
+    ops::Deref,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
 };
 
 use serde::Serialize;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::{
+    sync::{Notify, mpsc, oneshot, watch},
+    time::{Duration, Instant, sleep, timeout},
+};
 
-use super::gate;
+use super::{gate, history};
 use crate::{
     account::{self, Status},
-    device::lockdown::DeviceInfo,
-    viewer::session,
+    device::{lockdown::DeviceInfo, model},
+    viewer::{
+        session::{self, Hub},
+        side::Ask,
+    },
 };
 
 const LOG_LINES: usize = 200;
+const READ_WITHIN: Duration = Duration::from_secs(10);
+const BUSY_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Device {
@@ -41,6 +52,10 @@ impl From<&DeviceInfo> for Device {
 pub struct Pending {
     pub id: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -77,12 +92,6 @@ pub struct Snapshot {
     pub viewer_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer_url: Option<String>,
-    /// Filled in by `Shared`, never by who publishes.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account: Option<Status>,
-    /// Filled in by `Shared` too.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub secrets: Option<Secrets>,
 }
 
 impl Snapshot {
@@ -94,18 +103,265 @@ impl Snapshot {
     }
 }
 
-pub struct Shared {
-    snapshot: watch::Sender<Snapshot>,
-    account: watch::Sender<Status>,
-    secrets: Mutex<Option<Secrets>>,
+/// What an iPhone reports about itself.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct Vitals {
+    /// `ProductType`, such as `iPad12,1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Whether automatic unlock is offered for that model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlock_supported: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ios: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charging: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+}
+
+/// One iPhone in the message.
+#[derive(Debug, Clone, Serialize)]
+pub struct Card {
+    pub id: String,
+    pub name: Option<String>,
+    #[serde(flatten)]
+    pub snapshot: Snapshot,
+    /// Pictures are flowing.
+    pub video: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy: Option<&'static str>,
+    #[serde(flatten)]
+    pub vitals: Vitals,
+    pub auto_unlock: bool,
+    pub unlock_failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<u64>,
+}
+
+/// `/api/status` and every `/ws` message: `rust/tests/golden/status.json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct Message {
+    /// The only iPhone's own fields; with several just the stage, so that a 1.x
+    /// MCP does not pick a wrong one.
+    #[serde(flatten)]
+    pub top: Snapshot,
+    pub devices: Vec<Card>,
+    pub account: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Secrets>,
+}
+
+impl Deref for Message {
+    type Target = Snapshot;
+
+    fn deref(&self) -> &Snapshot {
+        &self.top
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What one iPhone's session publishes and is asked.
+pub struct DeviceState {
+    pub shared: Arc<Shared>,
+    card: Mutex<Card>,
     /// Takes commands for the iPhone while a viewer is up.
     typist: Mutex<Option<mpsc::Sender<session::Request>>>,
-    logs: Mutex<VecDeque<String>>,
+    /// Takes requests while a viewer is up.
+    asker: Mutex<Option<mpsc::Sender<Ask>>>,
+    /// The video of the viewer that is up.
+    screen: Mutex<Option<Hub>>,
+    /// One unlock at a time.
+    pub unlocking: tokio::sync::Mutex<()>,
+    /// When `last_activity` last changed in the status.
+    pub(super) published: Mutex<Option<Instant>>,
     /// Kept until the wizard is ready for it.
     pub activate: Notify,
     /// Only heard while there is a stream to restart.
     pub restart: Notify,
     pub reconfigure: Notify,
+    /// The light mode and the pasteboard guard outlive every viewer.
+    pub kept: session::Kept,
+}
+
+impl DeviceState {
+    pub fn id(&self) -> String {
+        locked(&self.card).id.clone()
+    }
+
+    pub fn name(&self) -> Option<String> {
+        locked(&self.card).name.clone()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        locked(&self.card).snapshot.clone()
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut Card) -> bool) {
+        // The card is let go before composing, which takes every card.
+        let changed = edit(&mut locked(&self.card));
+        if changed {
+            self.shared.compose();
+        }
+    }
+
+    pub fn publish(&self, snapshot: Snapshot) {
+        self.change(|card| {
+            card.snapshot = snapshot;
+            true
+        });
+    }
+
+    pub fn set_name(&self, name: Option<String>) {
+        self.change(|card| std::mem::replace(&mut card.name, name) != card.name);
+    }
+
+    pub fn set_video(&self, video: bool) {
+        self.change(|card| std::mem::replace(&mut card.video, video) != video);
+    }
+
+    pub fn set_busy(&self, busy: Option<&'static str>) {
+        self.change(|card| std::mem::replace(&mut card.busy, busy) != busy);
+    }
+
+    /// Exists while the PIN was typed and the iPhone has not been seen unlocked since.
+    pub fn marker(&self) -> Option<PathBuf> {
+        self.shared.marker(&self.id())
+    }
+
+    /// The status follows the marker.
+    pub fn sync_marker(&self) {
+        let tried = self.marker().is_some_and(|marker| marker.exists());
+        self.set_unlock_failed(tried);
+    }
+
+    /// A fresh reading; `None` when the iPhone cannot say.
+    pub async fn read_locked(&self) -> Option<bool> {
+        let asker = self.asker()?;
+        let (reply, answer) = oneshot::channel();
+        asker.try_send(Ask::Locked(reply)).ok()?;
+        let locked = timeout(READ_WITHIN, answer).await.ok()?.ok()?;
+        self.set_locked(locked);
+        Some(locked)
+    }
+
+    /// A reading taken for an unlock: the status must not wait for the next one.
+    pub fn set_locked(&self, locked: bool) {
+        let mut vitals = self.kept.reported().vitals;
+        vitals.locked = Some(locked);
+        self.set_vitals(vitals);
+    }
+
+    pub fn set_screen(&self, screen: Option<Hub>) {
+        *locked(&self.screen) = screen;
+    }
+
+    /// Keeps the video open while held: typing on a lock screen was only tried that way.
+    pub fn watch_screen(&self) -> Option<mpsc::Receiver<axum::body::Bytes>> {
+        locked(&self.screen)
+            .as_ref()
+            .map(|hub| hub.subscribe(false))
+    }
+
+    pub fn model(&self) -> Option<String> {
+        self.kept.reported().vitals.model
+    }
+
+    pub fn set_vitals(&self, mut vitals: Vitals) {
+        vitals.unlock_supported = vitals.model.as_deref().map(|m| model::way(m).is_some());
+        if vitals.locked == Some(false) {
+            if let Some(marker) = self.marker() {
+                let _ = std::fs::remove_file(marker);
+            }
+            self.set_unlock_failed(false);
+        }
+        self.kept
+            .report(|reported| reported.vitals = vitals.clone());
+        self.change(|card| {
+            let changed = card.vitals != vitals;
+            card.vitals = vitals;
+            changed
+        });
+    }
+
+    /// Without a connection only the model and the iOS version are still known.
+    pub fn forget_vitals(&self) {
+        let Vitals { model, ios, .. } = self.kept.reported().vitals;
+        self.set_vitals(Vitals {
+            model,
+            ios,
+            ..Vitals::default()
+        });
+    }
+
+    pub fn set_auto_unlock(&self, on: bool) {
+        self.kept.report(|reported| reported.auto_unlock = on);
+        self.change(|card| std::mem::replace(&mut card.auto_unlock, on) != on);
+    }
+
+    pub fn set_unlock_failed(&self, failed: bool) {
+        self.kept.report(|reported| reported.unlock_failed = failed);
+        self.change(|card| std::mem::replace(&mut card.unlock_failed, failed) != failed);
+    }
+
+    /// True if it changed.
+    pub fn set_last_activity(&self, at: Option<u64>) -> bool {
+        let mut changed = false;
+        self.change(|card| {
+            changed = std::mem::replace(&mut card.last_activity, at) != at;
+            changed
+        });
+        changed
+    }
+
+    pub fn set_typist(&self, typist: Option<mpsc::Sender<session::Request>>) {
+        *locked(&self.typist) = typist;
+    }
+
+    /// `None` once the viewer is gone.
+    pub fn typist(&self) -> Option<mpsc::Sender<session::Request>> {
+        locked(&self.typist)
+            .clone()
+            .filter(|sender| !sender.is_closed())
+    }
+
+    pub fn set_asker(&self, asker: Option<mpsc::Sender<Ask>>) {
+        *locked(&self.asker) = asker;
+    }
+
+    /// `None` once the viewer is gone.
+    pub fn asker(&self) -> Option<mpsc::Sender<Ask>> {
+        locked(&self.asker)
+            .clone()
+            .filter(|sender| !sender.is_closed())
+    }
+
+    /// Never give this a key, a UDID or typed text.
+    pub fn log(&self, line: &str) {
+        let kind = model::kind(self.model().as_deref());
+        let name = self.name().unwrap_or_else(|| kind.into());
+        self.shared.log(&format!("{name}: {line}"));
+    }
+}
+
+pub struct Shared {
+    message: watch::Sender<Message>,
+    account: watch::Sender<Status>,
+    secrets: Mutex<Option<Secrets>>,
+    devices: Mutex<Vec<Arc<DeviceState>>>,
+    /// Where the lock files are; `None`: nothing is locked.
+    locks: Option<PathBuf>,
+    logs: Mutex<VecDeque<String>>,
+    /// Where the activity files are; `None`: never written.
+    pub(super) history: Option<PathBuf>,
+    pub(super) keep: AtomicBool,
+    /// When each file was written; held while writing or deleting.
+    pub(super) saved: Mutex<HashMap<String, Instant>>,
 }
 
 impl Default for Shared {
@@ -120,24 +376,118 @@ impl Shared {
             state: account::State::Checking,
             contact_url: None,
         };
-        let starting = Snapshot {
-            account: Some(account.clone()),
-            ..Snapshot::stage("starting")
+        let starting = Message {
+            top: Snapshot::stage("starting"),
+            devices: Vec::new(),
+            account: account.clone(),
+            secrets: None,
         };
         Shared {
-            snapshot: watch::channel(starting).0,
+            message: watch::channel(starting).0,
             account: watch::Sender::new(account),
             secrets: Mutex::default(),
-            typist: Mutex::default(),
+            devices: Mutex::default(),
+            locks: None,
             logs: Mutex::default(),
-            activate: Notify::new(),
-            restart: Notify::new(),
-            reconfigure: Notify::new(),
+            history: None,
+            keep: AtomicBool::new(false),
+            saved: Mutex::default(),
         }
     }
 
-    pub fn publish(&self, snapshot: Snapshot) {
-        self.compose(|current| *current = snapshot);
+    /// With the lock files in `dir`, shared with the MCP processes.
+    pub fn locked_in(dir: PathBuf) -> Shared {
+        Shared {
+            history: Some(dir.with_file_name("activity")),
+            locks: Some(dir),
+            ..Shared::new()
+        }
+    }
+
+    /// Keeps `busy` of every connected iPhone up to date. Never returns.
+    pub async fn watch_busy(&self) {
+        loop {
+            sleep(BUSY_EVERY).await;
+            let devices = locked(&self.devices).clone();
+            for device in devices {
+                let connected = device.snapshot().stage == "streaming";
+                let busy = connected.then(|| device.kept.person().busy());
+                device.set_busy(busy.flatten());
+                device.publish_activity();
+            }
+            self.save_activity(false);
+        }
+    }
+
+    pub(super) fn each(&self) -> Vec<Arc<DeviceState>> {
+        locked(&self.devices).clone()
+    }
+
+    pub fn marker(&self, id: &str) -> Option<PathBuf> {
+        let folder = self.locks.as_ref()?.with_file_name("unlock");
+        Some(folder.join(format!("{id}.tried")))
+    }
+
+    pub fn add(self: &Arc<Self>, id: &str, name: Option<String>) -> Arc<DeviceState> {
+        let device = Arc::new(DeviceState {
+            shared: self.clone(),
+            card: Mutex::new(Card {
+                id: id.into(),
+                name,
+                snapshot: Snapshot::stage("starting"),
+                video: false,
+                busy: None,
+                vitals: Vitals::default(),
+                auto_unlock: false,
+                unlock_failed: false,
+                last_activity: None,
+            }),
+            typist: Mutex::default(),
+            asker: Mutex::default(),
+            screen: Mutex::default(),
+            unlocking: tokio::sync::Mutex::default(),
+            published: Mutex::default(),
+            activate: Notify::new(),
+            restart: Notify::new(),
+            reconfigure: Notify::new(),
+            kept: match &self.locks {
+                Some(dir) => session::Kept::locked(dir.clone(), id),
+                None => session::Kept::default(),
+            },
+        });
+        // Nothing is recorded while the account is closed: it was just erased.
+        let account = self.watch_account();
+        let open = move || gate::is_open(&account.borrow());
+        device.kept.activity().record_only_while(open);
+        if let Some(dir) = self.history.as_deref().filter(|_| self.keeps_activity()) {
+            device.kept.activity().restore(history::read(dir, id));
+        }
+        locked(&self.devices).push(device.clone());
+        device.sync_marker();
+        self.compose();
+        device
+    }
+
+    pub fn remove(&self, id: &str) {
+        locked(&self.devices).retain(|device| device.id() != id);
+        self.forget_activity_of(id);
+        self.compose();
+    }
+
+    pub fn device(&self, id: &str) -> Option<Arc<DeviceState>> {
+        locked(&self.devices).iter().find(|d| d.id() == id).cloned()
+    }
+
+    /// `None` without any, and with several: a secret never goes to a guess.
+    pub fn only(&self) -> Option<Arc<DeviceState>> {
+        match &locked(&self.devices)[..] {
+            [device] => Some(device.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn several(&self) -> bool {
+        locked(&self.devices).len() > 1
     }
 
     pub fn set_account(&self, status: Status) {
@@ -148,37 +498,36 @@ impl Shared {
             changed
         });
         if changed {
-            self.compose(|_| {});
+            self.compose();
         }
     }
 
     pub fn set_secrets(&self, secrets: Secrets) {
-        let mut current = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut current = locked(&self.secrets);
         if current.as_ref() == Some(&secrets) {
             return;
         }
         *current = Some(secrets);
         drop(current);
-        self.compose(|_| {});
+        self.compose();
     }
 
-    pub fn set_typist(&self, typist: Option<mpsc::Sender<session::Request>>) {
-        *self.typist.lock().unwrap_or_else(PoisonError::into_inner) = typist;
-    }
-
-    /// `None` once the viewer is gone.
-    pub fn typist(&self) -> Option<mpsc::Sender<session::Request>> {
-        let typist = self.typist.lock().unwrap_or_else(PoisonError::into_inner);
-        typist.clone().filter(|sender| !sender.is_closed())
-    }
-
-    /// The only place where the account and the secrets are put into a snapshot.
-    fn compose(&self, change: impl FnOnce(&mut Snapshot)) {
-        self.snapshot.send_modify(|snapshot| {
-            change(snapshot);
-            snapshot.account = Some(self.account.borrow().clone());
-            let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
-            snapshot.secrets = secrets.clone();
+    /// The only place where the message is put together.
+    fn compose(&self) {
+        self.message.send_modify(|message| {
+            let account = self.account.borrow().clone();
+            message.devices = locked(&self.devices)
+                .iter()
+                .map(|device| locked(&device.card).clone())
+                .collect();
+            message.top = match &message.devices[..] {
+                [only] => only.snapshot.clone(),
+                _ if !gate::is_open(&account) => Snapshot::stage("account"),
+                [] => Snapshot::stage("starting"),
+                _ => Snapshot::stage("multiple"),
+            };
+            message.account = account;
+            message.secrets = locked(&self.secrets).clone();
         });
     }
 
@@ -190,18 +539,18 @@ impl Shared {
         self.account.subscribe()
     }
 
-    pub fn snapshot(&self) -> Snapshot {
-        self.snapshot.borrow().clone()
+    pub fn snapshot(&self) -> Message {
+        self.message.borrow().clone()
     }
 
-    pub fn subscribe(&self) -> watch::Receiver<Snapshot> {
-        self.snapshot.subscribe()
+    pub fn subscribe(&self) -> watch::Receiver<Message> {
+        self.message.subscribe()
     }
 
     /// Never give this a key, a UDID or typed text.
     pub fn log(&self, line: &str) {
         eprintln!("{line}");
-        let mut logs = self.logs.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut logs = locked(&self.logs);
         if logs.len() == LOG_LINES {
             logs.pop_front();
         }
@@ -209,8 +558,7 @@ impl Shared {
     }
 
     pub fn logs(&self) -> Vec<String> {
-        let logs = self.logs.lock().unwrap_or_else(PoisonError::into_inner);
-        logs.iter().cloned().collect()
+        locked(&self.logs).iter().cloned().collect()
     }
 }
 
@@ -228,13 +576,14 @@ mod tests {
         assert_eq!(shared.logs()[0], "5");
         assert_eq!(
             serde_json::to_string(&shared.snapshot()).unwrap(),
-            r#"{"stage":"starting","account":{"state":"checking"}}"#
+            r#"{"stage":"starting","devices":[],"account":{"state":"checking"}}"#
         );
     }
 
     #[test]
     fn every_snapshot_carries_the_account_and_a_change_of_it_alone_is_sent() {
-        let shared = Shared::new();
+        let shared = Arc::new(Shared::new());
+        let device = shared.add("a1b2c3d4", None);
         let mut snapshots = shared.subscribe();
         let inactive = |url: &str| Status {
             state: account::State::Inactive,
@@ -244,16 +593,119 @@ mod tests {
         assert!(snapshots.has_changed().unwrap());
         assert_eq!(snapshots.borrow_and_update().stage, "starting");
 
-        shared.publish(Snapshot::stage("account"));
-        let account = shared.snapshot().account.unwrap();
+        device.publish(Snapshot::stage("account"));
+        let account = shared.snapshot().account;
         assert_eq!(account.state, account::State::Inactive);
         assert_eq!(account.contact_url, None, "not https");
 
         shared.set_account(inactive("https://example.test"));
-        let account = shared.snapshot().account.unwrap();
+        let account = shared.snapshot().account;
         assert_eq!(account.contact_url.as_deref(), Some("https://example.test"));
         snapshots.borrow_and_update();
         shared.set_account(inactive("https://example.test"));
         assert!(!snapshots.has_changed().unwrap(), "same status, no message");
+    }
+}
+
+#[cfg(test)]
+mod busy {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::turn::Turn;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ai_holding_a_connected_iphone_shows_within_2_seconds() {
+        let dir = std::env::temp_dir().join(format!("iosrc-busy-{}", uuid::Uuid::new_v4()));
+        let shared = Arc::new(Shared::locked_in(dir.clone()));
+        let device = shared.add("a1b2c3d4", None);
+        device.publish(Snapshot::stage("streaming"));
+        let watched = shared.clone();
+        tokio::spawn(async move { watched.watch_busy().await });
+        let ai = Turn::try_take(&dir, "a1b2c3d4").unwrap().unwrap();
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(shared.snapshot().devices[0].busy, Some("ai"));
+        drop(ai);
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(shared.snapshot().devices[0].busy, None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod golden {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn the_status_of_two_and_of_one_iphone_match_the_contract() {
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/golden/status.json")).unwrap();
+        let shared = Arc::new(Shared::new());
+        let first = shared.add("a1b2c3d4", Some("iPhone de Ana".into()));
+        let second = shared.add("e5f60718", None);
+        shared.set_account(Status {
+            state: account::State::Active { grace_until: None },
+            contact_url: None,
+        });
+        shared.set_secrets(Secrets {
+            owner: true,
+            bypass: false,
+            unsaved: 0,
+            pending: Some(Pending {
+                id: "p1".into(),
+                name: "PIN_CODE".into(),
+                device: Some("a1b2c3d4".into()),
+                device_name: Some("iPhone de Ana".into()),
+            }),
+        });
+        first.publish(Snapshot {
+            mode: Some("usb"),
+            device: Some(Device {
+                name: "iPhone de Ana".into(),
+                model: "iPhone17,1".into(),
+                ios: "27.2".into(),
+                udid: "0000-A".into(),
+            }),
+            viewer_port: Some(8766),
+            viewer_token: Some("t1".into()),
+            viewer_url: Some("http://127.0.0.1:8766/d/a1b2c3d4/?t=t1".into()),
+            ..Snapshot::stage("streaming")
+        });
+        first.set_video(true);
+        first.set_busy(Some("ai"));
+        first.set_vitals(Vitals {
+            model: Some("iPhone17,1".into()),
+            ios: Some("27.2.1".into()),
+            battery: Some(80),
+            charging: Some(true),
+            locked: Some(false),
+            ..Vitals::default()
+        });
+        first.set_auto_unlock(true);
+        first.set_unlock_failed(false);
+        first.set_last_activity(Some(1_766_600_000_000));
+        second.publish(Snapshot {
+            state: Some("no_device"),
+            detail: Some(String::new()),
+            ..Snapshot::stage("devmode")
+        });
+        let message = || serde_json::to_value(shared.snapshot()).unwrap();
+        assert_eq!(message(), golden);
+
+        shared.remove("e5f60718");
+        let one = message();
+        for field in [
+            "stage",
+            "mode",
+            "device",
+            "viewer_port",
+            "viewer_token",
+            "viewer_url",
+        ] {
+            assert_eq!(one[field], golden["devices"][0][field], "{field}");
+        }
+        assert_eq!(one["devices"], serde_json::json!([golden["devices"][0]]));
     }
 }

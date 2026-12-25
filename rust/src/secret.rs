@@ -2,7 +2,10 @@
 
 use zeroize::Zeroizing;
 
-const DIGITS_LIMIT: usize = 64;
+const TYPED_LIMIT: usize = 64;
+const SPACE: u8 = 0x2c;
+const PERIOD: u8 = 0x37;
+const COMMA: u8 = 0x36;
 
 pub struct Secret(Zeroizing<String>);
 
@@ -15,12 +18,26 @@ impl Secret {
         &self.0
     }
 
-    /// Keyboard usages when it is 1 to 64 ASCII digits.
-    pub fn digits(&self) -> Option<Vec<u8>> {
-        if !(1..=DIGITS_LIMIT).contains(&self.0.len()) {
+    /// (shift, keyboard usage) of each character, when all can be typed: the
+    /// pasteboard makes iOS ask permission, and the paste is lost.
+    // ponytail: only characters that sit on the same key on the QWERTY layouts of
+    // es, en and pt. Symbols and AZERTY/QWERTZ need the iPhone's layout.
+    pub fn keys(&self) -> Option<Zeroizing<Vec<(bool, u8)>>> {
+        if !(1..=TYPED_LIMIT).contains(&self.0.len()) {
             return None;
         }
-        self.0.bytes().map(digit_usage).collect()
+        let mut keys = Zeroizing::new(Vec::with_capacity(self.0.len()));
+        for byte in self.0.bytes() {
+            keys.push(match byte {
+                b'a'..=b'z' => (false, 0x04 + (byte - b'a')),
+                b'A'..=b'Z' => (true, 0x04 + (byte - b'A')),
+                b' ' => (false, SPACE),
+                b'.' => (false, PERIOD),
+                b',' => (false, COMMA),
+                _ => (false, digit_usage(byte)?),
+            });
+        }
+        Some(keys)
     }
 }
 
@@ -37,14 +54,40 @@ pub fn digit_usage(digit: u8) -> Option<u8> {
 mod tests {
     use super::*;
 
+    fn keys(value: &str) -> Option<Vec<(bool, u8)>> {
+        Secret::new(value.into()).keys().map(|keys| keys.to_vec())
+    }
+
     #[test]
-    fn only_a_short_ascii_number_is_typed_as_digits() {
-        let digits = |value: &str| Secret::new(value.into()).digits();
-        assert_eq!(digits("0129"), Some(vec![0x27, 0x1e, 0x1f, 0x26]));
-        assert_eq!(digits(""), None);
-        assert_eq!(digits("12a"), None);
-        assert_eq!(digits("１２"), None);
-        assert!(digits(&"1".repeat(64)).is_some());
-        assert_eq!(digits(&"1".repeat(65)), None);
+    fn a_short_value_of_stable_characters_is_typed_key_by_key() {
+        assert_eq!(
+            keys("0129"),
+            Some(vec![
+                (false, 0x27),
+                (false, 0x1e),
+                (false, 0x1f),
+                (false, 0x26)
+            ])
+        );
+        assert_eq!(
+            keys("aZ .,"),
+            Some(vec![
+                (false, 0x04),
+                (true, 0x1d),
+                (false, 0x2c),
+                (false, 0x37),
+                (false, 0x36)
+            ])
+        );
+        assert!(keys(&"1".repeat(64)).is_some());
+        assert_eq!(keys(&"1".repeat(65)), None);
+        assert_eq!(keys(""), None);
+    }
+
+    #[test]
+    fn a_character_that_moves_between_layouts_is_not_typed() {
+        for value in ["a@b", "a-b", "a_b", "ñ", "１２", "a\n"] {
+            assert_eq!(keys(value), None, "{value:?}");
+        }
     }
 }

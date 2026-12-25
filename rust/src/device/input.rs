@@ -22,6 +22,7 @@ const PASTE_SETTLE: Duration = Duration::from_millis(500);
 const CONSUMER_PAGE: u64 = 0x0c;
 const LEFT_COMMAND: u8 = 0xe3;
 const KEY_V: u8 = 0x19;
+const LEFT_SHIFT: u8 = 0xe1;
 
 pub struct Input {
     hid: UniversalHidServiceClient<Box<dyn ReadWrite>>,
@@ -119,9 +120,15 @@ impl Input {
     }
 
     /// One key at a time, without the pasteboard.
-    pub async fn type_keys(&mut self, usages: &[u8]) -> anyhow::Result<()> {
-        for &usage in usages {
-            self.keys(&[usage]).await?;
+    pub async fn type_keys(&mut self, keys: &[(bool, u8)]) -> anyhow::Result<()> {
+        for &(shift, usage) in keys {
+            if shift {
+                self.keys(&[LEFT_SHIFT]).await?;
+                sleep(MODIFIER_LEAD).await;
+                self.keys(&[LEFT_SHIFT, usage]).await?;
+            } else {
+                self.keys(&[usage]).await?;
+            }
             sleep(MODIFIER_LEAD).await;
             self.keys(&[]).await?;
             sleep(KEY_GAP).await;

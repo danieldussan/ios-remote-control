@@ -6,25 +6,30 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, time::timeout};
 
-use super::{api::Api, approvals::Refusal, gate};
+use super::{api::Api, approvals::Refusal, gate, state::DeviceState};
 use crate::{
+    activity::Kind,
+    device::model,
     secret::Secret,
     vault::{Unusable, VALUE_LIMIT, Vault, valid_name},
-    viewer::session::{Command, Request},
+    viewer::{
+        http::ACTOR,
+        session::{Command, Request},
+    },
 };
 
 /// The key store may be showing a prompt.
-const VAULT_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const VAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const TYPE_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Ctx = State<Arc<Api>>;
-type Failure = (StatusCode, &'static str, &'static str);
+pub(super) type Failure = (StatusCode, &'static str, &'static str);
 
 const BAD_NAME: Failure = (
     StatusCode::BAD_REQUEST,
@@ -51,6 +56,31 @@ const NOT_CONNECTED: Failure = (
     StatusCode::SERVICE_UNAVAILABLE,
     "not_connected",
     "el iPhone no está conectado",
+);
+const UNKNOWN_DEVICE: Failure = (
+    StatusCode::NOT_FOUND,
+    "unknown_device",
+    "iPhone desconocido",
+);
+const PERSON_CONTROL: Failure = (
+    StatusCode::CONFLICT,
+    "person_control",
+    "una persona está usando el iPhone",
+);
+const LOCKED: Failure = (
+    StatusCode::CONFLICT,
+    "locked",
+    "el iPhone se bloqueó, así que no se escribió la clave: mira la pantalla de nuevo",
+);
+const DEVICE_REQUIRED: Failure = (
+    StatusCode::BAD_REQUEST,
+    "device_required",
+    "hay varios iPhone: indica en cuál escribir",
+);
+const AI_BUSY: Failure = (
+    StatusCode::LOCKED,
+    "ai_busy",
+    "otro asistente está usando el iPhone",
 );
 const TYPING_FAILED: Failure = (
     StatusCode::BAD_GATEWAY,
@@ -94,7 +124,7 @@ fn respond(result: Result<(), Failure>) -> Response {
 
 /// The string in `field`, moved out of the body. Parsed by hand: the errors of
 /// the `Json` extractor quote what was sent.
-fn field(body: &[u8], field: &str) -> Result<String, Failure> {
+pub(super) fn field(body: &[u8], field: &str) -> Result<String, Failure> {
     let mut body: Value = serde_json::from_slice(body).map_err(|_| BAD_BODY)?;
     match body.get_mut(field).map(Value::take) {
         Some(Value::String(text)) => Ok(text),
@@ -102,7 +132,7 @@ fn field(body: &[u8], field: &str) -> Result<String, Failure> {
     }
 }
 
-async fn in_vault<T: Send + 'static>(
+pub(super) async fn in_vault<T: Send + 'static>(
     api: &Api,
     work: impl FnOnce(&Vault) -> Result<T, Unusable> + Send + 'static,
 ) -> Result<T, Failure> {
@@ -149,14 +179,78 @@ pub async fn remove(State(api): Ctx, Path(name): Path<String>) -> Response {
     respond(removed.await)
 }
 
-async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
+fn registered(api: &Api, id: &str) -> bool {
+    api.registry.list().iter().any(|entry| entry.id == id)
+}
+
+/// The iPhone asked for. Never another one instead.
+fn resolve(api: &Api, id: Option<&str>) -> Result<Arc<DeviceState>, Failure> {
+    let Some(id) = id else {
+        // Never one of several by guess, even if the others come and go meanwhile.
+        if api.registry.list().len() > 1 || api.shared.several() {
+            return Err(DEVICE_REQUIRED);
+        }
+        return api.shared.only().ok_or(NOT_CONNECTED);
+    };
+    if !registered(api, id) {
+        return Err(UNKNOWN_DEVICE);
+    }
+    api.shared.device(id).ok_or(NOT_CONNECTED)
+}
+
+/// `locked`: the caller already holds the iPhone's lock.
+/// Who is typing: the MCP already holds the iPhone's lock, the panel is the person.
+#[derive(Clone, Copy, PartialEq)]
+enum Caller {
+    Ai,
+    Person,
+    Other,
+}
+
+async fn typed(
+    api: &Api,
+    name: &str,
+    device: &DeviceState,
+    caller: Caller,
+) -> Result<bool, Failure> {
     if !api.vault.names().iter().any(|known| known == name) {
         return Err(UNKNOWN);
     }
     // Nobody is asked for nothing.
-    api.shared.typist().ok_or(NOT_CONNECTED)?;
-    api.approvals.ask(name).await.map_err(refused)?;
-    // The account may have closed while we waited.
+    device.typist().ok_or(NOT_CONNECTED)?;
+    let id = device.id();
+    let person = device.kept.person();
+    // Listening before looking: a `take` in between is not missed.
+    let mut taken = person.taking();
+    let panel = caller == Caller::Person;
+    if !panel && person.in_control() {
+        return Err(PERSON_CONTROL);
+    }
+    if panel && !person.act(None) {
+        return Err(AI_BUSY);
+    }
+    // A 1.x MCP holds no lock: taken here until the value is typed.
+    let _turn = match caller {
+        Caller::Other => person.turn().map_err(|_| AI_BUSY)?,
+        Caller::Ai | Caller::Person => None,
+    };
+    tokio::select! {
+        asked = api.approvals.ask(name, &id, device.name()) => asked.map_err(refused)?,
+        // Dropping the request withdraws it.
+        Ok(()) = taken.changed(), if !panel => return Err(PERSON_CONTROL),
+    }
+    let key = name.to_string();
+    let value = in_vault(api, move |vault| vault.get(&key)).await?;
+    // It may have locked while we waited, and keys on a lock screen count as a passcode try.
+    let unlocks = api
+        .registry
+        .list()
+        .iter()
+        .any(|e| e.id == id && e.auto_unlock);
+    if !panel && unlocks && device.read_locked().await == Some(true) {
+        return Err(LOCKED);
+    }
+    // The account, the iPhone or who holds it may have changed while we waited.
     if gate::refusal(&api.shared.account()).is_some() {
         return Err((
             StatusCode::FORBIDDEN,
@@ -164,31 +258,83 @@ async fn typed(api: &Api, name: &str) -> Result<(), Failure> {
             "la cuenta ya no está activa",
         ));
     }
-    let typist = api.shared.typist().ok_or(NOT_CONNECTED)?;
-    let key = name.to_string();
-    let value = in_vault(api, move |vault| vault.get(&key)).await?;
+    if !registered(api, &id) {
+        return Err(UNKNOWN_DEVICE);
+    }
+    if !panel && device.kept.person().in_control() {
+        return Err(PERSON_CONTROL);
+    }
+    // The approval may have outlasted the person's 5 s hold.
+    if panel && !device.kept.person().act(None) {
+        return Err(AI_BUSY);
+    }
+    let typist = device.typist().ok_or(NOT_CONNECTED)?;
     let (done, answer) = oneshot::channel();
-    let command = Command::Secret(value.ok_or(UNKNOWN)?);
+    let value = value.ok_or(UNKNOWN)?;
+    let pasted = value.keys().is_none();
+    let command = Command::Secret(value);
+    let _private = api.thumbs.hold(&id);
     typist
         .try_send(Request { command, done })
         .map_err(|_| NOT_CONNECTED)?;
     match timeout(TYPE_TIMEOUT, answer).await {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(())) => Ok(pasted),
         _ => Err(TYPING_FAILED),
     }
 }
 
-pub async fn type_secret(State(api): Ctx, body: Bytes) -> Response {
+/// `device` of the body; absent and `null` are the same.
+fn asked_device(body: &[u8]) -> Result<Option<String>, Failure> {
+    let mut body: Value = serde_json::from_slice(body).map_err(|_| BAD_BODY)?;
+    match body.get_mut("device").map(Value::take) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) => Ok(Some(id)),
+        _ => Err(BAD_BODY),
+    }
+}
+
+pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Response {
+    let caller = match headers.get(ACTOR) {
+        Some(actor) if actor == "ai" => Caller::Ai,
+        Some(actor) if actor == "person" => Caller::Person,
+        _ => Caller::Other,
+    };
+    let mut model = None;
     let result = async {
         let name = field(&body, "name")?;
         if !valid_name(&name) {
             return Err(BAD_NAME);
         }
-        let result = typed(&api, &name).await;
+        let device = resolve(&api, asked_device(&body)?.as_deref());
+        model = device.as_ref().ok().and_then(|device| device.model());
+        let result = match &device {
+            Ok(device) => typed(&api, &name, device, caller).await,
+            Err(failure) => Err(*failure),
+        };
         // Under the bypass this is the only trace the owner has.
         let outcome = result.err().map_or("escrita", |(_, code, _)| code);
-        api.shared.log(&format!("clave {name}: {outcome}"));
+        let line = format!("clave {name}: {outcome}");
+        match &device {
+            Ok(device) => {
+                device.log(&line);
+                device.record(Kind::Secret {
+                    name: name.clone(),
+                    outcome: result.err().map_or("ok", |(_, code, _)| code).into(),
+                });
+            }
+            Err(_) => api.shared.log(&line),
+        }
         result
     };
-    respond(result.await)
+    match result.await {
+        // The caller must not take a paste for done: iOS may have refused it.
+        Ok(true) => Json(json!({ "ok": true, "pasted": true })).into_response(),
+        Ok(false) => respond(Ok(())),
+        Err((status, code, detail)) => refused_typing(status, code, detail, model.as_deref()),
+    }
+}
+
+fn refused_typing(status: StatusCode, code: &str, detail: &str, model: Option<&str>) -> Response {
+    let detail = model::wording(detail, model);
+    (status, Json(json!({ "detail": detail, "code": code }))).into_response()
 }

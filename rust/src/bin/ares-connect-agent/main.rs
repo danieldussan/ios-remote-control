@@ -11,16 +11,17 @@ use ios_viewer::{
         gate,
     },
     mcp::Server,
-    phone::Phone,
+    phones::Phones,
 };
 use rmcp::{ServiceExt, transport::stdio};
 
-const USAGE: &str = "uso: ares-connect-agent serve [--port N] [--replay FILE] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
+const USAGE: &str = "uso: ares-connect-agent serve [--port N] [--replay FILE [--devices 1..10]] | mcp [--full-screenshots] | devmode [check|activate] | login | logout | account";
 
 fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
     let mut options = agent::Options {
         port: 8765,
         replay: None,
+        devices: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -28,21 +29,28 @@ fn serve_options(args: &[&str]) -> anyhow::Result<agent::Options> {
         match *arg {
             "--port" => options.port = value.parse().context(USAGE)?,
             "--replay" => options.replay = Some((*value).into()),
+            "--devices" => {
+                let count = value.parse().ok().filter(|n| (1..=10).contains(n));
+                options.devices = Some(count.context(USAGE)?);
+            }
             _ => bail!(USAGE),
         }
+    }
+    if options.devices.is_some() && options.replay.is_none() {
+        bail!(USAGE);
     }
     Ok(options)
 }
 
 async fn mcp(full_screenshots: bool) -> anyhow::Result<()> {
-    let phone = Arc::new(Phone::from_env());
+    let phones = Arc::new(Phones::from_env());
     let account = Account::new(Settings::from_env());
-    let service = Server::new(phone.clone(), account, full_screenshots)
+    let service = Server::new(phones.clone(), account, full_screenshots)
         .serve(stdio())
         .await?;
     service.waiting().await?;
     // Lets an action in flight finish and stop its stream, without hanging on a dead link.
-    let _ = tokio::time::timeout(Duration::from_secs(15), phone.close()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(15), phones.close()).await;
     Ok(())
 }
 
@@ -91,7 +99,9 @@ async fn run() -> anyhow::Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // Before anything reads the settings folder.
     ios_viewer::config::migrate()?;
-    let wizard = Wizard { backend: Usb };
+    let wizard = Wizard {
+        backend: Usb::default(),
+    };
     match args[..] {
         ["serve", ref rest @ ..] => {
             let served = agent::serve(serve_options(rest)?).await;

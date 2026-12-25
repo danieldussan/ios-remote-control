@@ -1,4 +1,5 @@
 pub mod account;
+pub mod activity;
 pub mod agent;
 pub mod config;
 pub mod device;
@@ -6,8 +7,11 @@ pub mod gaps;
 pub mod layout;
 pub mod mcp;
 pub mod phone;
+pub mod phones;
+pub mod registry;
 pub mod screen;
 pub mod secret;
+pub mod turn;
 pub mod vault;
 pub mod viewer;
 pub mod viewer_client;

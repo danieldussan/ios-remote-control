@@ -11,6 +11,7 @@ use tokio::{
 
 use super::{Link, Phone, Point, bounded, forget_on_error};
 use crate::{
+    config::Config,
     device::{Input, Stream},
     secret::digit_usage,
     viewer_client::Viewer,
@@ -86,7 +87,8 @@ impl Phone {
     async fn gesture(&self) -> anyhow::Result<Gesture<'_>> {
         let turn = self.gesture.lock().await;
         let key_path = self.config_path.with_file_name("access.key");
-        if let Some(viewer) = Viewer::find(&self.agent_url, &key_path).await {
+        let alone = Config::read(&self.config_path)?.devices.len() == 1;
+        if let Some(viewer) = Viewer::find(&self.agent_url, &key_path, &self.id, alone).await {
             return Ok(Gesture {
                 route: Route::Viewer(viewer),
                 _turn: turn,

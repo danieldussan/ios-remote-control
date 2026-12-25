@@ -80,28 +80,60 @@ async fn bounded<T>(work: impl Future<Output = Result<T, DeviceError>>) -> Resul
         .unwrap_or_else(|_| Err(DeviceError::Other("timeout".into())))
 }
 
-/// The iPhone on the cable. usbmuxd also lists Wi-Fi devices: those are ignored.
-async fn cable() -> Result<UsbmuxdDevice, DeviceError> {
+/// Which of the iPhones on the cable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Which {
+    Udid(String),
+    /// Any whose UDID is not one of these.
+    Unclaimed(Vec<String>),
+}
+
+impl Which {
+    fn matches(&self, udid: &str) -> bool {
+        match self {
+            Which::Udid(wanted) => wanted == udid,
+            Which::Unclaimed(skip) => skip.iter().all(|other| other != udid),
+        }
+    }
+}
+
+/// usbmuxd also lists Wi-Fi devices: those are ignored.
+async fn on_cable() -> Result<Vec<UsbmuxdDevice>, DeviceError> {
     let mut usbmuxd = UsbmuxdConnection::default()
         .await
         .map_err(|_| DeviceError::NoUsbmuxd)?;
-    usbmuxd
+    let devices = usbmuxd
         .get_devices()
         .await
-        .map_err(|_| DeviceError::NoUsbmuxd)?
+        .map_err(|_| DeviceError::NoUsbmuxd)?;
+    Ok(devices
         .into_iter()
-        .find(|d| d.connection_type == Connection::Usb)
+        .filter(|d| d.connection_type == Connection::Usb)
+        .collect())
+}
+
+async fn cable(which: &Which) -> Result<UsbmuxdDevice, DeviceError> {
+    on_cable()
+        .await?
+        .into_iter()
+        .find(|d| which.matches(&d.udid))
         .ok_or(DeviceError::NoDevice)
 }
 
-pub(crate) async fn provider() -> Result<UsbmuxdProvider, DeviceError> {
-    let address = UsbmuxdAddr::from_env_var().map_err(|_| DeviceError::NoUsbmuxd)?;
-    Ok(cable().await?.to_provider(address, LABEL))
+/// The UDIDs on the cable; none when usbmuxd does not answer.
+pub async fn attached() -> Vec<String> {
+    let devices = bounded(on_cable()).await.unwrap_or_default();
+    devices.into_iter().map(|d| d.udid).collect()
 }
 
-pub async fn present() -> Result<bool, DeviceError> {
+pub(crate) async fn provider(which: &Which) -> Result<UsbmuxdProvider, DeviceError> {
+    let address = UsbmuxdAddr::from_env_var().map_err(|_| DeviceError::NoUsbmuxd)?;
+    Ok(cable(which).await?.to_provider(address, LABEL))
+}
+
+pub async fn present(which: &Which) -> Result<bool, DeviceError> {
     bounded(async {
-        match cable().await {
+        match cable(which).await {
             Ok(_) => Ok(true),
             Err(DeviceError::NoDevice) => Ok(false),
             Err(error) => Err(error),
@@ -110,9 +142,9 @@ pub async fn present() -> Result<bool, DeviceError> {
     .await
 }
 
-pub async fn detect() -> Result<DeviceInfo, DeviceError> {
+pub async fn detect(which: &Which) -> Result<DeviceInfo, DeviceError> {
     bounded(async {
-        let provider = provider().await?;
+        let provider = provider(which).await?;
         let pairing = provider
             .get_pairing_file()
             .await
@@ -133,8 +165,8 @@ pub async fn detect() -> Result<DeviceInfo, DeviceError> {
     .await
 }
 
-async fn amfi() -> Result<AmfiClient, DeviceError> {
-    let provider = provider().await?;
+async fn amfi(which: &Which) -> Result<AmfiClient, DeviceError> {
+    let provider = provider(which).await?;
     provider
         .get_pairing_file()
         .await
@@ -142,28 +174,42 @@ async fn amfi() -> Result<AmfiClient, DeviceError> {
     Ok(AmfiClient::connect(&provider).await?)
 }
 
-pub async fn developer_mode() -> Result<bool, DeviceError> {
-    bounded(async { Ok(amfi().await?.get_developer_mode_status().await?) }).await
+pub async fn developer_mode(which: &Which) -> Result<bool, DeviceError> {
+    bounded(async { Ok(amfi(which).await?.get_developer_mode_status().await?) }).await
 }
 
 /// Shows the switch in Settings.
-pub async fn reveal() -> Result<(), DeviceError> {
-    bounded(async { Ok(amfi().await?.reveal_developer_mode_option_in_ui().await?) }).await
+pub async fn reveal(which: &Which) -> Result<(), DeviceError> {
+    bounded(async {
+        Ok(amfi(which)
+            .await?
+            .reveal_developer_mode_option_in_ui()
+            .await?)
+    })
+    .await
 }
 
 /// The iPhone reboots.
-pub async fn enable() -> Result<(), DeviceError> {
-    bounded(async { Ok(amfi().await?.enable_developer_mode().await?) }).await
+pub async fn enable(which: &Which) -> Result<(), DeviceError> {
+    bounded(async { Ok(amfi(which).await?.enable_developer_mode().await?) }).await
 }
 
 /// Answers the question shown after that reboot.
-pub async fn accept() -> Result<(), DeviceError> {
-    bounded(async { Ok(amfi().await?.accept_developer_mode().await?) }).await
+pub async fn accept(which: &Which) -> Result<(), DeviceError> {
+    bounded(async { Ok(amfi(which).await?.accept_developer_mode().await?) }).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unassigned_entry_skips_the_iphones_of_the_others() {
+        assert!(Which::Udid("A".into()).matches("A"));
+        assert!(!Which::Udid("A".into()).matches("B"));
+        assert!(!Which::Unclaimed(vec!["A".into()]).matches("A"));
+        assert!(Which::Unclaimed(vec!["A".into()]).matches("B"));
+    }
 
     #[test]
     fn errors_map_to_what_the_wizard_tells_apart() {

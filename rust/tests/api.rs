@@ -14,17 +14,30 @@ use std::{
 use ios_viewer::{
     account::{Account, Settings, State, Status},
     agent::{
+        self,
         api::{self, Api},
         approvals::Approvals,
-        state::Shared,
+        state::{DeviceState, Shared, Snapshot, Vitals},
+        thumbs::Thumbs,
     },
     phone::Phone,
+    registry::Registry,
     secret::Secret,
+    turn,
     vault::{KeyStore, Unusable, Vault},
-    viewer::session::{Command, Request},
+    viewer::{
+        Front,
+        session::{Command, Request},
+        side::Ask,
+    },
 };
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, sync::mpsc, task::JoinHandle, time::sleep};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::mpsc,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
 
 const KEY: &str = "the-access-key";
 
@@ -66,9 +79,11 @@ impl KeyStore for Memory {
 struct App {
     base: String,
     shared: Arc<Shared>,
+    device: Arc<DeviceState>,
     dir: PathBuf,
     store: Memory,
     approvals: Arc<Approvals>,
+    registry: Arc<Registry>,
 }
 
 impl Drop for App {
@@ -86,26 +101,30 @@ async fn owned_app(owner: bool) -> App {
     std::fs::create_dir_all(&dir).unwrap();
     // Ports nothing else uses, so that `remote/disable` finds nothing of ours.
     let config_path = dir.join("agent.json");
-    std::fs::write(&config_path, r#"{"viewer_port":1}"#).unwrap();
+    let config = r#"{"viewer_port":1,"devices":[{"id":"a1b2c3d4","udid":"0000-A"}]}"#;
+    std::fs::write(&config_path, config).unwrap();
     let account = Account::new(Settings {
         issuer: "http://127.0.0.1:9".into(),
         service: "http://127.0.0.1:9/v1".into(),
         keys: Vec::new(),
         path: dir.join("account.json"),
     });
-    let shared = Arc::new(Shared::new());
+    let shared = Arc::new(Shared::locked_in(turn::dir(&config_path)));
+    let registry = Arc::new(Registry::open(config_path).unwrap());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let store = Memory::default();
     let names = dir.join("secret-names.json");
     let approvals = Arc::new(Approvals::new(shared.clone(), owner));
+    let device = shared.add("a1b2c3d4", None);
     let router = api::router(Arc::new(Api {
+        thumbs: Arc::new(Thumbs::default()),
         vault: Arc::new(Vault::new(Box::new(store.clone()), names)),
         approvals: approvals.clone(),
         shared: shared.clone(),
         account,
         open_browser: |_| {},
-        config_path,
+        registry: registry.clone(),
         key: KEY.into(),
         port,
         replay: true,
@@ -113,10 +132,12 @@ async fn owned_app(owner: bool) -> App {
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     App {
         base: format!("http://127.0.0.1:{port}"),
+        device,
         shared,
         dir,
         store,
         approvals,
+        registry,
     }
 }
 
@@ -130,7 +151,9 @@ impl App {
     ) -> (u16, Value) {
         let body = match path {
             "/api/auth/login" => json!({ "key": KEY }),
-            "/api/connection" => json!({"mode": "usb"}),
+            "/api/devices/a1b2c3d4/connection" => json!({"mode": "usb"}),
+            "/api/devices/a1b2c3d4" => json!({"name": "Ana"}),
+            "/api/devices" => json!({"udid": "0000-Z"}),
             _ => json!({}),
         }
         .to_string();
@@ -170,7 +193,7 @@ impl App {
             let status = reply.status().as_u16();
             let text = match status {
                 101 => String::new(),
-                _ => reply.body_mut().read_to_string().unwrap(),
+                _ => String::from_utf8_lossy(&reply.body_mut().read_to_vec().unwrap()).into_owned(),
             };
             (status, text)
         })
@@ -186,13 +209,23 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 6] = [
+const GATED: [(&str, &str); 16] = [
     ("POST", "/api/secret/type"),
-    ("POST", "/api/activate"),
-    ("POST", "/api/restart"),
-    ("POST", "/api/pair-network"),
+    ("POST", "/api/devices/a1b2c3d4/activate"),
+    ("POST", "/api/devices/a1b2c3d4/restart"),
+    ("POST", "/api/devices/a1b2c3d4/pair"),
     ("POST", "/api/remote/enable"),
-    ("PUT", "/api/connection"),
+    ("PUT", "/api/devices/a1b2c3d4/connection"),
+    ("PATCH", "/api/devices/a1b2c3d4"),
+    ("POST", "/api/devices"),
+    ("DELETE", "/api/devices/a1b2c3d4"),
+    ("GET", "/api/devices/a1b2c3d4/thumb"),
+    ("GET", "/api/devices/a1b2c3d4/screenshot"),
+    ("POST", "/api/devices/a1b2c3d4/lock"),
+    ("GET", "/api/devices/a1b2c3d4/activity"),
+    ("POST", "/api/devices/a1b2c3d4/activity"),
+    ("POST", "/api/devices/a1b2c3d4/unlock"),
+    ("PUT", "/api/devices/a1b2c3d4/unlock"),
 ];
 
 #[tokio::test]
@@ -214,10 +247,10 @@ async fn control_routes_are_closed_without_an_active_account() {
         }
     }
     // Without the access key the answer is about the key.
-    assert_eq!(app.call("POST", "/api/activate", &[], false).await.0, 401);
+    assert_eq!(app.call(GATED[1].0, GATED[1].1, &[], false).await.0, 401);
 
     app.set(State::Active { grace_until: None });
-    for (method, path) in [GATED[1], GATED[2], GATED[5]] {
+    for (method, path) in [GATED[1], GATED[2], GATED[5], GATED[6]] {
         assert_eq!(app.call(method, path, &[], true).await.0, 200, "{path}");
     }
 }
@@ -231,7 +264,7 @@ async fn reading_signing_in_and_disabling_stay_open() {
         ("GET", "/api/auth/check"),
         ("GET", "/api/status"),
         ("GET", "/api/logs"),
-        ("GET", "/api/connection"),
+        ("GET", "/api/devices"),
         ("GET", "/api/account"),
         ("GET", "/api/remote"),
         ("POST", "/api/remote/disable"),
@@ -304,8 +337,12 @@ async fn another_origin_cannot_act_or_watch() {
             ("POST", "/api/account/logout"),
             ("POST", "/api/account/login"),
             ("POST", "/api/auth/login"),
-            ("POST", "/api/activate"),
-            ("PUT", "/api/connection"),
+            ("POST", "/api/devices/a1b2c3d4/activate"),
+            ("PUT", "/api/devices/a1b2c3d4/connection"),
+            ("PATCH", "/api/devices/a1b2c3d4"),
+            ("DELETE", "/api/devices/a1b2c3d4"),
+            ("POST", "/api/devices"),
+            ("POST", "/api/devices/a1b2c3d4/lock"),
             ("PUT", "/api/secrets/PIN"),
             ("DELETE", "/api/secrets/PIN"),
             ("POST", "/api/secret/type"),
@@ -328,7 +365,8 @@ async fn another_origin_cannot_act_or_watch() {
         ],
         &[],
     ] {
-        let (status, _) = app.call("POST", "/api/activate", headers, true).await;
+        let path = "/api/devices/a1b2c3d4/activate";
+        let (status, _) = app.call("POST", path, headers, true).await;
         assert_eq!(status, 200, "{headers:?}");
         let headers = [&upgrade[..], headers].concat();
         assert_eq!(app.call("GET", "/ws", &headers, true).await.0, 101);
@@ -353,7 +391,7 @@ fn active(app: &App) {
 /// A viewer that records what it is told to type, or fails.
 fn typist(app: &App, works: bool) -> Arc<Mutex<Vec<String>>> {
     let (sender, mut commands) = mpsc::channel::<Request>(4);
-    app.shared.set_typist(Some(sender));
+    app.device.set_typist(Some(sender));
     let typed = Arc::new(Mutex::new(Vec::new()));
     let seen = typed.clone();
     tokio::spawn(async move {
@@ -378,19 +416,37 @@ async fn save(app: &App, name: &str, value: &str) -> (u16, Value) {
 }
 
 fn typing(app: &App, name: &str) -> JoinHandle<(u16, String)> {
+    post_typing(app, json!({ "name": name }))
+}
+
+fn type_on(app: &App, name: &str, device: &str) -> JoinHandle<(u16, String)> {
+    post_typing(app, json!({ "name": name, "device": device }))
+}
+
+fn post_typing(app: &App, body: Value) -> JoinHandle<(u16, String)> {
+    post_typing_with(app, body, None)
+}
+
+fn post_typing_with(
+    app: &App,
+    body: Value,
+    actor: Option<&'static str>,
+) -> JoinHandle<(u16, String)> {
     let url = format!("{}/api/secret/type", app.base);
-    let body = json!({ "name": name }).to_string();
+    let body = body.to_string();
     tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
             .http_status_as_error(false)
             .build()
             .into();
-        let mut reply = agent
+        let mut request = agent
             .post(url)
-            .header("Cookie", format!("iosrc_auth={KEY}"))
-            .send(body)
-            .unwrap();
+            .header("Cookie", format!("iosrc_auth={KEY}"));
+        if let Some(actor) = actor {
+            request = request.header("x-ares-actor", actor);
+        }
+        let mut reply = request.send(body).unwrap();
         let text = reply.body_mut().read_to_string().unwrap();
         (reply.status().as_u16(), text)
     })
@@ -458,7 +514,9 @@ async fn typing_needs_the_owner_to_allow_it() {
 
     let asked = typing(&app, "PIN");
     let id = until_pending(&app, true).await.unwrap();
-    assert_eq!(type_now(&app, "PIN").await, said(409, "busy"));
+    assert_eq!(type_now(&app, "PIN").await, said(423, "ai_busy"));
+    let second = typing_as_ai(&app, "PIN").await.unwrap();
+    assert_eq!(code(&second), said(409, "busy"));
     app.approvals.decide(&id, false);
     assert_eq!(code(&asked.await.unwrap()), said(403, "denied"));
 
@@ -477,7 +535,11 @@ async fn typing_needs_the_owner_to_allow_it() {
     app.approvals.decide(&id, true);
     assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
     assert_eq!(*typed.lock().unwrap(), ["5678"]);
-    assert!(app.shared.logs().contains(&"clave OTHER: escrita".into()));
+    assert!(
+        app.shared
+            .logs()
+            .contains(&"iPhone: clave OTHER: escrita".into())
+    );
 }
 
 #[tokio::test]
@@ -568,15 +630,17 @@ async fn a_value_is_never_given_back() {
     }
     seen.push(serde_json::to_string(&app.shared.snapshot()).unwrap());
     seen.extend(app.shared.logs());
-    for file in std::fs::read_dir(&app.dir).unwrap() {
-        seen.push(String::from_utf8_lossy(&std::fs::read(file.unwrap().path()).unwrap()).into());
+    let files = std::fs::read_dir(&app.dir).unwrap();
+    // `locks/` holds no values.
+    for file in files.map(|f| f.unwrap().path()).filter(|p| p.is_file()) {
+        seen.push(String::from_utf8_lossy(&std::fs::read(file).unwrap()).into());
     }
     for text in seen {
         assert!(!text.contains("hunter2"), "{text}");
     }
     let logs = app.shared.logs();
     assert!(
-        logs.contains(&"clave PIN: typing_failed".into()),
+        logs.contains(&"iPhone: clave PIN: typing_failed".into()),
         "{logs:?}"
     );
 }
@@ -626,17 +690,760 @@ async fn the_phone_of_the_mcp_server_lists_and_types_through_the_app() {
     let app = app().await;
     active(&app);
     std::fs::write(app.dir.join("access.key"), KEY).unwrap();
-    let phone = Phone::new(app.dir.join("agent.json"), app.base.clone());
+    let phone = Phone::new(app.dir.join("agent.json"), app.base.clone(), "a1b2c3d4");
     save(&app, "PIN", "1234").await;
     assert_eq!(phone.secret_names().await.unwrap(), ["PIN"]);
     let error = phone.type_secret("PIN").await.unwrap_err().to_string();
     assert_eq!(error, "el iPhone no está conectado");
     let typed = typist(&app, true);
     app.approvals.set_bypass(true);
+    // As the MCP server does around the call.
+    let _held = take_lock(&app).unwrap();
     phone.type_secret("PIN").await.unwrap();
     assert_eq!(*typed.lock().unwrap(), ["1234"]);
 
-    let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9");
+    let closed = Phone::new(app.dir.join("agent.json"), "http://127.0.0.1:9", "a1b2c3d4");
     let error = closed.secret_names().await.unwrap_err().to_string();
     assert!(error.starts_with("abre la app Ares Connect"), "{error}");
+}
+
+fn take_lock(app: &App) -> Option<turn::Turn> {
+    turn::Turn::try_take(&turn::dir(&app.dir.join("agent.json")), "a1b2c3d4").unwrap()
+}
+
+/// As a 2.0 MCP asks: it says it already holds the iPhone's lock.
+fn typing_as_ai(app: &App, name: &str) -> JoinHandle<(u16, String)> {
+    post_typing_with(app, json!({ "name": name }), Some("ai"))
+}
+
+// A 1.x MCP holds no lock: it must not type into what another AI is doing.
+#[tokio::test]
+async fn a_caller_without_the_lock_gets_it_or_is_refused() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+
+    let other = take_lock(&app).unwrap();
+    assert_eq!(type_now(&app, "PIN").await, said(423, "ai_busy"));
+    assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+    drop(other);
+
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    assert!(take_lock(&app).is_none(), "the agent holds it meanwhile");
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
+    assert!(take_lock(&app).is_some());
+    assert_eq!(*typed.lock().unwrap(), ["1234"]);
+}
+
+#[tokio::test]
+async fn taking_control_withdraws_a_secret_that_waits() {
+    for ai in [true, false] {
+        let app = app().await;
+        active(&app);
+        save(&app, "PIN", "1234").await;
+        let typed = typist(&app, true);
+        // The 2.0 MCP holds the lock until its call answers.
+        let held = ai.then(|| take_lock(&app).unwrap());
+        let asked = match ai {
+            true => typing_as_ai(&app, "PIN"),
+            false => typing(&app, "PIN"),
+        };
+        until_pending(&app, true).await;
+        let person = app.device.kept.person().clone();
+        let taken = tokio::spawn(async move { person.take().await });
+        let answer = timeout(Duration::from_secs(5), asked).await;
+        assert_eq!(code(&answer.unwrap().unwrap()), said(409, "person_control"));
+        assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+        drop(held);
+        assert!(taken.await.unwrap());
+        // In control: nothing is even asked.
+        assert_eq!(type_now(&app, "PIN").await, said(409, "person_control"));
+        assert!(app.shared.snapshot().secrets.unwrap().pending.is_none());
+        assert!(typed.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn with_several_iphones_no_secret_is_typed_on_a_guess() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    app.approvals.set_bypass(true);
+    let typed = typist(&app, true);
+    app.shared.add("e5f60718", None);
+    assert_eq!(type_now(&app, "PIN").await, said(400, "device_required"));
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+async fn json_call(app: &App, method: &'static str, path: &str, body: Value) -> (u16, Value) {
+    let (status, text) = app.send(method, path, &[], true, body.to_string()).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
+}
+
+fn failed(answer: (u16, Value)) -> (u16, String) {
+    (answer.0, answer.1["code"].as_str().unwrap_or("ok").into())
+}
+
+#[tokio::test]
+async fn iphones_are_added_renamed_set_up_and_removed() {
+    let app = app().await;
+    active(&app);
+    let (status, list) = json_call(&app, "GET", "/api/devices", json!({})).await;
+    assert_eq!(
+        (status, &list["limit"], &list["found"]),
+        (200, &json!(10), &json!([]))
+    );
+    assert_eq!(list["devices"][0]["id"], "a1b2c3d4");
+    // A UDID alone is not a pairing.
+    assert_eq!(list["devices"][0]["paired"], false);
+
+    let (status, added) = json_call(&app, "POST", "/api/devices", json!({"udid": "0000-B"})).await;
+    assert_eq!(
+        (status, &added["mode"], &added["udid"]),
+        (200, &json!("usb"), &json!("0000-B"))
+    );
+    assert_eq!(added["paired"], false);
+    let one = format!("/api/devices/{}", added["id"].as_str().unwrap());
+
+    let again = json_call(&app, "POST", "/api/devices", json!({"udid": "0000-B"})).await;
+    assert_eq!(failed(again), said(409, "duplicate"));
+    for udid in ["", "../x"] {
+        let bad = json_call(&app, "POST", "/api/devices", json!({ "udid": udid })).await;
+        assert_eq!(failed(bad), said(400, "bad_udid"), "{udid}");
+    }
+
+    let (_, renamed) = json_call(&app, "PATCH", &one, json!({"name": " Beto "})).await;
+    assert_eq!(renamed["name"], "Beto");
+    for name in [String::new(), "  ".into(), "ñ".repeat(65)] {
+        let bad = json_call(&app, "PATCH", &one, json!({ "name": name })).await;
+        assert_eq!(failed(bad), said(400, "bad_name"));
+    }
+    let long = json_call(&app, "PATCH", &one, json!({"name": "ñ".repeat(64)})).await;
+    assert_eq!(long.0, 200);
+
+    let path = format!("{one}/connection");
+    let body = json!({"mode": "auto", "host": "100.1.1.1", "port": 5});
+    let (_, entry) = json_call(&app, "PUT", &path, body).await;
+    assert_eq!(
+        (&entry["mode"], &entry["port"]),
+        (&json!("auto"), &json!(5))
+    );
+    let bad = json_call(&app, "PUT", &path, json!({"mode": "wifi"})).await;
+    assert_eq!(failed(bad), said(400, "bad_connection"));
+
+    for (method, path, body) in [
+        ("PATCH", "/api/devices/00000000", json!({"name": "x"})),
+        ("DELETE", "/api/devices/00000000", json!({})),
+        (
+            "PUT",
+            "/api/devices/00000000/connection",
+            json!({"mode": "usb"}),
+        ),
+        ("POST", "/api/devices/00000000/pair", json!({})),
+        ("POST", "/api/devices/00000000/activate", json!({})),
+        ("POST", "/api/devices/00000000/restart", json!({})),
+    ] {
+        let answer = json_call(&app, method, path, body).await;
+        assert_eq!(
+            failed(answer),
+            said(404, "unknown_device"),
+            "{method} {path}"
+        );
+    }
+
+    for n in 0..8 {
+        let udid = format!("U{n}");
+        assert_eq!(
+            json_call(&app, "POST", "/api/devices", json!({ "udid": udid }))
+                .await
+                .0,
+            200
+        );
+    }
+    let full = json_call(&app, "POST", "/api/devices", json!({"udid": "U8"})).await;
+    assert_eq!(failed(full), said(409, "limit"));
+
+    let removed = json_call(&app, "DELETE", &one, json!({})).await;
+    assert_eq!(removed, (200, json!({"ok": true})));
+    assert_eq!(app.registry.list().len(), 9);
+}
+
+#[tokio::test]
+async fn several_iphones_need_to_be_named_and_the_approval_is_for_one() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let other = app
+        .registry
+        .add("0000-B".into(), Some("Beto".into()))
+        .unwrap();
+    let second = app.shared.add(&other.id, other.name.clone());
+    let (sender, _commands) = mpsc::channel::<Request>(4);
+    second.set_typist(Some(sender));
+
+    assert_eq!(type_now(&app, "PIN").await, said(400, "device_required"));
+    assert_eq!(
+        type_on(&app, "PIN", "00000000")
+            .await
+            .map(|a| code(&a))
+            .unwrap(),
+        said(404, "unknown_device")
+    );
+
+    let asked = type_on(&app, "PIN", "a1b2c3d4");
+    let id = until_pending(&app, true).await.unwrap();
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(200, "ok"));
+    assert_eq!(*typed.lock().unwrap(), ["1234"]);
+
+    // Allowed on one, asked again on the other; removing it refuses the waiter.
+    let asked = type_on(&app, "PIN", &other.id);
+    until_pending(&app, true).await;
+    let pending = app.shared.snapshot().secrets.unwrap().pending.unwrap();
+    assert_eq!(pending.device.as_deref(), Some(other.id.as_str()));
+    assert_eq!(pending.device_name.as_deref(), Some("Beto"));
+    let path = format!("/api/devices/{}", other.id);
+    assert_eq!(json_call(&app, "DELETE", &path, json!({})).await.0, 200);
+    assert_eq!(code(&asked.await.unwrap()), said(403, "denied"));
+    assert!(
+        app.shared
+            .logs()
+            .contains(&"Beto: clave PIN: denied".into())
+    );
+}
+
+#[tokio::test]
+async fn a_person_in_control_after_the_approval_types_nothing() {
+    let app = app().await;
+    active(&app);
+    save(&app, "PIN", "1234").await;
+    let typed = typist(&app, true);
+    let asked = typing(&app, "PIN");
+    let id = until_pending(&app, true).await.unwrap();
+    let locks = turn::dir(&app.dir.join("agent.json"));
+    assert!(app.device.kept.person().take().await);
+    assert!(turn::person_in_control(&locks, "a1b2c3d4"));
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(409, "person_control"));
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn tiles_give_a_picture_and_lock_from_this_computer_or_remote_access() {
+    let app = app().await;
+    active(&app);
+    let remote = [("Host", "pc.tail.ts.net:8444")];
+    let thumb = "/api/devices/a1b2c3d4/thumb";
+    // No picture and no viewer: nothing yet, and nothing to lock or capture.
+    assert_eq!(app.call("GET", thumb, &remote, true).await.0, 204);
+    for (method, path) in [GATED[10], GATED[11]] {
+        let (status, body) = app.call(method, path, &remote, true).await;
+        assert_eq!((status, &body["code"]), (503, &json!("not_connected")));
+    }
+    for (method, path) in [GATED[9], GATED[10], GATED[11]] {
+        let other = path.replace("a1b2c3d4", "00000000");
+        let other: &'static str = other.leak();
+        let (status, body) = app.call(method, other, &[], true).await;
+        assert_eq!((status, &body["code"]), (404, &json!("unknown_device")));
+    }
+
+    let (sender, mut asks) = mpsc::channel(4);
+    app.device.set_asker(Some(sender));
+    tokio::spawn(async move {
+        while let Some(ask) = asks.recv().await {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbImage::new(1170, 2532)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            match ask {
+                Ask::Thumb(reply) | Ask::Screenshot(reply) => drop(reply.send(png.into_inner())),
+                _ => {}
+            }
+        }
+    });
+    let mut status = 204;
+    for _ in 0..100 {
+        status = app.send("GET", thumb, &remote, true, String::new()).await.0;
+        if status != 204 {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status, 200);
+    let (status, _) = app.call("GET", GATED[10].1, &remote, true).await;
+    assert_eq!(status, 200);
+
+    let (sender, mut commands) = mpsc::channel::<Request>(4);
+    app.device.set_typist(Some(sender));
+    tokio::spawn(async move {
+        while let Some(Request { command, done }) = commands.recv().await {
+            assert!(matches!(command, Command::Button("lock")));
+            let _ = done.send(());
+        }
+    });
+    let ai = take_lock(&app).unwrap();
+    let (status, body) = app.call("POST", GATED[11].1, &remote, true).await;
+    assert_eq!((status, &body["code"]), (423, &json!("ai_busy")));
+    drop(ai);
+    let (status, body) = app.call("POST", GATED[11].1, &remote, true).await;
+    assert_eq!((status, body), (200, json!({"ok": true})));
+}
+
+#[tokio::test]
+async fn restart_retries_a_lost_iphone_at_once_and_leaves_the_wizard_alone() {
+    let app = app().await;
+    active(&app);
+    for (stage, retried) in [
+        ("unreachable", true),
+        ("error", true),
+        ("reconnecting", true),
+        ("devmode", false),
+        ("streaming", false),
+    ] {
+        app.device.publish(Snapshot::stage(stage));
+        let (status, _) = app.call("POST", GATED[2].1, &[], true).await;
+        assert_eq!(status, 200);
+        let asked = timeout(Duration::from_millis(50), app.device.reconfigure.notified());
+        assert_eq!(asked.await.is_ok(), retried, "{stage}");
+    }
+}
+
+#[tokio::test]
+async fn the_panel_types_a_secret_even_while_a_person_is_in_control() {
+    let app = app().await;
+    active(&app);
+    let typed = typist(&app, true);
+    assert_eq!(save(&app, "PIN", "1234").await.0, 200);
+    app.approvals.set_bypass(true);
+    assert!(app.device.kept.person().take().await);
+    let refused = typing(&app, "PIN").await.unwrap();
+    assert_eq!(code(&refused), said(409, "person_control"));
+    let panel = post_typing_with(&app, json!({"name": "PIN"}), Some("person"));
+    assert_eq!(panel.await.unwrap().0, 200);
+    assert_eq!(*typed.lock().unwrap(), ["1234"]);
+}
+
+const ACTIVITY: &str = "/api/devices/a1b2c3d4/activity";
+
+async fn entries(app: &App) -> Value {
+    let (status, body) = app.call("GET", ACTIVITY, &[], true).await;
+    assert_eq!(status, 200);
+    body["entries"].clone()
+}
+
+async fn post(app: &App, actor: &'static str, body: Value) -> u16 {
+    let headers = [("x-ares-actor", actor)];
+    let sent = app.send("POST", ACTIVITY, &headers, true, body.to_string());
+    sent.await.0
+}
+
+#[tokio::test]
+async fn only_the_ai_adds_activity_and_only_what_it_may() {
+    let app = app().await;
+    active(&app);
+    let opened = json!({"kind": "app_opened", "app": "Mail"});
+    assert_eq!(post(&app, "person", opened.clone()).await, 400);
+    assert_eq!(app.call("POST", ACTIVITY, &[], true).await.0, 400);
+    for body in [
+        json!({"kind": "used", "by": "person"}),
+        json!({"kind": "text"}),
+        json!({"kind": "app_opened"}),
+        json!({"kind": "app_opened", "app": ""}),
+        json!({"kind": "app_opened", "app": "a".repeat(65)}),
+    ] {
+        assert_eq!(post(&app, "ai", body.clone()).await, 400, "{body}");
+    }
+    assert_eq!(entries(&app).await, json!([]));
+    assert_eq!(post(&app, "ai", opened.clone()).await, 200);
+    assert_eq!(post(&app, "ai", opened).await, 200);
+    assert_eq!(post(&app, "ai", json!({"kind": "apps_moved"})).await, 200);
+    let listed = entries(&app).await;
+    assert_eq!(listed[0]["kind"], "apps_moved");
+    assert_eq!(
+        (&listed[1]["app"], &listed[1]["by"], &listed[1]["count"]),
+        (&json!("Mail"), &json!("ai"), &json!(2))
+    );
+    app.device.publish_activity();
+    assert_eq!(
+        app.shared.snapshot().devices[0].last_activity,
+        listed[0]["at"].as_u64()
+    );
+
+    // The MCP's own notes, named by the bundle id it never listed.
+    std::fs::write(app.dir.join("access.key"), KEY).unwrap();
+    let phone = Phone::new(app.dir.join("agent.json"), &app.base, "a1b2c3d4");
+    phone.note_launch("com.apple.Maps").await;
+    assert_eq!(entries(&app).await[0]["app"], "com.apple.Maps");
+
+    let (status, _) = app.call("DELETE", "/api/devices/a1b2c3d4", &[], true).await;
+    assert_eq!(status, 200);
+    assert!(app.device.kept.activity().list().is_empty());
+}
+
+#[tokio::test]
+async fn both_servers_give_the_same_log_without_anything_typed() {
+    let app = app().await;
+    active(&app);
+    let front = Front::bind(0).await.unwrap();
+    let mut viewer = front.open("a1b2c3d4", "usb", app.device.kept.clone());
+    app.device.set_typist(Some(viewer.sender.clone()));
+    let cookie = format!("iosrc={}", viewer.token);
+    tokio::spawn(async move {
+        while let Some(request) = viewer.commands.recv().await {
+            let _ = request.done.send(());
+        }
+    });
+    let at = format!("http://127.0.0.1:{}/d/a1b2c3d4", front.port);
+    let page = move |method: &'static str, route: &'static str, body: &'static str| {
+        let (url, cookie) = (format!("{at}{route}"), cookie.clone());
+        tokio::task::spawn_blocking(move || {
+            let http: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
+            let request = ureq::http::Request::builder()
+                .method(method)
+                .uri(url)
+                .header("Cookie", cookie)
+                .header("Content-Type", "application/json")
+                .body(body)
+                .unwrap();
+            let mut reply = http.run(request).unwrap();
+            reply.body_mut().read_to_string().unwrap()
+        })
+    };
+    page("POST", "/clipboard", r#"{"text":"pasted words"}"#)
+        .await
+        .unwrap();
+    page("POST", "/key", r#"{"usages":[4]}"#).await.unwrap();
+    page("POST", "/key", r#"{"usages":[]}"#).await.unwrap();
+    page("POST", "/button", r#"{"name":"lock"}"#).await.unwrap();
+    page("POST", "/take", "{}").await.unwrap();
+    assert_eq!(save(&app, "PIN", "7391").await.0, 200);
+    app.approvals.set_bypass(true);
+    let typed = post_typing_with(&app, json!({"name": "PIN"}), Some("person"));
+    assert_eq!(typed.await.unwrap().0, 200);
+
+    let log = page("GET", "/activity", "").await.unwrap();
+    let both: Value = serde_json::from_str(&log).unwrap();
+    assert_eq!(both["entries"], entries(&app).await);
+    let kinds: Vec<&str> = both["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["secret", "took_control", "locked", "used", "text"]);
+    assert_eq!(both["entries"][0]["outcome"], "ok");
+    for private in ["pasted words", "7391", "usages"] {
+        assert!(!log.contains(private), "{private}");
+    }
+}
+
+#[tokio::test]
+async fn keeping_the_activity_is_off_and_only_this_computer_turns_it_on() {
+    let app = app().await;
+    let off = json!({"keep_activity": false});
+    assert_eq!(
+        app.call("GET", "/api/settings", &[], true).await,
+        (200, off)
+    );
+    let on = json!({"keep_activity": true}).to_string();
+    let remote = [("Host", "pc.tail.ts.net:8444")];
+    let (status, _) = app
+        .send("PUT", "/api/settings", &remote, true, on.clone())
+        .await;
+    assert_eq!(status, 403);
+    let (status, _) = app.send("PUT", "/api/settings", &[], true, on).await;
+    assert_eq!(status, 200);
+    assert!(app.registry.config().keep_activity && app.shared.keeps_activity());
+}
+
+const UNLOCK: &str = "/api/devices/a1b2c3d4/unlock";
+const PIN: &str = "482913";
+
+/// A locked iPhone that opens with `PIN`, and how many times a PIN was typed on it.
+#[derive(Clone)]
+struct Lockable {
+    locked: Arc<AtomicBool>,
+    typed: Arc<Mutex<Vec<bool>>>,
+}
+
+/// As the first reading after connecting says it.
+fn connected_as(app: &App, model: &str) {
+    app.device.set_vitals(Vitals {
+        model: Some(model.into()),
+        ..Vitals::default()
+    });
+}
+
+fn lockable(app: &App) -> Lockable {
+    connected_as(app, "iPhone17,1");
+    let phone = Lockable {
+        locked: Arc::new(AtomicBool::new(true)),
+        typed: Arc::default(),
+    };
+    let (typist, mut commands) = mpsc::channel::<Request>(64);
+    let (asker, mut asks) = mpsc::channel::<Ask>(8);
+    app.device.set_typist(Some(typist));
+    app.device.set_asker(Some(asker));
+    let on = phone.clone();
+    tokio::spawn(async move {
+        while let Some(Request { command, done }) = commands.recv().await {
+            if let Command::Secret(secret) = command {
+                let right = secret.expose() == PIN;
+                on.typed.lock().unwrap().push(right);
+                on.locked.store(!right, Relaxed);
+            }
+            let _ = done.send(());
+        }
+    });
+    let on = phone.clone();
+    tokio::spawn(async move {
+        while let Some(ask) = asks.recv().await {
+            if let Ask::Locked(reply) = ask {
+                let _ = reply.send(on.locked.load(Relaxed));
+            }
+        }
+    });
+    phone
+}
+
+/// Every file under `dir`, as text.
+fn files(dir: &std::path::Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        all += &path.display().to_string();
+        match path.is_dir() {
+            true => all += &files(&path),
+            false => all += &String::from_utf8_lossy(&std::fs::read(path).unwrap()),
+        }
+    }
+    all
+}
+
+#[tokio::test]
+async fn an_ipad_unlocks_only_if_it_is_on_the_list() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let phone = lockable(&app);
+    let person = [("x-ares-actor", "person")];
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    let (status, _) = app.send("PUT", UNLOCK, &[], true, enable.clone()).await;
+    assert_eq!(status, 200);
+
+    // Touch ID in the top button: stored before the model was known, still never tried.
+    connected_as(&app, "iPad13,1");
+    assert_eq!(
+        app.shared.snapshot().devices[0].vitals.unlock_supported,
+        Some(false)
+    );
+    let (status, body) = app.call("POST", UNLOCK, &person, true).await;
+    assert_eq!((status, &body["code"]), (409, &json!("unsupported_model")));
+    let detail = body["detail"].as_str().unwrap();
+    assert!(!detail.contains("iPhone"), "{detail}");
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable).await;
+    assert!(
+        status == 409 && text.contains("unsupported_model"),
+        "{text}"
+    );
+    assert!(phone.typed.lock().unwrap().is_empty());
+
+    connected_as(&app, "iPad12,1");
+    let (status, body) = app.call("POST", UNLOCK, &person, true).await;
+    assert_eq!((status, body), (200, json!({"was_locked": true})));
+    assert_eq!(*phone.typed.lock().unwrap(), [true]);
+}
+
+#[tokio::test]
+async fn an_unlock_pin_is_set_only_from_this_computer_and_only_digits() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let enable = |pin: &str| json!({"enabled": true, "pin": pin}).to_string();
+    let remote = [("Host", "pc.tail.ts.net:8444")];
+    let (status, text) = app.send("PUT", UNLOCK, &remote, true, enable(PIN)).await;
+    assert!(status == 403 && text.contains("local_only"), "{text}");
+    for pin in ["", "123", "12345", "1234567", "12a4", "１２３４"] {
+        let (status, text) = app.send("PUT", UNLOCK, &[], true, enable(pin)).await;
+        assert!(status == 400 && text.contains("bad_pin"), "{pin:?}: {text}");
+    }
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, "{".into()).await;
+    assert!(status == 400 && text.contains("bad_body"), "{text}");
+    app.store.broken.store(true, Relaxed);
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable(PIN)).await;
+    assert!(status == 500 && text.contains("key_store"), "{text}");
+    assert!(!text.contains(PIN));
+    app.store.broken.store(false, Relaxed);
+    assert!(app.store.values.lock().unwrap().is_empty());
+    assert!(!app.registry.list()[0].auto_unlock);
+
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable(PIN)).await;
+    assert_eq!((status, text.as_str()), (200, r#"{"ok":true}"#));
+    assert!(app.registry.list()[0].auto_unlock);
+    assert!(app.shared.snapshot().devices[0].auto_unlock);
+    // Neither listed as a secret nor typed as one.
+    let (_, names) = app.call("GET", "/api/secrets", &[], true).await;
+    assert_eq!(names, json!({"names": []}));
+    let body = json!({"name": "unlock-a1b2c3d4"}).to_string();
+    let (_, text) = app.send("POST", "/api/secret/type", &[], true, body).await;
+    assert!(text.contains("bad_name"), "{text}");
+
+    let off = json!({"enabled": false}).to_string();
+    app.store.broken.store(true, Relaxed);
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, off.clone()).await;
+    assert!(status == 500 && text.contains("pin_left"), "{text}");
+    assert!(!app.registry.list()[0].auto_unlock, "stays off");
+    app.store.broken.store(false, Relaxed);
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, off).await.0, 200);
+    assert!(app.store.values.lock().unwrap().is_empty());
+
+    // Removing the iPhone removes its PIN.
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable(PIN)).await.0, 200);
+    app.call("DELETE", "/api/devices/a1b2c3d4", &[], true).await;
+    assert!(app.store.values.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_panel_and_the_ai_unlock_and_the_pin_is_typed_once() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let phone = lockable(&app);
+    let person = [("x-ares-actor", "person")];
+    let ai = [("x-ares-actor", "ai")];
+    let (status, body) = app.call("POST", UNLOCK, &person, true).await;
+    assert_eq!((status, &body["code"]), (409, &json!("locked")));
+
+    let mut bodies = String::new();
+    let enable = |pin: &str| json!({"enabled": true, "pin": pin}).to_string();
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable(PIN)).await.1;
+    // From a phone too, and two at once type it once.
+    let remote = [("Host", "pc.tail.ts.net:8444"), ("x-ares-actor", "person")];
+    let (first, second) = tokio::join!(
+        app.send("POST", UNLOCK, &remote, true, "{}".into()),
+        app.send("POST", UNLOCK, &person, true, "{}".into())
+    );
+    assert_eq!((first.0, second.0), (200, 200), "{} {}", first.1, second.1);
+    let mut answers = [first.1, second.1];
+    answers.sort();
+    assert_eq!(
+        answers,
+        [r#"{"was_locked":false}"#, r#"{"was_locked":true}"#]
+    );
+    assert_eq!(*phone.typed.lock().unwrap(), [true]);
+    let card = &app.shared.snapshot().devices[0];
+    assert_eq!(card.vitals.locked, Some(false));
+    assert!(!card.unlock_failed);
+
+    // A wrong PIN: one attempt.
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable("000000")).await.1;
+    phone.locked.store(true, Relaxed);
+    // The panel's hold on the iPhone lasts 5 s: an AI could not have taken it before.
+    sleep(Duration::from_millis(5200)).await;
+    for _ in 0..2 {
+        let (status, text) = app.send("POST", UNLOCK, &ai, true, "{}".into()).await;
+        assert!(status == 409 && text.contains("unlock_failed"), "{text}");
+        bodies += &text;
+    }
+    assert_eq!(*phone.typed.lock().unwrap(), [true, false]);
+    assert!(app.shared.snapshot().devices[0].unlock_failed);
+    // A new PIN allows another one.
+    bodies += &app.send("PUT", UNLOCK, &[], true, enable(PIN)).await.1;
+    assert!(!app.shared.snapshot().devices[0].unlock_failed);
+
+    // The AI never types while a person is in control.
+    assert!(app.device.kept.person().act(None));
+    let (status, body) = app.call("POST", UNLOCK, &ai, true).await;
+    assert_eq!((status, &body["code"]), (409, &json!("person_control")));
+    assert_eq!(phone.typed.lock().unwrap().len(), 2);
+
+    let activity = app.device.kept.activity().list();
+    let activity = serde_json::to_string(&activity).unwrap();
+    assert!(
+        activity.contains(r#""kind":"unlocked","by":"person""#),
+        "{activity}"
+    );
+    assert!(
+        activity.contains(r#""kind":"unlock_failed","by":"ai""#),
+        "{activity}"
+    );
+    let logs = app.shared.logs().join("\n");
+    let status = serde_json::to_string(&app.shared.snapshot()).unwrap();
+    for text in [bodies, activity, logs, status, files(&app.dir)] {
+        assert!(!text.contains(PIN) && !text.contains("000000"), "{text}");
+    }
+}
+
+impl App {
+    fn stored_pin(&self) -> bool {
+        let values = self.store.values.lock().unwrap();
+        values.values().any(|value| value == PIN)
+    }
+
+    /// What the next start does.
+    async fn restart_sweep(&self) {
+        let vault = Vault::new(
+            Box::new(self.store.clone()),
+            self.dir.join("secret-names.json"),
+        );
+        let (shared, registry) = (self.shared.clone(), self.registry.clone());
+        agent::forget_leftover_pins(shared, registry, Arc::new(vault)).await;
+    }
+}
+
+#[tokio::test]
+async fn no_pin_outlives_the_option_or_the_iphone() {
+    let app = app().await;
+    active(&app);
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    let disable = json!({"enabled": false}).to_string();
+
+    // The settings cannot be written: a folder where the temporary file goes.
+    let blocked = app.dir.join(format!("agent.tmp{}", std::process::id()));
+    std::fs::create_dir(&blocked).unwrap();
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable.clone()).await;
+    assert!(status == 500 && text.contains("write"), "{text}");
+    assert!(!app.stored_pin(), "stored with the option off");
+    std::fs::remove_dir(&blocked).unwrap();
+
+    // Turned off with the key store locked: said, and done at the next start.
+    assert_eq!(
+        app.send("PUT", UNLOCK, &[], true, enable.clone()).await.0,
+        200
+    );
+    app.restart_sweep().await;
+    assert!(app.stored_pin(), "the option is on");
+    app.store.broken.store(true, Relaxed);
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, disable).await;
+    assert!(status == 500 && text.contains("pin_left"), "{text}");
+    app.store.broken.store(false, Relaxed);
+    app.restart_sweep().await;
+    assert!(!app.stored_pin(), "not retried");
+
+    // The same when its iPhone is removed.
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable).await.0, 200);
+    app.store.broken.store(true, Relaxed);
+    let answer = app.call("DELETE", "/api/devices/a1b2c3d4", &[], true).await;
+    assert_eq!(answer, (200, json!({"ok": true, "pin_left": true})));
+    app.store.broken.store(false, Relaxed);
+    app.restart_sweep().await;
+    assert!(!app.stored_pin(), "nobody else knows its id");
+}
+
+#[tokio::test]
+async fn a_secret_approved_after_the_iphone_locked_is_not_typed() {
+    let app = app().await;
+    active(&app);
+    let phone = lockable(&app);
+    phone.locked.store(false, Relaxed);
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable).await.0, 200);
+    save(&app, "OTHER", "5678").await;
+    let asked = typing_as_ai(&app, "OTHER");
+    let id = until_pending(&app, true).await.unwrap();
+    phone.locked.store(true, Relaxed);
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(409, "locked"));
+    assert!(phone.typed.lock().unwrap().is_empty());
 }

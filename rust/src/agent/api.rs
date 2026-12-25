@@ -1,6 +1,6 @@
 //! The HTTP API of the panel: the contract the Python agent serves.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -12,20 +12,17 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, patch, post, put},
 };
 use qrcode::{EcLevel, QrCode, render::svg};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{account_api, approvals::Approvals, auth, panel, remote, secret_api, state::Shared};
-use crate::{
-    account::Account,
-    config::{Config, Mode},
-    device::{lockdown, pairing},
-    vault::Vault,
-    viewer::http::same,
+use super::{
+    account_api, activity_api, approvals::Approvals, auth, device_api, panel, remote, secret_api,
+    state::Shared, thumbs::Thumbs, tile_api, unlock_api,
 };
+use crate::{account::Account, registry::Registry, vault::Vault, viewer::http::same};
 
 const BODY_LIMIT: usize = 16 * 1024;
 
@@ -34,9 +31,10 @@ pub struct Api {
     pub account: Account,
     /// Shows the sign-in page; a test puts its own.
     pub open_browser: fn(&str),
-    pub config_path: PathBuf,
+    pub registry: Arc<Registry>,
     pub vault: Arc<Vault>,
     pub approvals: Arc<Approvals>,
+    pub thumbs: Arc<Thumbs>,
     pub key: String,
     pub port: u16,
     /// No iPhone behind this agent.
@@ -49,7 +47,7 @@ pub fn error(status: StatusCode, detail: impl std::fmt::Display) -> Response {
     (status, Json(json!({ "detail": detail.to_string() }))).into_response()
 }
 
-fn ok() -> Response {
+pub fn ok() -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -72,16 +70,6 @@ async fn status(State(api): Ctx) -> Response {
 
 async fn logs(State(api): Ctx) -> Response {
     Json(api.shared.logs()).into_response()
-}
-
-async fn activate(State(api): Ctx) -> Response {
-    api.shared.activate.notify_one();
-    ok()
-}
-
-async fn restart(State(api): Ctx) -> Response {
-    api.shared.restart.notify_waiters();
-    ok()
 }
 
 async fn version() -> Response {
@@ -127,112 +115,12 @@ async fn socket(State(api): Ctx, upgrade: WebSocketUpgrade) -> Response {
     upgrade.on_upgrade(move |socket| follow(socket, shared))
 }
 
-async fn connection(State(api): Ctx) -> Response {
-    Json(Config::load(&api.config_path)).into_response()
-}
-
-#[derive(Deserialize)]
-struct Connection {
-    mode: String,
-    host: Option<String>,
-    port: Option<i64>,
-}
-
-/// The new settings, or why they cannot be used.
-fn change(mut config: Config, asked: Connection) -> Result<Config, String> {
-    config.mode = match asked.mode.as_str() {
-        "usb" => Mode::Usb,
-        "network" => Mode::Network,
-        "auto" => Mode::Auto,
-        _ => return Err("mode debe ser 'usb', 'network' o 'auto'".into()),
-    };
-    if let Some(host) = asked.host.filter(|h| !h.is_empty()) {
-        config.host = Some(host);
-    }
-    if config.mode != Mode::Usb && (config.host.is_none() || config.udid.is_none()) {
-        return Err(format!(
-            "modo {} requiere host y udid (empareja primero por USB)",
-            asked.mode
-        ));
-    }
-    let port = asked.port.unwrap_or(i64::from(Config::default().port));
-    config.port = u16::try_from(port)
-        .ok()
-        .filter(|port| *port > 0)
-        .ok_or("puerto invalido")?;
-    Ok(config)
-}
-
-async fn set_connection(State(api): Ctx, Json(asked): Json<Connection>) -> Response {
-    let config = match change(Config::load(&api.config_path), asked) {
-        Ok(config) => config,
-        Err(detail) => return error(StatusCode::BAD_REQUEST, detail),
-    };
-    if let Err(e) = config.save(&api.config_path) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
-    }
-    api.shared.reconfigure.notify_one();
-    Json(config).into_response()
-}
-
 async fn peers() -> Response {
     Json(remote::ios_peers().await).into_response()
 }
 
-#[derive(Deserialize)]
-struct Pair {
-    host: Option<String>,
-    port: Option<u16>,
-}
-
-/// The futures of `idevice` are not `Send`, so they run on their own thread.
-async fn isolated<T: Send + 'static>(
-    work: impl FnOnce() -> Box<dyn Future<Output = T>> + Send + 'static,
-) -> Option<T> {
-    let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || runtime.block_on(Box::into_pin(work())))
-        .await
-        .ok()
-}
-
-/// Pairs over USB (no prompt) so that the network can be used afterwards.
-async fn pair_network(State(api): Ctx, Json(asked): Json<Pair>) -> Response {
-    const NEEDS_USB: &str = "conecta el iPhone por USB";
-    if api.replay {
-        return error(StatusCode::CONFLICT, NEEDS_USB);
-    }
-    let paired = isolated(|| {
-        Box::new(async {
-            let device = lockdown::detect()
-                .await
-                .map_err(|e| (StatusCode::CONFLICT, format!("{NEEDS_USB}: {e}")))?;
-            pairing::pair_usb(&device.udid)
-                .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-            Ok::<_, (StatusCode, String)>(device)
-        })
-    })
-    .await;
-    let device = match paired {
-        Some(Ok(device)) => device,
-        Some(Err((status, detail))) => return error(status, detail),
-        None => return error(StatusCode::INTERNAL_SERVER_ERROR, "pairing failed"),
-    };
-    let mut config = Config::load(&api.config_path);
-    config.udid = Some(device.udid);
-    config.name = Some(device.name);
-    if let Some(host) = asked.host.filter(|h| !h.is_empty()) {
-        config.host = Some(host);
-    }
-    config.port = asked.port.unwrap_or(Config::default().port);
-    if let Err(e) = config.save(&api.config_path) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
-    }
-    Json(config).into_response()
-}
-
 async fn remote_info(api: &Api) -> Value {
-    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let viewer_port = api.registry.config().viewer_port;
     let me = remote::tailscale_self().await;
     let mut info = json!({
         "tailscale": me,
@@ -254,7 +142,7 @@ async fn remote_status(State(api): Ctx) -> Response {
 }
 
 async fn remote_enable(State(api): Ctx) -> Response {
-    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let viewer_port = api.registry.config().viewer_port;
     match remote::enable(api.port, viewer_port).await {
         Ok(()) => Json(remote_info(&api).await).into_response(),
         Err(detail) => error(StatusCode::INTERNAL_SERVER_ERROR, detail),
@@ -262,7 +150,7 @@ async fn remote_enable(State(api): Ctx) -> Response {
 }
 
 async fn remote_disable(State(api): Ctx) -> Response {
-    let viewer_port = Config::load(&api.config_path).viewer_port;
+    let viewer_port = api.registry.config().viewer_port;
     match remote::disable(api.port, viewer_port).await {
         Ok(()) => Json(remote_info(&api).await).into_response(),
         Err(detail) => error(StatusCode::INTERNAL_SERVER_ERROR, detail),
@@ -307,17 +195,34 @@ async fn read_body(request: Request, next: Next) -> Response {
 pub fn router(api: Arc<Api>) -> Router {
     // Whatever makes the iPhone or remote access act. A new control route goes here.
     let control = Router::new()
-        .route("/api/activate", post(activate))
-        .route("/api/restart", post(restart))
-        .route("/api/pair-network", post(pair_network))
+        .route("/api/devices", post(device_api::add))
+        .route(
+            "/api/devices/{id}",
+            patch(device_api::rename).delete(device_api::remove),
+        )
+        .route(
+            "/api/devices/{id}/connection",
+            put(device_api::set_connection),
+        )
+        .route("/api/devices/{id}/pair", post(device_api::pair))
+        .route("/api/devices/{id}/activate", post(device_api::activate))
+        .route("/api/devices/{id}/restart", post(device_api::restart))
+        .route("/api/devices/{id}/thumb", get(tile_api::thumb))
+        .route("/api/devices/{id}/screenshot", get(tile_api::screenshot))
+        .route("/api/devices/{id}/lock", post(tile_api::lock))
+        .route("/api/devices/{id}/unlock", post(unlock_api::unlock))
+        .route(
+            "/api/devices/{id}/activity",
+            get(activity_api::list).post(activity_api::add),
+        )
         .route("/api/remote/enable", post(remote_enable))
-        .route("/api/connection", put(set_connection))
         .route_layer(middleware::from_fn_with_state(
             api.clone(),
             account_api::open_only,
         ));
     // The browser comes back to 127.0.0.1 of this computer.
     let local = Router::new()
+        .route("/api/settings", put(activity_api::set_settings))
         .route("/api/account/login", post(account_api::login))
         .route("/api/account/logout", post(account_api::logout))
         .route("/api/account/check", post(account_api::check))
@@ -326,9 +231,11 @@ pub fn router(api: Arc<Api>) -> Router {
             put(secret_api::save).delete(secret_api::remove),
         )
         .route_layer(middleware::from_fn(account_api::local_only));
-    // Types on the iPhone, so both checks; the last layer answers first.
+    // Types on the iPhone, or sets what will be typed, so both checks; the last layer
+    // answers first.
     let typing = Router::new()
         .route("/api/secret/type", post(secret_api::type_secret))
+        .route("/api/devices/{id}/unlock", put(unlock_api::set))
         .route_layer(middleware::from_fn_with_state(
             api.clone(),
             account_api::open_only,
@@ -342,8 +249,9 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/status", get(status))
         .route("/api/secrets", get(secret_api::list))
         .route("/api/mcp", get(mcp_command))
+        .route("/api/settings", get(activity_api::settings))
         .route("/api/logs", get(logs))
-        .route("/api/connection", get(connection))
+        .route("/api/devices", get(device_api::list))
         .route("/api/tailscale/peers", get(peers))
         .route("/api/remote", get(remote_status))
         .route("/api/remote/disable", post(remote_disable))
@@ -362,33 +270,6 @@ pub fn router(api: Arc<Api>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn asked(mode: &str, host: Option<&str>, port: Option<i64>) -> Connection {
-        Connection {
-            mode: mode.into(),
-            host: host.map(Into::into),
-            port,
-        }
-    }
-
-    #[test]
-    fn network_needs_a_pairing_and_keeps_what_was_not_sent() {
-        let fresh = Config::default();
-        assert!(change(fresh.clone(), asked("network", Some("h"), None)).is_err());
-        assert!(change(fresh.clone(), asked("wifi", None, None)).is_err());
-        assert!(change(fresh.clone(), asked("usb", None, Some(70_000))).is_err());
-        assert!(change(fresh.clone(), asked("usb", None, Some(0))).is_err());
-
-        let paired = Config {
-            udid: Some("U".into()),
-            viewer_port: 9000,
-            ..fresh
-        };
-        let network = change(paired, asked("auto", Some("100.1.1.1"), None)).unwrap();
-        assert_eq!((network.port, network.viewer_port), (49152, 9000));
-        let usb = change(network, asked("usb", None, None)).unwrap();
-        assert_eq!(usb.host.as_deref(), Some("100.1.1.1"));
-    }
 
     #[test]
     fn the_qr_is_an_svg() {

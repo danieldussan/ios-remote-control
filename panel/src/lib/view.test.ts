@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { isKey } from './i18n';
 import { toView, type ViewInput } from './view';
 
-const at = (snap: ViewInput['snap'], extra: Partial<ViewInput> = {}) => toView({ online: true, authRequired: false, streamReady: true, snap, ...extra });
+type Snap = NonNullable<ViewInput['device']> & { account?: ViewInput['account'] };
+const at = ({ account, ...device }: Snap, extra: Partial<ViewInput> = {}) =>
+  toView({ online: true, authRequired: false, streamReady: true, stage: device.stage, device, account, ...extra });
 
 test('the access key screen wins over everything', () => {
   equal(at({ stage: 'account' }, { authRequired: true, online: false }).kind, 'key');
@@ -54,10 +56,12 @@ test('every account state reaches the account screen', () => {
     deepEqual(at({ stage: 'account', account: { state } }), { kind: 'account', state });
 });
 
-test('secrets do not change the view', () => {
-  const secrets = { owner: true, bypass: true, pending: { id: 'a'.repeat(32), name: 'PIN_CODE' } };
-  const snap = { stage: 'streaming', secrets };
-  deepEqual(at(snap), at({ stage: 'streaming' }));
+test('a closed account hides whatever the iPhone is doing', () => {
+  deepEqual(at({ stage: 'streaming' }, { stage: 'account', account: { state: 'suspended' } }), { kind: 'account', state: 'suspended' });
+});
+
+test('before the first iPhone arrives the top stage decides', () => {
+  deepEqual(at({ stage: 'connecting_agent' }, { device: undefined }), { kind: 'status', title: 'starting', spinner: true });
 });
 
 test('unknown or missing account data waits instead of breaking', () => {

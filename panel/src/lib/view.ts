@@ -1,4 +1,4 @@
-import type { Account, Snapshot } from './agent.svelte';
+import type { Account, DeviceState } from './agent.svelte';
 import { isKey, type Key } from './i18n';
 
 const accountStates = ['checking', 'signed_out', 'signing_in', 'inactive', 'suspended', 'offline'] as const;
@@ -23,7 +23,10 @@ export type ViewInput = {
   online: boolean;
   authRequired: boolean;
   streamReady: boolean;
-  snap: Pick<Snapshot, 'stage' | 'state' | 'phase' | 'detail' | 'secrets'> & { account?: Pick<Account, 'state'> };
+  /** The top stage: it says when the account is closed, and stands in until an iPhone arrives. */
+  stage: string;
+  account?: Pick<Account, 'state'>;
+  device?: Pick<DeviceState, 'stage' | 'state' | 'phase' | 'detail'>;
 };
 
 type Extra = Omit<Status, 'kind' | 'title'>;
@@ -35,7 +38,7 @@ function explain(title: Key, fallback: Key | undefined, raw: string | undefined,
   return status(title, { ...extra, ...(fallback && { detail: fallback }), ...(raw && { raw }) });
 }
 
-function devmode({ state, phase, detail }: ViewInput['snap']): Status {
+function devmode({ state, phase, detail }: NonNullable<ViewInput['device']>): Status {
   switch (state) {
     case 'no_usbmuxd':
       return status('no_usbmuxd_t', { detail: 'no_usbmuxd_d' });
@@ -58,17 +61,16 @@ function devmode({ state, phase, detail }: ViewInput['snap']): Status {
 
 const LINK_CUT = /device socket io failed|adapter closed/;
 
-export function toView({ online, authRequired, streamReady, snap }: ViewInput): View {
+export function toView({ online, authRequired, streamReady, stage: top, account, device }: ViewInput): View {
   if (authRequired) return { kind: 'key' };
   if (!online) return status('agent_down', { spinner: true });
-  const { stage, detail } = snap;
+  if (top === 'account') return { kind: 'account', state: accountStates.find((s) => s === account?.state) ?? 'checking' };
+  const { stage, detail } = device ?? { stage: top };
   switch (stage) {
-    case 'account':
-      return { kind: 'account', state: accountStates.find((s) => s === snap.account?.state) ?? 'checking' };
     case 'streaming':
       return streamReady ? { kind: 'stream' } : status('viewer_t', { spinner: true });
     case 'devmode':
-      return devmode(snap);
+      return devmode(device ?? { stage });
     case 'mounting':
       return status('mounting_t', { detail: 'mounting_d', spinner: true });
     case 'starting_viewer':

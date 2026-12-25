@@ -16,7 +16,7 @@
   }
 </script>
 
-<form class="card" onsubmit={submit}>
+<form class="card stand" onsubmit={submit}>
   <img src="/favicon.svg" alt="" width="64" height="64" />
   <h1>{t(lang, 'key_t')}</h1>
   <p class="muted">{t(lang, 'key_d')}</p>

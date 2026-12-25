@@ -1,5 +1,6 @@
 <script lang="ts">
   import { agent } from '$lib/agent.svelte';
+  import { deviceName, hasList, modelOf } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import { Order } from '$lib/order.svelte';
   import { orderUrl, ownerNonce } from '$lib/secrets';
@@ -11,6 +12,21 @@
   const order = new Order();
   const pending = $derived(agent.online ? agent.snap.secrets?.pending : undefined);
   const id = $derived(pending?.id);
+  const model = $derived(modelOf(agent.snap.devices?.find((d) => d.id === pending?.device)));
+  // With several iPhones the question says which one, whatever is on screen.
+  const target = $derived.by(() => {
+    const devices = agent.snap.devices;
+    if (!pending || !hasList(devices)) return;
+    const found = devices!.find((d) => d.id === pending.device);
+    return pending.device_name || (found && deviceName(found, devices!, t(lang, 'iphone_new')));
+  });
+  // Replacer functions: a `$` in a name is only text.
+  const title = $derived(
+    pending &&
+      t(lang, target ? 'request_t_on' : 'request_t', model)
+        .replace('{name}', () => pending.name)
+        .replace('{device}', () => target ?? '')
+  );
 
   let dialog: HTMLDialogElement;
   let deny = $state<HTMLButtonElement>();
@@ -56,8 +72,8 @@
   onclose={() => nonce && id && !dialog.open && dialog.showModal()}
 >
   {#if pending}
-    <h2 id="request-title">{t(lang, 'request_t').replace('{name}', pending.name)}</h2>
-    <p id="request-text">{t(lang, 'request_d')}</p>
+    <h2 id="request-title">{title}</h2>
+    <p id="request-text">{t(lang, 'request_d', model)}</p>
     {#if nonce}
       <div class="row">
         <button bind:this={deny} onclick={() => decide('deny')}>{t(lang, 'deny')}</button>
@@ -71,10 +87,10 @@
 </dialog>
 
 <style>
-  dialog { width: min(420px, calc(100% - 2 * var(--s-4))); padding: var(--s-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); color: var(--foreground); box-shadow: var(--shadow); }
-  dialog[open] { display: flex; flex-direction: column; gap: var(--s-3); animation: rise 200ms var(--ease-out); }
-  dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+  dialog { width: min(440px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--fg); box-shadow: 0 30px 80px #0008; }
+  dialog[open] { display: flex; flex-direction: column; gap: 14px; transition: opacity 200ms var(--out), transform 200ms var(--out); @starting-style { opacity: 0; transform: scale(0.96); } }
+  dialog::backdrop { background: #040812b3; backdrop-filter: blur(3px); }
   h2 { overflow-wrap: anywhere; }
-  .row { display: flex; gap: var(--s-2); }
-  .row button { flex: 1; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; min-height: 44px; }
 </style>

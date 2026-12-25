@@ -28,5 +28,5 @@
 </div>
 
 <style>
-  .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-4); font-size: 0.8125rem; color: var(--danger); border-bottom: 1px solid var(--border); }
+  .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 8px 16px; font-size: 0.8125rem; color: var(--err); border-bottom: 1px solid var(--line); }
 </style>

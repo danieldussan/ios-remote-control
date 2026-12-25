@@ -1,8 +1,10 @@
 // Screenshot, clipboard, keyboard language and restart.
+import { setupActivity } from "./activity.js";
 import { lang, t } from "./i18n.js";
-import { switchKeyboard } from "./input.js";
-import { request, send } from "./remote.js";
-import { $, busy, done, failed } from "./ui.js";
+import { releaseKeys, switchKeyboard } from "./input.js";
+import { request, send, sleep } from "./remote.js";
+import { $, busy, done, failed, seeScreen, showAiBusy, showInfo, state } from "./ui.js";
+import { pause, resume } from "./video.js";
 
 // ---- screenshot ----
 
@@ -122,19 +124,64 @@ function setupRestart() {
   );
 }
 
+// ---- an AI using the iPhone ----
+
+async function askInfo() {
+  if (document.hidden || state() === "expired") return;
+  const response = await request("info");
+  if (!response) return;
+  const info = await response.json();
+  showInfo(info);
+  showAiBusy(info.busy === "ai");
+}
+
+function setupAiNotice() {
+  askInfo();
+  setInterval(askInfo, 3000);
+  document.addEventListener("visibilitychange", askInfo);
+  const button = $("#take");
+  button.addEventListener("click", () =>
+    busy(button, async () => {
+      if (!(await request("take", {}))) return failed(t("take_failed"));
+      showAiBusy(false);
+      done(t("taken"));
+    }),
+  );
+}
+
+// ---- pause and lock ----
+
+function setupVeil() {
+  $("#pause").addEventListener("click", () => {
+    if (state() === "paused") return resume();
+    releaseKeys();
+    pause();
+  });
+  $("#resume").addEventListener("click", resume);
+  $("#see-screen").addEventListener("click", seeScreen);
+  // The panel calls the agent and shows the result: this page never handles a PIN.
+  const unlock = $("#unlock");
+  unlock.addEventListener("click", () =>
+    busy(unlock, () => {
+      window.parent.postMessage({ iosrc: "unlock" }, "*");
+      return sleep(3000);
+    }),
+  );
+}
+
 // ---- light mode ----
 
 const LIGHT = "iosrc-light";
 
 function setupLight() {
   const button = $("#light");
-  const show = (on) => button.setAttribute("aria-pressed", String(on));
+  const show = (on) => button.setAttribute("aria-checked", String(on));
   show(localStorage.getItem(LIGHT) === "1");
   // The agent forgets the choice when it restarts; the page is what remembers it.
   if (localStorage.getItem(LIGHT) === "1") request("quality", { light: true });
   button.addEventListener("click", () =>
     busy(button, async () => {
-      const on = button.getAttribute("aria-pressed") !== "true";
+      const on = button.getAttribute("aria-checked") !== "true";
       if (!(await request("quality", { light: on }))) return failed(t("mode_failed"));
       localStorage.setItem(LIGHT, on ? "1" : "0");
       show(on);
@@ -144,8 +191,12 @@ function setupLight() {
 }
 
 export function setupTools() {
+  setupAiNotice();
+  setupVeil();
+  setupActivity(() => request("activity"));
   setupLight();
   screenshot("#shot-save", save, t("shot_failed"));
+  screenshot("#shot", save, t("shot_failed"));
   screenshot("#shot-copy", copy, t("shot_copy_failed"));
   $("#shot-copy").hidden = !window.ClipboardItem;
   setupClipboard();

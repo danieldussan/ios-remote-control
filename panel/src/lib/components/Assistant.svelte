@@ -4,6 +4,7 @@
   import { t, type Lang } from '$lib/i18n';
   import { AGENTS, setup, type AgentId } from '$lib/mcp';
   import ErrorNote from './ErrorNote.svelte';
+  import Segmented from './ui/Segmented.svelte';
 
   let { lang }: { lang: Lang } = $props();
 
@@ -35,12 +36,8 @@
   <pre>{INSTALLER}</pre>
   <button class="primary" onclick={() => copy(INSTALLER)}>{t(lang, copied ? 'copied' : 'copy')}</button>
 {:else if guide}
-  <fieldset>
-    <legend>{t(lang, 'ai_which')}</legend>
-    {#each AGENTS as item (item.id)}
-      <label><input type="radio" name="assistant" value={item.id} bind:group={chosen} />{item.name}</label>
-    {/each}
-  </fieldset>
+  <p class="hint">{t(lang, 'ai_which')}</p>
+  <Segmented legend={t(lang, 'ai_which')} options={AGENTS.map((a) => ({ value: a.id, label: a.name }))} bind:value={chosen} />
   <p class="hint">{t(lang, guide.file ? 'ai_file' : chosen === 'other' ? 'ai_config' : 'ai_terminal')}</p>
   {#if guide.file}<p class="hint path">{guide.file}</p>{/if}
   <pre>{guide.code}</pre>
@@ -53,13 +50,7 @@
 {#if action.error}<ErrorNote {lang} raw={action.error} />{/if}
 
 <style>
-  fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
-  legend { margin-bottom: var(--s-2); padding: 0; font-size: 0.875rem; color: var(--muted-fg); }
-  label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); font-size: 0.875rem; cursor: pointer; }
-  label:has(:checked) { border-color: var(--primary); background: var(--hover); }
-  label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
-  input { accent-color: var(--primary); margin: 0; }
-  pre { margin: 0; padding: var(--s-3); background: var(--background); border: 1px solid var(--border); border-radius: var(--r-md); font-size: 0.8125rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+  pre { margin: 0; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; font-size: 0.8125rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
   .path { overflow-wrap: anywhere; }
   .example { font-size: 0.875rem; }
 </style>

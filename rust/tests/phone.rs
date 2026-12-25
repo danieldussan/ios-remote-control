@@ -13,11 +13,21 @@ use serde_json::{Value, json};
 
 type Posts = Arc<Mutex<Vec<(String, Value)>>>;
 
+type Heads = Arc<Mutex<Vec<String>>>;
+
 fn fake_app(name: &str) -> (Phone, Posts) {
+    let (dir, url, posts, _) = serve(name, None);
+    (Phone::new(dir.join("agent.json"), url, "default"), posts)
+}
+
+/// `devices` makes it a 2.0 app; without it, a 1.x one.
+fn serve(name: &str, devices: Option<Value>) -> (PathBuf, String, Posts, Heads) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let posts: Posts = Arc::default();
     let seen = posts.clone();
+    let actors: Heads = Arc::default();
+    let acted = actors.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut reader = BufReader::new(stream.unwrap());
@@ -42,10 +52,23 @@ fn fake_app(name: &str) -> (Phone, Posts) {
             reader.read_exact(&mut body).unwrap();
             let reply = if method == "GET" {
                 assert_eq!(header("cookie").unwrap(), "iosrc_auth=the-key");
-                json!({"stage": "streaming", "viewer_port": port, "viewer_token": "tok"})
-                    .to_string()
+                let status = match &devices {
+                    None => {
+                        json!({"stage": "streaming", "viewer_port": port, "viewer_token": "tok"})
+                    }
+                    Some(devices) => {
+                        let mut devices = devices.clone();
+                        for device in devices.as_array_mut().unwrap() {
+                            device["viewer_port"] = json!(port);
+                            device["viewer_token"] = json!("tok");
+                        }
+                        json!({"stage": "multiple", "devices": devices})
+                    }
+                };
+                status.to_string()
             } else {
                 assert_eq!(header("cookie").unwrap(), "iosrc=tok");
+                acted.lock().unwrap().extend(header("x-ares-actor"));
                 seen.lock()
                     .unwrap()
                     .push((path.to_owned(), serde_json::from_slice(&body).unwrap()));
@@ -62,8 +85,7 @@ fn fake_app(name: &str) -> (Phone, Posts) {
     let dir: PathBuf = std::env::temp_dir().join(format!("iosrc-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("access.key"), "the-key\n").unwrap();
-    let phone = Phone::new(dir.join("agent.json"), format!("http://127.0.0.1:{port}"));
-    (phone, posts)
+    (dir, format!("http://127.0.0.1:{port}"), posts, actors)
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -117,4 +139,30 @@ fn text_is_sent_to_the_app_once_and_it_pastes_it() {
         *posts.lock().unwrap(),
         [("/clipboard".into(), json!({"text": "ñandú"}))]
     );
+}
+
+#[test]
+fn with_two_iphones_the_input_goes_to_the_one_asked_for_as_the_ai() {
+    let devices = json!([
+        {"id": "aaaaaaaa", "stage": "streaming"},
+        {"id": "bbbbbbbb", "stage": "streaming"},
+    ]);
+    let (dir, url, posts, actors) = serve("two", Some(devices));
+    let phone = Phone::new(dir.join("agent.json"), url, "bbbbbbbb");
+    runtime().block_on(phone.tap((1, 2))).unwrap();
+    assert_eq!(posts.lock().unwrap()[0].0, "/d/bbbbbbbb/touch");
+    assert_eq!(*actors.lock().unwrap(), ["ai"]);
+}
+
+// A 1.x app ignores `device`: it would type on its own iPhone, whichever was asked for.
+#[test]
+fn with_two_iphones_no_secret_is_sent_to_a_1x_app() {
+    let (dir, url, posts, _) = serve("old-secret", None);
+    let config =
+        json!({"devices": [{"id": "aaaaaaaa", "udid": "A"}, {"id": "bbbbbbbb", "udid": "B"}]});
+    std::fs::write(dir.join("agent.json"), config.to_string()).unwrap();
+    let phone = Phone::new(dir.join("agent.json"), url, "bbbbbbbb");
+    let error = runtime().block_on(phone.type_secret("PIN")).unwrap_err();
+    assert!(error.to_string().starts_with("actualiza la app"), "{error}");
+    assert!(posts.lock().unwrap().is_empty());
 }

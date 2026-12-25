@@ -6,7 +6,7 @@ Descargas de Ares Connect · Ares Connect downloads. [Español](#español) · [E
 
 ### Qué es
 
-Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Incluye un servidor MCP para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
+Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor MCP para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 
@@ -75,13 +75,28 @@ Si el computador se queda sin conexión con el servicio, Ares Connect sigue func
 
 1. Conecta el iPhone por USB, desbloquéalo y toca **Confiar**.
 2. Si el modo desarrollador está apagado, pulsa **Activar** y sigue los pasos.
-3. Toca, desliza y escribe en el visor. Pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo controlas.
+3. Toca, desliza y escribe en el visor. Pon el **Bloqueo automático** del iPhone en "Nunca" mientras lo controlas; con el desbloqueo automático es opcional.
 
-Sin cable: en **Conexión** elige *Red / Tailscale*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
+Sin cable: en **Ajustes → Este iPhone** elige *Red*, pulsa **Emparejar por USB** (una vez), elige tu iPhone y guarda.
+
+**Varios iPhone:** pulsa **Agregar iPhone** y sigue los pasos: cable, confianza, modo desarrollador, emparejar (opcional) y nombre. Cada iPhone tiene su propia conexión. **Flota** los muestra todos.
+
+### Desbloqueo automático
+
+Con el PIN de un iPhone guardado, la app lo desbloquea cuando haga falta. Viene desactivado y se activa por iPhone en **Ajustes → Este iPhone** (o en **Secretos**), solo en el computador donde está la app. **Quien controle tu IA podrá entrar al iPhone.** El PIN se guarda en el almacén de contraseñas del sistema y se borra al desactivarlo o al quitar el iPhone.
+
+- Solo códigos de 4 o 6 dígitos.
+- Un solo intento por cada bloqueo: si falla, desbloquéalo a mano o cambia el PIN.
+- Tras reiniciar el iPhone, el primer desbloqueo es a mano.
+- No se ha probado en iPhone con botón de inicio.
+
+### Qué se guarda
+
+La última imagen de cada iPhone y el registro de actividad (qué pasó, nunca lo que se escribió) quedan en memoria y se pierden al cerrar la app. Para conservar el registro en el computador, activa **Ajustes → Aplicación → Guardar el registro en este equipo**.
 
 ### Acceso remoto
 
-En **Conexión → Acceso remoto** pulsa **Activar acceso remoto**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).
+En **Ajustes → Acceso remoto** activa **Entrar desde tu teléfono**. En el otro dispositivo, con Tailscale y la misma cuenta, abre la dirección que muestra la app y escanea el QR o pega la clave de acceso. Usa `tailscale serve` (solo tu tailnet, nunca Funnel).
 
 ### Problemas frecuentes
 
@@ -105,7 +120,7 @@ curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest
 
 #### Con otros asistentes
 
-En la app, el botón **Conectar tu IA** muestra estas instrucciones con la ruta de tu instalación. `AGENTE` es la ruta completa de `ares-connect-agent` (en Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
+En la app, **Ajustes → Conectar tu IA** muestra estas instrucciones con la ruta de tu instalación. `AGENTE` es la ruta completa de `ares-connect-agent` (en Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
 
 | | Comando |
 |---|---|
@@ -126,7 +141,7 @@ Reinicia el asistente después de registrarlo.
 
 ### What it is
 
-A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. It ships an MCP server so your AI can control the phone while you watch, and remote access from another device on your private network.
+A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an MCP server so your AI can control the phone while you watch, and remote access from another device on your private network.
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
@@ -195,13 +210,28 @@ If the computer cannot reach the service, Ares Connect keeps working for **72 ho
 
 1. Plug the iPhone in over USB, unlock it and tap **Trust**.
 2. If Developer Mode is off, press **Enable** and follow the steps.
-3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it.
+3. Tap, swipe and type in the viewer. Set the iPhone's **Auto-Lock** to "Never" while you control it; with automatic unlock this is optional.
 
-Without a cable: in **Connection** choose *Network / Tailscale*, press **Pair over USB** (once), pick your iPhone and save.
+Without a cable: in **Settings → This iPhone** choose *Network*, press **Pair over USB** (once), pick your iPhone and save.
+
+**Several iPhones:** press **Add iPhone** and follow the steps: cable, trust, Developer Mode, pairing (optional) and name. Each iPhone has its own connection. **Fleet** shows them all.
+
+### Automatic unlock
+
+With an iPhone's passcode saved, the app unlocks it when needed. It is off by default and turned on per iPhone in **Settings → This iPhone** (or in **Secrets**), only on the computer that runs the app. **Whoever controls your AI can get into the iPhone.** The PIN is kept in the system's password store and is deleted when you turn this off or remove the iPhone.
+
+- 4 or 6 digit passcodes only.
+- One attempt per lock: if it fails, unlock it by hand or change the PIN.
+- After the iPhone restarts, the first unlock is by hand.
+- Not tested on iPhones with a home button.
+
+### What is kept
+
+The last picture of each iPhone and the activity log (what happened, never what was typed) stay in memory and are gone when the app closes. To keep the log on the computer, turn on **Settings → Application → Keep the log on this computer**.
 
 ### Remote access
 
-In **Connection → Remote access** press **Enable remote access**. On the other device, with Tailscale on the same account, open the address the app shows and scan the QR code or paste the access key. It uses `tailscale serve` (your tailnet only, never Funnel).
+In **Settings → Remote access** turn on **Sign in from your phone**. On the other device, with Tailscale on the same account, open the address the app shows and scan the QR code or paste the access key. It uses `tailscale serve` (your tailnet only, never Funnel).
 
 ### Troubleshooting
 
@@ -225,7 +255,7 @@ curl -fsSL https://github.com/danieldussan/ares-connect-releases/releases/latest
 
 #### Other assistants
 
-In the app, the **Connect your AI** button shows these steps with your install path. `AGENT` is the full path of `ares-connect-agent` (on Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
+In the app, **Settings → Connect your AI** shows these steps with your install path. `AGENT` is the full path of `ares-connect-agent` (on Linux, `~/.local/lib/ares-connect/ares-connect-agent`).
 
 | | Command |
 |---|---|

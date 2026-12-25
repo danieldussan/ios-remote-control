@@ -1,0 +1,17 @@
+{
+  "stage": "multiple",
+  "devices": [
+    { "id": "a1b2c3d4", "name": "iPhone de Ana", "stage": "streaming", "mode": "usb",
+      "device": { "name": "iPhone de Ana", "model": "iPhone17,1", "ios": "27.2", "udid": "0000-A" },
+      "viewer_port": 8766, "viewer_token": "t1", "viewer_url": "http://127.0.0.1:8766/d/a1b2c3d4/?t=t1",
+      "video": true, "busy": "ai",
+      "model": "iPhone17,1", "unlock_supported": true,
+      "ios": "27.2.1", "battery": 80, "charging": true, "locked": false,
+      "auto_unlock": true, "unlock_failed": false, "last_activity": 1766600000000 },
+    { "id": "e5f60718", "name": null, "stage": "devmode", "state": "no_device", "detail": "", "video": false,
+      "auto_unlock": false, "unlock_failed": false }
+  ],
+  "account": { "state": "active" },
+  "secrets": { "owner": true, "bypass": false,
+    "pending": { "id": "p1", "name": "PIN_CODE", "device": "a1b2c3d4", "device_name": "iPhone de Ana" } }
+}

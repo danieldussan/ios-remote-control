@@ -1,7 +1,6 @@
 // Every text of the page. Same language rule as the panel: Spanish unless English or Portuguese.
 export const TEXTS = {
   app: { es: "Ares Connect", en: "Ares Connect", pt: "Ares Connect" },
-  view: { es: "Vista", en: "View", pt: "Visualização" },
   zoom_out: { es: "Alejar", en: "Zoom out", pt: "Diminuir" },
   zoom_fit: { es: "Ajustar a la ventana", en: "Fit to window", pt: "Ajustar à janela" },
   zoom_in: { es: "Acercar", en: "Zoom in", pt: "Ampliar" },
@@ -9,9 +8,6 @@ export const TEXTS = {
   light: { es: "Modo ligero", en: "Light mode", pt: "Modo leve" },
   restart: { es: "Reiniciar la conexión", en: "Restart the connection", pt: "Reiniciar a conexão" },
   shortcuts: { es: "Atajos", en: "Shortcuts", pt: "Atalhos" },
-  more: { es: "Más", en: "More", pt: "Mais" },
-  ai: { es: "Conectar tu IA", en: "Connect your AI", pt: "Conectar sua IA" },
-  settings: { es: "Conexión", en: "Connection", pt: "Conexão" },
   screen: { es: "Pantalla del iPhone", en: "iPhone screen", pt: "Tela do iPhone" },
   buttons: { es: "Botones del iPhone", en: "iPhone buttons", pt: "Botões do iPhone" },
   home: { es: "Inicio", en: "Home", pt: "Início" },
@@ -19,9 +15,7 @@ export const TEXTS = {
   volume_down: { es: "Bajar volumen", en: "Volume down", pt: "Diminuir volume" },
   volume_up: { es: "Subir volumen", en: "Volume up", pt: "Aumentar volume" },
   save_shot: { es: "Guardar captura", en: "Save screenshot", pt: "Salvar captura" },
-  save: { es: "Guardar", en: "Save", pt: "Salvar" },
   copy_shot: { es: "Copiar captura", en: "Copy screenshot", pt: "Copiar captura" },
-  copy: { es: "Copiar", en: "Copy", pt: "Copiar" },
   clipboard: { es: "Portapapeles", en: "Clipboard", pt: "Área de transferência" },
   text_label: { es: "Texto para el iPhone", en: "Text for the iPhone", pt: "Texto para o iPhone" },
   text_note: { es: "Se pega donde está el cursor y queda copiado en el iPhone.", en: "It is pasted at the cursor and stays copied on the iPhone.", pt: "É colado onde está o cursor e fica copiado no iPhone." },
@@ -32,7 +26,6 @@ export const TEXTS = {
   copy_here: { es: "Copiar en este equipo", en: "Copy on this computer", pt: "Copiar neste computador" },
   type: { es: "Escribir", en: "Type", pt: "Digitar" },
   keyboard: { es: "Teclado", en: "Keyboard", pt: "Teclado" },
-  phone_language: { es: "Idioma del iPhone:", en: "iPhone language:", pt: "Idioma do iPhone:" },
   asking: { es: "Consultando…", en: "Checking…", pt: "Consultando…" },
   unavailable: { es: "no disponible", en: "unavailable", pt: "indisponível" },
   ask_again: { es: "Volver a consultar", en: "Check again", pt: "Consultar de novo" },
@@ -79,6 +72,66 @@ export const TEXTS = {
   light_on: { es: "Modo ligero: imagen menos nítida y más fluida.", en: "Light mode: less sharp, smoother picture.", pt: "Modo leve: imagem menos nítida e mais fluida." },
   light_off: { es: "Calidad normal.", en: "Normal quality.", pt: "Qualidade normal." },
   keyboard_sent: { es: "Cambio de teclado enviado.", en: "Keyboard switch sent.", pt: "Troca de teclado enviada." },
+  ai_busy: { es: "La IA está usando este iPhone", en: "The AI is using this iPhone", pt: "A IA está usando este iPhone" },
+  take: { es: "Tomar el control", en: "Take control", pt: "Assumir o controle" },
+  taken: { es: "Ahora controlas tú.", en: "You are in control now.", pt: "Agora você está no controle." },
+  take_failed: { es: "La IA no soltó el iPhone. Vuelve a intentarlo.", en: "The AI did not let go of the iPhone. Try again.", pt: "A IA não liberou o iPhone. Tente novamente." },
+  search: { es: "Buscar", en: "Search", pt: "Buscar" },
+  help_search: { es: "Buscar (dentro de la app)", en: "Search (inside the app)", pt: "Buscar (dentro do app)" },
+  capture: { es: "Captura", en: "Capture", pt: "Captura" },
+  expand: { es: "Ampliar", en: "Expand", pt: "Ampliar" },
+  tools: { es: "Herramientas", en: "Tools", pt: "Ferramentas" },
+  actions_tab: { es: "Acciones", en: "Actions", pt: "Ações" },
+  text_tab: { es: "Texto", en: "Text", pt: "Texto" },
+  activity_tab: { es: "Actividad", en: "Activity", pt: "Atividade" },
+  quick_actions: { es: "Acciones rápidas", en: "Quick actions", pt: "Ações rápidas" },
+  type_secret: { es: "Escribir un secreto", en: "Type a secret", pt: "Digitar um segredo" },
+  light_hint: { es: "Menos nitidez, menos datos", en: "Less sharp, less data", pt: "Menos nitidez, menos dados" },
+  zoom: { es: "Zoom", en: "Zoom", pt: "Zoom" },
+  system_language: { es: "Idioma del sistema del iPhone:", en: "iPhone system language:", pt: "Idioma do sistema do iPhone:" },
+  this_iphone: { es: "Este iPhone", en: "This iPhone", pt: "Este iPhone" },
+  connection: { es: "Conexión", en: "Connection", pt: "Conexão" },
+  unlock_unsupported: { es: "No disponible en este modelo", en: "Not available on this model", pt: "Indisponível neste modelo" },
+  auto_unlock: { es: "Desbloqueo automático", en: "Automatic unlock", pt: "Desbloqueio automático" },
+  last_activity: { es: "Última actividad", en: "Last activity", pt: "Última atividade" },
+  on: { es: "Activado", en: "On", pt: "Ativado" },
+  off: { es: "Desactivado", en: "Off", pt: "Desativado" },
+  device_settings: { es: "Ajustes de este iPhone", en: "This iPhone's settings", pt: "Ajustes deste iPhone" },
+  battery: { es: "batería", en: "battery", pt: "bateria" },
+  state_paused: { es: "Video en pausa", en: "Video paused", pt: "Vídeo pausado" },
+  help_paused: { es: "Video en pausa. El iPhone sigue conectado sin gastar datos.", en: "Video paused. The iPhone stays connected without using data.", pt: "Vídeo pausado. O iPhone continua conectado sem gastar dados." },
+  pause: { es: "Pausar video", en: "Pause video", pt: "Pausar vídeo" },
+  resume: { es: "Reanudar video", en: "Resume video", pt: "Retomar vídeo" },
+  locked_chip: { es: "Bloqueado", en: "Locked", pt: "Bloqueado" },
+  help_locked: { es: "iPhone bloqueado", en: "iPhone locked", pt: "iPhone bloqueado" },
+  help_unlock_failed: { es: "El PIN no abrió el iPhone. No se volverá a intentar.", en: "The PIN did not open the iPhone. It will not be tried again.", pt: "O PIN não abriu o iPhone. Não haverá nova tentativa." },
+  unlock: { es: "Desbloquear", en: "Unlock", pt: "Desbloquear" },
+  see_screen: { es: "Ver pantalla", en: "See the screen", pt: "Ver a tela" },
+  charging: { es: "cargando", en: "charging", pt: "carregando" },
+  battery_low: { es: "batería baja", en: "low battery", pt: "bateria fraca" },
+  log_title: { es: "Actividad de este iPhone", en: "Activity of this iPhone", pt: "Atividade deste iPhone" },
+  log_note: { es: "Se borra al cerrar la app, salvo que en Ajustes elijas guardarla.", en: "It is erased when the app closes, unless you choose in Settings to keep it.", pt: "É apagada ao fechar o app, a menos que você escolha guardá-la nos Ajustes." },
+  log_loading: { es: "Cargando actividad…", en: "Loading activity…", pt: "Carregando atividade…" },
+  log_empty: { es: "Todavía no hay actividad.", en: "No activity yet.", pt: "Ainda não há atividade." },
+  log_error: { es: "No se pudo leer la actividad. Se vuelve a intentar solo.", en: "Could not read the activity. It is retried automatically.", pt: "Não foi possível ler a atividade. Uma nova tentativa é feita sozinha." },
+  log_used_ai: { es: "La IA usó el iPhone", en: "The AI used the iPhone", pt: "A IA usou o iPhone" },
+  log_used_person: { es: "Usaste el iPhone", en: "You used the iPhone", pt: "Você usou o iPhone" },
+  log_text_ai: { es: "La IA escribió un texto", en: "The AI typed some text", pt: "A IA digitou um texto" },
+  log_text_person: { es: "Escribiste un texto", en: "You typed some text", pt: "Você digitou um texto" },
+  log_app_opened_ai: { es: "La IA abrió {}", en: "The AI opened {}", pt: "A IA abriu {}" },
+  log_app_opened_person: { es: "Abriste {}", en: "You opened {}", pt: "Você abriu {}" },
+  log_apps_moved_ai: { es: "La IA ordenó apps", en: "The AI arranged apps", pt: "A IA organizou apps" },
+  log_apps_moved_person: { es: "Ordenaste apps", en: "You arranged apps", pt: "Você organizou apps" },
+  log_took_control: { es: "Tomaste el control", en: "You took control", pt: "Você assumiu o controle" },
+  log_locked_ai: { es: "La IA bloqueó el iPhone", en: "The AI locked the iPhone", pt: "A IA bloqueou o iPhone" },
+  log_locked_person: { es: "Bloqueaste el iPhone", en: "You locked the iPhone", pt: "Você bloqueou o iPhone" },
+  log_secret_ok: { es: "Secreto {} escrito", en: "Secret {} typed", pt: "Segredo {} digitado" },
+  log_secret_failed: { es: "Secreto {} no se escribió", en: "Secret {} was not typed", pt: "Segredo {} não foi digitado" },
+  log_unlocked_ai: { es: "Se desbloqueó solo", en: "It unlocked itself", pt: "Desbloqueou sozinho" },
+  log_unlocked_person: { es: "Lo desbloqueaste", en: "You unlocked it", pt: "Você desbloqueou" },
+  log_unlock_failed: { es: "No se pudo desbloquear", en: "Could not unlock", pt: "Não foi possível desbloquear" },
+  log_connected: { es: "Conectado por {}", en: "Connected over {}", pt: "Conectado por {}" },
+  log_disconnected: { es: "Se perdió la conexión", en: "The connection was lost", pt: "A conexão foi perdida" },
   action_lost: { es: "El iPhone no recibió la acción.", en: "The iPhone did not get the action.", pt: "O iPhone não recebeu a ação." },
 };
 
@@ -89,7 +142,26 @@ export function detectLang(language) {
 
 export const lang = detectLang(globalThis.navigator?.language);
 
-export const t = (key) => TEXTS[key][lang];
+// The texts say iPhone and iOS; an iPad has its own names.
+let model;
+export const forDevice = (text) =>
+  model?.startsWith("iPad") ? text.replaceAll("iPhone", "iPad").replace(/\biOS\b/g, "iPadOS") : text;
+
+export const t = (key) => forDevice(TEXTS[key][lang]);
+
+/** The page's iPhone turned out to be `next`. Only texts still as written are renamed. */
+export function setModel(next) {
+  if (next === model) return;
+  const keyed = [...(globalThis.document?.querySelectorAll("[data-i18n], [data-i18n-label]") ?? [])];
+  const before = keyed.map(({ dataset }) => [dataset.i18n && t(dataset.i18n), dataset.i18nLabel && t(dataset.i18nLabel)]);
+  model = next;
+  keyed.forEach((node, at) => {
+    const { i18n, i18nLabel } = node.dataset;
+    const [text, label] = before[at];
+    if (i18n && node.textContent === text) node.textContent = t(i18n);
+    if (i18nLabel && node.getAttribute("aria-label") === label) node.setAttribute("aria-label", t(i18nLabel));
+  });
+}
 
 if (globalThis.document) {
   document.documentElement.lang = lang;

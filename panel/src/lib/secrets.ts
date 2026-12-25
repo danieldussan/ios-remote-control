@@ -16,4 +16,8 @@ export function bypassNotice(secrets: Secrets | undefined) {
   return secrets?.bypass ? ({ text: 'bypass_active', action: 'bypass_off' } as const) : null;
 }
 
+/** The switch "ask for approval" is the bypass, inverted. */
+export const asksApproval = (secrets: Secrets): boolean => !secrets.bypass;
+export const bypassFor = (ask: boolean): 'on' | 'off' => (ask ? 'off' : 'on');
+
 export const ownerNonce = (): string | undefined => (globalThis as { __aresOwner?: string }).__aresOwner;

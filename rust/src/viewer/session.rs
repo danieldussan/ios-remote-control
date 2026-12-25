@@ -1,7 +1,9 @@
 //! Owns the iPhone: pictures fan out to subscribers, input comes in through a channel.
 
 use std::{
+    cell::Cell,
     future::{Future, pending},
+    path::PathBuf,
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -14,14 +16,16 @@ use anyhow::{Context, bail};
 use axum::body::Bytes;
 
 use tokio::{
-    sync::{mpsc, oneshot, watch},
-    time::{Instant, MissedTickBehavior, interval, timeout},
+    sync::{Notify, mpsc, oneshot, watch},
+    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
-use zeroize::Zeroizing;
 
 use crate::{
+    activity::Activity,
+    agent::state::Vitals,
     device::{AccessUnit, Device, Input, Stream},
     secret::Secret,
+    turn::Person,
     viewer::codec,
 };
 
@@ -41,6 +45,14 @@ const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 /// With `STOP_TIMEOUT` it still fits in the time the agent has to stop.
 const CLEAR_ON_EXIT: Duration = Duration::from_millis(500);
+/// How long the video outlives its last viewer: a reload must not reopen it.
+const LINGER: Duration = Duration::from_secs(3);
+/// Keeps an unwatched tunnel honest.
+const PING_EVERY: Duration = Duration::from_secs(15);
+const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// Taps land with no media stream (spike S1), so commands neither open the video
+/// nor wait for it. Turning this on also needs `inputs` to wait for a picture.
+const INPUT_NEEDS_STREAM: bool = false;
 
 struct Subscriber {
     queue: mpsc::Sender<Bytes>,
@@ -55,14 +67,67 @@ pub struct Hub {
     codec: Arc<watch::Sender<Option<String>>>,
     /// When a viewer that needs H.264 was last seen.
     h264_seen: Arc<Mutex<Option<Instant>>>,
+    /// When any viewer was last seen.
+    seen: Arc<Mutex<Option<Instant>>>,
+    subscribed: Arc<Notify>,
+    /// Pictures are flowing.
+    video: Arc<watch::Sender<bool>>,
+    kept: Kept,
 }
 
 /// Lower ceilings did not make pictures any smaller over mobile data.
 const LIGHT_BITRATE: u64 = 600_000;
 
-/// Smaller pictures for a slow link. Outside the `Hub`, which is rebuilt after every dropped
-/// link, exactly when this matters.
-static LIGHT: AtomicBool = AtomicBool::new(false);
+/// What the iPhone and the agent last said about it, for both servers.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct Reported {
+    #[serde(flatten)]
+    pub vitals: Vitals,
+    pub auto_unlock: bool,
+    pub unlock_failed: bool,
+}
+
+/// What one iPhone keeps across viewers. Outside the `Hub`, which is rebuilt after
+/// every dropped link, exactly when this matters.
+#[derive(Clone, Default)]
+pub struct Kept {
+    /// Smaller pictures for a slow link.
+    light: Arc<AtomicBool>,
+    /// Outside `Held`: the clipboard route has to see it.
+    pasteboard: Arc<PasteboardGuard>,
+    /// A person's hold on the iPhone does not end with a viewer.
+    person: Arc<Person>,
+    reported: Arc<Mutex<Reported>>,
+    activity: Arc<Activity>,
+}
+
+impl Kept {
+    /// With the locks of `dir`; the default has none.
+    pub fn locked(dir: PathBuf, id: &str) -> Kept {
+        Kept {
+            person: Arc::new(Person::new(dir, id)),
+            ..Kept::default()
+        }
+    }
+
+    pub fn person(&self) -> &Arc<Person> {
+        &self.person
+    }
+
+    pub fn activity(&self) -> &Activity {
+        &self.activity
+    }
+
+    pub fn reported(&self) -> Reported {
+        let reported = self.reported.lock();
+        reported.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn report(&self, edit: impl FnOnce(&mut Reported)) {
+        let reported = self.reported.lock();
+        edit(&mut reported.unwrap_or_else(PoisonError::into_inner));
+    }
+}
 
 /// Odd while a secret may be on the pasteboard; every paste and clear moves it on.
 pub struct PasteboardGuard(AtomicU64);
@@ -99,9 +164,6 @@ impl Default for PasteboardGuard {
     }
 }
 
-/// Outside `Held`: the clipboard route has to see it.
-pub static PASTEBOARD: PasteboardGuard = PasteboardGuard::new();
-
 /// How long H.264 outlives the last viewer that needs it: every change of codec cuts the
 /// picture for everyone, and a page reload or a short network drop must not cause two.
 const H264_GRACE: Duration = Duration::from_secs(10);
@@ -122,11 +184,66 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Hub {
+        Hub::with(Kept::default())
+    }
+
+    pub fn with(kept: Kept) -> Hub {
         Hub {
             subscribers: Arc::default(),
             codec: Arc::new(watch::channel(None).0),
             h264_seen: Arc::default(),
+            seen: Arc::default(),
+            subscribed: Arc::default(),
+            video: Arc::new(watch::Sender::new(false)),
+            kept,
         }
+    }
+
+    pub fn person(&self) -> &Arc<Person> {
+        self.kept.person()
+    }
+
+    pub fn activity(&self) -> &Activity {
+        self.kept.activity()
+    }
+
+    pub fn reported(&self) -> Reported {
+        self.kept.reported()
+    }
+
+    pub fn pasteboard(&self) -> &PasteboardGuard {
+        &self.kept.pasteboard
+    }
+
+    /// Whether any page has the video open.
+    pub fn watched(&self) -> bool {
+        self.lock().iter().any(|sub| !sub.queue.is_closed())
+    }
+
+    /// How long nobody has been watching; zero while someone is, `None` if nobody ever did.
+    pub fn unwatched(&self, now: Instant) -> Option<Duration> {
+        let mut subscribers = self.lock();
+        subscribers.retain(|sub| !sub.queue.is_closed());
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if !subscribers.is_empty() {
+            *seen = Some(now);
+        }
+        seen.map(|at| now - at)
+    }
+
+    /// Resolves at the next subscriber, or at once after one nobody waited for.
+    pub async fn subscribed(&self) {
+        self.subscribed.notified().await;
+    }
+
+    /// Whether pictures are flowing.
+    pub fn video(&self) -> watch::Receiver<bool> {
+        self.video.subscribe()
+    }
+
+    fn set_video(&self, on: bool) {
+        self.video
+            .send_if_modified(|video| std::mem::replace(video, on) != on);
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Subscriber>> {
@@ -136,12 +253,12 @@ impl Hub {
     }
 
     pub fn light(&self) -> bool {
-        LIGHT.load(Ordering::Relaxed)
+        self.kept.light.load(Ordering::Relaxed)
     }
 
     /// True if this changed the mode, so the stream has to be opened again.
     pub fn set_light(&self, light: bool) -> bool {
-        LIGHT.swap(light, Ordering::Relaxed) != light
+        self.kept.light.swap(light, Ordering::Relaxed) != light
     }
 
     /// The iPhone sends one stream to every viewer, so one that cannot decode HEVC
@@ -164,11 +281,6 @@ impl Hub {
         self.codec.borrow().clone()
     }
 
-    /// Resolves once the first key picture has been seen.
-    pub async fn ready(&self) {
-        let _ = self.codec.subscribe().wait_for(Option::is_some).await;
-    }
-
     pub fn subscribe(&self, h264: bool) -> mpsc::Receiver<Bytes> {
         let (queue, pictures) = mpsc::channel(QUEUE);
         self.lock().push(Subscriber {
@@ -176,6 +288,7 @@ impl Hub {
             need_key: true,
             h264,
         });
+        self.subscribed.notify_one();
         pictures
     }
 
@@ -190,6 +303,9 @@ impl Hub {
                 }
                 changed
             });
+        }
+        if unit.key {
+            self.set_video(true);
         }
         self.lock().retain_mut(|sub| {
             if sub.need_key && !unit.key {
@@ -308,6 +424,10 @@ pub struct Held {
 }
 
 impl Held {
+    fn any(&self) -> bool {
+        self.contact.is_some() || self.keys || self.pasteboard
+    }
+
     /// Before sending: assume the press lands.
     fn begin(&mut self, command: &Command) {
         match command {
@@ -321,7 +441,7 @@ impl Held {
             Command::Paste(_) => self.keys = true,
             Command::Secret(secret) => {
                 self.keys = true;
-                self.pasteboard |= secret.digits().is_none();
+                self.pasteboard |= secret.keys().is_none();
             }
             Command::Touch { .. } | Command::Button(_) | Command::Restart => {}
         }
@@ -335,7 +455,7 @@ impl Held {
             Command::Paste(_) => self.keys = false,
             Command::Secret(secret) => {
                 self.keys = false;
-                if secret.digits().is_none() {
+                if secret.keys().is_none() {
                     self.pasteboard = false;
                 }
             }
@@ -366,21 +486,6 @@ async fn start_stream(device: &mut Device) -> anyhow::Result<Stream> {
         .context("start stream: timed out")?
 }
 
-async fn open(device: &mut Device) -> anyhow::Result<(Stream, Input)> {
-    let stream = start_stream(device).await?;
-    let input = timeout(START_TIMEOUT, device.input())
-        .await
-        .context("input services: timed out")
-        .and_then(|input| input);
-    match input {
-        Ok(input) => Ok((stream, input)),
-        Err(error) => {
-            stop_stream(stream).await;
-            Err(error)
-        }
-    }
-}
-
 /// Bounded: shutting down must not wait on a dead link.
 async fn stop_stream(stream: Stream) {
     let _ = timeout(STOP_TIMEOUT, stream.stop()).await;
@@ -391,8 +496,29 @@ enum Event {
     Act(Step),
 }
 
-/// Returns when the viewers need the other codec, which takes a new connection, or on failure.
-async fn video(device: &mut Device, slot: &mut Option<Stream>, hub: &Hub) -> anyhow::Result<()> {
+/// Whether there should be video now. `held` is what may still be pressed.
+fn should_be_open(open: bool, unwatched: Option<Duration>, held: bool) -> bool {
+    match unwatched {
+        Some(away) if away.is_zero() => true,
+        Some(away) if away < LINGER => open,
+        _ => held && (open || INPUT_NEEDS_STREAM),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Over {
+    /// The viewers need the other codec, which takes a new connection.
+    Codec,
+    Unwatched,
+}
+
+/// Pumps the open stream until it has to end, or fails.
+async fn video(
+    device: &mut Device,
+    slot: &mut Option<Stream>,
+    hub: &Hub,
+    held: &Cell<bool>,
+) -> anyhow::Result<Over> {
     let mut wait = KeyWait::default();
     let mut have_key = false;
     let mut last = Instant::now();
@@ -406,8 +532,12 @@ async fn video(device: &mut Device, slot: &mut Option<Stream>, hub: &Hub) -> any
                 tokio::select! {
                     unit = &mut next => break Event::Picture(unit),
                     _ = tick.tick() => {
-                        if hub.needs_h264(Instant::now()) != device.h264 {
-                            return Ok(());
+                        let now = Instant::now();
+                        if !should_be_open(true, hub.unwatched(now), held.get()) {
+                            return Ok(Over::Unwatched);
+                        }
+                        if hub.needs_h264(now) != device.h264 {
+                            return Ok(Over::Codec);
                         }
                         let wanted = !have_key || last.elapsed() >= SILENCE || hub.wants_key();
                         let step = wait.poll(wanted, Instant::now());
@@ -444,6 +574,47 @@ async fn video(device: &mut Device, slot: &mut Option<Stream>, hub: &Hub) -> any
     }
 }
 
+/// Fails when the tunnel no longer answers.
+async fn ping(device: &mut Device) -> anyhow::Result<()> {
+    timeout(PING_TIMEOUT, Box::pin(device.language()))
+        .await
+        .context("ping: timed out")??;
+    Ok(())
+}
+
+/// Opens the video while somebody watches, and only then. Returns when it takes
+/// a new connection, or on failure.
+async fn viewing(
+    device: &mut Device,
+    slot: &mut Option<Stream>,
+    hub: &Hub,
+    held: &Cell<bool>,
+) -> anyhow::Result<()> {
+    loop {
+        let mut beat = pin!(sleep(PING_EVERY));
+        while !should_be_open(false, hub.unwatched(Instant::now()), held.get()) {
+            tokio::select! {
+                () = hub.subscribed() => {}
+                () = &mut beat => {
+                    ping(device).await?;
+                    beat.as_mut().reset(Instant::now() + PING_EVERY);
+                }
+            }
+        }
+        hub.reset();
+        device.bitrate_cap = hub.light().then_some(LIGHT_BITRATE);
+        device.h264 = hub.needs_h264(Instant::now());
+        *slot = Some(start_stream(device).await?);
+        if video(device, slot, hub, held).await? == Over::Codec {
+            return Ok(());
+        }
+        if let Some(stream) = slot.take() {
+            stop_stream(stream).await;
+        }
+        hub.set_video(false);
+    }
+}
+
 async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
     match command {
         Command::Touch { contact, x, y } => input.touch(*contact, *x, *y).await,
@@ -451,8 +622,8 @@ async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
         Command::Keys(usages) => input.keys(usages).await,
         Command::Button(name) => input.button(name).await,
         Command::Paste(text) => input.paste(text).await,
-        Command::Secret(secret) => match secret.digits().map(Zeroizing::new) {
-            Some(usages) => input.type_keys(&usages).await,
+        Command::Secret(secret) => match secret.keys() {
+            Some(keys) => input.type_keys(&keys).await,
             None => input.paste_secret(secret.expose()).await,
         },
         // Handled by `inputs`: it ends the connection.
@@ -460,30 +631,40 @@ async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
     }
 }
 
-async fn send(input: &mut Input, held: &mut Held, command: &Command) -> anyhow::Result<()> {
+async fn send(
+    input: &mut Input,
+    guard: &PasteboardGuard,
+    held: &mut Held,
+    command: &Command,
+) -> anyhow::Result<()> {
     held.begin(command);
     let pasteboard = held.pasteboard;
     if pasteboard {
-        PASTEBOARD.enter();
+        guard.enter();
     }
     timeout(INPUT_TIMEOUT, apply(input, command))
         .await
         .context("input: timed out")??;
     held.done(command);
     if pasteboard && !held.pasteboard {
-        PASTEBOARD.leave();
+        guard.leave();
     }
     Ok(())
 }
 
 /// Takes a secret left behind off the pasteboard; a failure keeps it on record.
-async fn clear_secret(input: &mut Input, held: &mut Held, limit: Duration) -> anyhow::Result<()> {
+async fn clear_secret(
+    input: &mut Input,
+    guard: &PasteboardGuard,
+    held: &mut Held,
+    limit: Duration,
+) -> anyhow::Result<()> {
     if held.pasteboard {
         timeout(limit, input.clear_pasteboard())
             .await
             .context("clear pasteboard: timed out")??;
         held.pasteboard = false;
-        PASTEBOARD.leave();
+        guard.leave();
     }
     Ok(())
 }
@@ -491,27 +672,31 @@ async fn clear_secret(input: &mut Input, held: &mut Held, limit: Duration) -> an
 /// Returns when the page asks for a restart, or on failure.
 async fn inputs(
     input: &mut Input,
+    guard: &PasteboardGuard,
     commands: &mut mpsc::Receiver<Request>,
     held: &mut Held,
+    pressed: &Cell<bool>,
 ) -> anyhow::Result<()> {
-    clear_secret(input, held, INPUT_TIMEOUT).await?;
+    clear_secret(input, guard, held, INPUT_TIMEOUT).await?;
     if let Some((x, y)) = held.contact {
         let release = Command::Touch {
             contact: false,
             x,
             y,
         };
-        send(input, held, &release).await?;
+        send(input, guard, held, &release).await?;
     }
     if held.keys {
-        send(input, held, &Command::Keys(Vec::new())).await?;
+        send(input, guard, held, &Command::Keys(Vec::new())).await?;
     }
+    pressed.set(held.any());
     while let Some(Request { command, done }) = commands.recv().await {
         if matches!(command, Command::Restart) {
             let _ = done.send(());
             return Ok(());
         }
-        send(input, held, &command).await?;
+        send(input, guard, held, &command).await?;
+        pressed.set(held.any());
         let _ = done.send(());
     }
     pending().await
@@ -525,7 +710,8 @@ pub enum Ended {
     Stopped,
 }
 
-/// Streams and takes input over one connection. Reconnecting is the caller's job.
+/// Takes input over one connection, and streams while watched. Reconnecting is the
+/// caller's job.
 pub async fn live(
     device: &mut Device,
     hub: &Hub,
@@ -533,24 +719,30 @@ pub async fn live(
     held: &mut Held,
     stop: &mut watch::Receiver<bool>,
 ) -> anyhow::Result<Ended> {
-    hub.reset();
-    device.bitrate_cap = hub.light().then_some(LIGHT_BITRATE);
-    device.h264 = hub.needs_h264(Instant::now());
-    let (stream, mut input) = tokio::select! {
-        opened = discarding(commands, open(device)) => opened?,
+    // What was queued meanwhile is applied: the caller discards during a reconnection.
+    let input = async {
+        timeout(START_TIMEOUT, device.input())
+            .await
+            .context("input services: timed out")?
+    };
+    let mut input = tokio::select! {
+        input = input => input?,
         _ = stop.wait_for(|stop| *stop) => return Ok(Ended::Stopped),
     };
-    let mut stream = Some(stream);
+    let guard = hub.pasteboard();
+    let pressed = Cell::new(held.any());
+    let mut stream = None;
     let ended = tokio::select! {
-        ended = video(device, &mut stream, hub) => ended.map(|()| Ended::Restart),
-        ended = inputs(&mut input, commands, held) => ended.map(|()| Ended::Restart),
+        ended = viewing(device, &mut stream, hub, &pressed) => ended.map(|()| Ended::Restart),
+        ended = inputs(&mut input, guard, commands, held, &pressed) => ended.map(|()| Ended::Restart),
         _ = stop.wait_for(|stop| *stop) => Ok(Ended::Stopped),
     };
     // `inputs` may have been dropped halfway through a secret.
-    let _ = clear_secret(&mut input, held, CLEAR_ON_EXIT).await;
+    let _ = clear_secret(&mut input, guard, held, CLEAR_ON_EXIT).await;
     if let Some(stream) = stream {
         stop_stream(stream).await;
     }
+    hub.set_video(false);
     ended
 }
 
@@ -560,6 +752,7 @@ pub async fn replay(
     hub: Hub,
     commands: &mut mpsc::Receiver<Request>,
     stop: &mut watch::Receiver<bool>,
+    mut pressed: impl FnMut(&Command),
 ) {
     let mut tick = interval(Duration::from_secs(1) / 60);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -567,6 +760,11 @@ pub async fn replay(
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                let open = *hub.video.borrow();
+                if !should_be_open(open, hub.unwatched(Instant::now()), false) {
+                    hub.set_video(false);
+                    continue;
+                }
                 // Like a key frame request: the file starts on one.
                 if hub.wants_key() {
                     at = 0;
@@ -579,6 +777,7 @@ pub async fn replay(
                     hub.reset();
                     at = 0;
                 }
+                pressed(&request.command);
                 let _ = request.done.send(());
             }
             _ = stop.wait_for(|stop| *stop) => return,
@@ -617,6 +816,33 @@ mod tests {
 
     fn kinds(queue: &mut mpsc::Receiver<Bytes>) -> Vec<u8> {
         std::iter::from_fn(|| queue.try_recv().ok().map(|f| f[4])).collect()
+    }
+
+    #[test]
+    fn video_opens_for_a_viewer_and_outlives_them_by_the_grace() {
+        let ms = Duration::from_millis;
+        // Nobody ever watched.
+        assert!(!should_be_open(false, None, false));
+        assert!(should_be_open(false, Some(Duration::ZERO), false));
+        // They left: what is open stays for the grace, nothing opens.
+        assert!(should_be_open(true, Some(LINGER - ms(1)), false));
+        assert!(!should_be_open(true, Some(LINGER), false));
+        assert!(!should_be_open(false, Some(ms(1)), false));
+        // Something still pressed keeps it open, but does not open it.
+        assert!(should_be_open(true, Some(LINGER * 2), true));
+        assert!(!should_be_open(false, Some(LINGER * 2), true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hub_knows_how_long_nobody_has_watched() {
+        let hub = Hub::new();
+        assert_eq!(hub.unwatched(Instant::now()), None);
+        let queue = hub.subscribe(false);
+        hub.subscribed().await;
+        assert_eq!(hub.unwatched(Instant::now()), Some(Duration::ZERO));
+        drop(queue);
+        tokio::time::advance(LINGER).await;
+        assert_eq!(hub.unwatched(Instant::now()), Some(LINGER));
     }
 
     #[test]
@@ -729,7 +955,7 @@ mod tests {
     #[test]
     fn a_pasted_secret_stays_on_record_until_it_is_typed() {
         let mut held = Held::default();
-        let pasted = Command::Secret(Secret::new("clave".into()));
+        let pasted = Command::Secret(Secret::new("cla@ve".into()));
         held.begin(&pasted);
         assert!(held.pasteboard && held.keys);
         // It failed: releasing the keys says nothing about the pasteboard.
@@ -742,9 +968,9 @@ mod tests {
     }
 
     #[test]
-    fn a_numeric_secret_never_uses_the_pasteboard() {
+    fn a_typed_secret_never_uses_the_pasteboard() {
         let mut held = Held::default();
-        let typed = Command::Secret(Secret::new("1234".into()));
+        let typed = Command::Secret(Secret::new("Clave 1234".into()));
         held.begin(&typed);
         assert!(held.keys && !held.pasteboard);
         held.done(&typed);
@@ -785,9 +1011,33 @@ mod tests {
             let _ = stop.send(true);
         };
         let units = [unit(true), unit(false)];
-        let source = replay(&units, hub.clone(), &mut requests, &mut stopped);
+        let source = replay(&units, hub.clone(), &mut requests, &mut stopped, |_| {});
         let done = timeout(Duration::from_secs(5), async { tokio::join!(source, page) });
         assert!(done.await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_plays_only_while_somebody_watches() {
+        let hub = Hub::new();
+        let video = hub.video();
+        let (_commands, mut requests) = mpsc::channel(1);
+        let (stop, mut stopped) = watch::channel(false);
+        let page = async {
+            sleep(LINGER).await;
+            assert!(!*video.borrow(), "nobody is watching");
+            let mut queue = hub.subscribe(false);
+            assert!(queue.recv().await.is_some());
+            assert!(*video.borrow());
+            drop(queue);
+            sleep(LINGER / 2).await;
+            assert!(*video.borrow(), "still in the grace");
+            sleep(LINGER).await;
+            assert!(!*video.borrow());
+            let _ = stop.send(true);
+        };
+        let units = [unit(true)];
+        let source = replay(&units, hub.clone(), &mut requests, &mut stopped, |_| {});
+        tokio::join!(source, page);
     }
 
     #[tokio::test]
