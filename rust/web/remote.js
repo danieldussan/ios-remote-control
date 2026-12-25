@@ -1,5 +1,6 @@
 // What is sent to the iPhone: one request in flight and in order.
 import { t } from "./i18n.js";
+import { acts } from "./still.js";
 import { failed, setState, showAiBusy } from "./ui.js";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -8,12 +9,15 @@ const queue = [];
 let sending = false;
 
 /** `fetch` that notices an expired session and an AI holding the iPhone. */
-async function ask(path, body) {
-  const options = body && {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  };
+export async function ask(path, body, signal) {
+  const options = body
+    ? {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      }
+    : { signal };
   const response = await fetch(path, options).catch(() => null);
   if (response?.status === 401) setState("expired");
   if (response?.status === 423) showAiBusy(true);
@@ -50,6 +54,7 @@ async function pump() {
     const response = await ask(item.path, item.body);
     const ok = Boolean(response?.ok);
     settle(item, ok);
+    if (ok && acts(item.path, item.body)) document.dispatchEvent(new CustomEvent("acted"));
     if (!ok) {
       // Never replay: the server releases whatever stayed pressed.
       queue.splice(0).forEach((dropped) => settle(dropped, false));

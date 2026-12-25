@@ -392,6 +392,7 @@ const PAGES: &[(&str, &str, &[u8])] = assets![
     "/layout.css" "web/layout.css" CSS,
     "/tabs.js" "web/tabs.js" JS,
     "/states.js" "web/states.js" JS,
+    "/still.js" "web/still.js" JS,
     "/activity.js" "web/activity.js" JS,
     "/tokens.css" "../panel/src/lib/tokens.css" CSS,
     "/fonts/schibsted-grotesk-latin-wght-normal.woff2" "../panel/static/fonts/schibsted-grotesk-latin-wght-normal.woff2" WOFF2,

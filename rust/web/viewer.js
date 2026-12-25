@@ -1,14 +1,22 @@
 // Entry point: wires the page.
 import { t } from "./i18n.js";
+import { releaseKeys } from "./input.js";
+import { ask } from "./remote.js";
+import { setupStill } from "./still.js";
 import { setupTools } from "./tools.js";
 import "./typing.js";
-import { $, failed, setupView, syncControls } from "./ui.js";
-import { watch } from "./video.js";
+import { $, done, failed, render, setPicture, setState, setupView, state, syncControls } from "./ui.js";
+import { stop, watch } from "./video.js";
 
 setupView();
-setupTools();
+const refresh = () => {
+  render();
+  syncControls();
+};
+// Neither video nor still picture until the agent says which: the first `info` decides.
+const page = { $, t, ask, watch, stop, state, setState, refresh, setPicture, done, failed, releaseKeys };
+setupTools(setupStill(page));
 syncControls();
-watch();
 
 $("#reconnect").addEventListener("click", async () => {
   // Inside the app only the panel holds the new token, so the whole panel reloads.
