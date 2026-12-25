@@ -56,3 +56,26 @@ Checks run on this sha: `cargo fmt --check`, `clippy -D warnings` and `cargo tes
 | Still picture on demand and after actions, no video | ✔ `still.check.js` and code; not seen in a browser |
 | MCP the same with data saving on | ✘ finding 1 |
 | 1.x: an app without `/still` | ✔ any error but 504 or a timeout falls back to the MCP's own connection |
+
+## Round 2
+
+`75dbb9821d32d140192963b8267720d9219ce942` (fixes `104471b..75dbb98`) | tier high | scope: the 4 findings, doubts 1 and 2, and the tests | reviewer: blind
+
+**Verdict: APPROVE**
+
+Checks run on this sha: `cargo fmt --check`, `clippy --all-targets -D warnings` and `cargo test` pass (unit 203 passed, 2 ignored; all integration suites pass); panel `bun test` 63 pass, `svelte-check` 0 errors; the 7 `rust/web/*.check.js` pass. Not run: panel production build, desktop app, installers, a browser, a real iPhone.
+
+| Round 1 | Result | Evidence |
+|---|---|---|
+| Finding 1, unlock behind a capture | Fixed | Pictures and everything else have separate queues and separate connections (`viewer/side.rs` `lanes`, `run`). Test `a_lock_reading_does_not_wait_behind_a_picture`. Both still share the bandwidth of the link. |
+| Finding 2, automatic picture while a secret is typed | Fixed | The hold lives in `Kept` (`viewer/private.rs`), and every capture made by the app goes through `unseen`: it waits while held, and one that a hold crosses is dropped and taken again. Held by unlock (from `take_turn`, before the keypad), prompts, saved secrets, and `inputs` while it types. The two tests cover `Private`; that `capture` uses it was checked by reading. |
+| Finding 3, lost input not counted | Fixed, with a small remainder (below) | `discarding` counts each press once and also runs over the queue when the viewer ends with an error. Test `every_press_thrown_away_is_counted_once`. |
+| Finding 4, old traffic shown as current | Fixed | Samples carry their time and are placed by age. Test `what_is_old_is_shown_where_it_happened_and_never_as_now`. |
+| Doubt 1, MCP limit against the queue | Settled | `QUEUED_WITHIN` is 310 s, enough for one capture ahead plus its own. Test `a_capture_behind_a_slow_one_is_answered_within_its_limit`. Two or more slow ones ahead can still exceed it. |
+| Doubt 2, status while reconnecting | Settled | `link_down` is set on the drop and cleared on reconnection or any new stage. The fleet, sidebar and palette show "connecting", and `list_devices` says not connected. Tests in `agent/state.rs`, `viewer_client.rs` and `devices.test.ts`. |
+
+### Remainder (does not block)
+
+- **Minor | `rust/src/viewer/session.rs:834` and `:509` | A press being sent when the video or the ping notices the drop first is not counted.** `live` then drops `inputs` halfway through `send`, so its `inspect_err` never runs. If that press was a tap, `held.contact` stays set and `discarding` takes the next finger press for one already counted, so that one is missed too. The count can be one or two low per drop. Found by reading, not reproduced. Fix: count the command in flight when `inputs` is dropped.
+
+Doubt 3 of round 1 (real thresholds on the relay) stays open: it needs the owner's iPhone.
