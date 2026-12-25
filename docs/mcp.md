@@ -157,7 +157,7 @@ Algunas acciones, como vincular un dispositivo en WhatsApp, piden Face ID o el c
 - La IA puede aprobar cualquier cosa que una app pida de verdad.
 - Si cambias el código del iPhone sin guardar el nuevo, cada petición escribe el anterior y cuenta como un intento fallido en iOS: hasta 3 antes de que se detenga.
 
-No se ha probado todavía en un iPhone real.
+Probado una vez en un iPhone real con Face ID, por USB, al vincular un dispositivo en WhatsApp. Por red y el límite de 3 no se han probado en un iPhone.
 
 La última imagen de cada iPhone y el registro de actividad quedan en memoria; el registro solo se guarda en disco si activas **Ajustes → Aplicación → Guardar el registro en este equipo**.
 
