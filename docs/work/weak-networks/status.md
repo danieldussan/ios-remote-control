@@ -83,3 +83,7 @@ Hotspot, installed build, nothing private on screen.
 - 2026-12-25: scope changed by the owner: data saving out, video levels and automatic in. Plan rewritten from the code, tasks 10 to 15. No code changed, no iPhone touched.
 - 2026-12-25 (live, hotspot, direct): iOS knows only `png` and `jpeg` as capture formats and answers a 6.0 MB PNG to `jpeg`, with no error. Video: first key picture 54 KB in ~1 s (HEVC), 106 KB (H.264 at 150 kb/s). 15 s of video, screen not controlled: no ceiling 681 KB, 600 kb/s 210 KB, 150 kb/s 80 KB, so the ceiling is honored here. Light pictures = a key picture from the video; the agent needs an H.264 decoder for the MCP. Waiting for the owner.
 - 2026-12-25: tasks 16 to 18 (light captures, option A) planned from the code. The panel decodes, not the viewer's page. Reading the screen size from lockdown is an assumption to check in L5. No code changed, no iPhone touched.
+- 2026-12-25 L3 (hotspot, direct, Settings list, `probe levels --caps 0,600,300,150 --secs 30 --swipe`, two passes):
+  no ceiling 2668 / 1966 kb/s, round_trip typical 550 / 676 ms, worst 3.5 / 5.6 s; 600: 796 / 827 kb/s, 266 / 278 ms, worst 0.4 / 0.6 s;
+  300: 812 / 843 kb/s; 150: 771 / 821 kb/s. **The ceiling has a floor near 800 kb/s while the screen moves: only two levels (no ceiling, 600).**
+  round_trip rises with traffic, so lag is measurable and automatic can be built. More levels need another knob (frame pacing through the frame ack is untried).
