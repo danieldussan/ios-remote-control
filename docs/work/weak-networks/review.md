@@ -79,3 +79,56 @@ Checks run on this sha: `cargo fmt --check`, `clippy --all-targets -D warnings` 
 - **Minor | `rust/src/viewer/session.rs:834` and `:509` | A press being sent when the video or the ping notices the drop first is not counted.** `live` then drops `inputs` halfway through `send`, so its `inspect_err` never runs. If that press was a tap, `held.contact` stays set and `discarding` takes the next finger press for one already counted, so that one is missed too. The count can be one or two low per drop. Found by reading, not reproduced. Fix: count the command in flight when `inputs` is dropped.
 
 Doubt 3 of round 1 (real thresholds on the relay) stays open: it needs the owner's iPhone.
+
+## Round 3
+
+`1542c287781f7d061c1e154dbfb1ead444f9fb8f` (diff `587166c..HEAD`) | tier high | lenses: Risk (new socket, secrets near captures), Resilience (level change, captures inside the session, shared tunnel), Reliability (automatic level, freshness of the AI's picture) | reviewer: blind
+
+**Verdict: CHANGES_REQUESTED**
+
+Checks run on this sha: `cargo fmt --check`, `clippy --all-targets -D warnings` and `cargo test` pass (unit 238 passed, 2 ignored; all integration suites pass); panel `bun test` 67 pass, `svelte-check` 0 errors; the 6 `rust/web/*.check.js` pass. Not run: panel production build, desktop app, installers, a browser, a real iPhone. Findings 1 to 3 were tried with small programs outside the repository, since deleted: 1 and 2 against `jktcp` 0.1.8 with a simulated peer, 3 against a copy of `level.rs`.
+
+### Findings
+
+1. **Major | `rust/src/device/mod.rs:164` (`round_trip`), started from `rust/src/viewer/session.rs:772` | Measuring the lag stops the video and the input for a whole round trip, every 2 s.**
+   `AdapterHandle::connect` is served by the tunnel's only task, which awaits the SYN-ACK inside its loop (`jktcp-0.1.8/src/handle.rs`, `ConnectToPort`; `adapter.rs:237`). Meanwhile it hands over no video datagram and sends nothing: touches, keys and RTCP wait. The comment "it runs beside a stream" does not hold.
+   - Automatic is the default, so this affects every iPhone with video open. With the 550-676 ms measured in L3, the picture freezes about 0.6 s out of every 2 s, and a tap in that window leaves that much later. When the round trip takes 3.5-5.6 s, both stop for that long, up to about 10 s if there is no answer. `TRIP_LIMIT` only abandons the wait; it does not free the tunnel.
+   - Reproduced with a 600 ms round trip and a datagram every 20 ms: longest gap in the video 614 ms; a packet asked to leave at 601 ms left at 1101 ms, with the SYN-ACK.
+   - Automatic therefore worsens the lag it is meant to cure, and more so on a worse link. The L3 figures were taken with the same probe, so they may include this effect.
+   - Fix: do not open a port on the video's tunnel while it streams. Time a question over a TCP connection already open in that tunnel, or make `connect` non-blocking in the tunnel's task. Test: a fake peer with a slow SYN-ACK, and video and input still flowing.
+
+2. **Major | `rust/src/viewer/session.rs:751-764`, `rust/src/viewer/key_picture.rs:709` | The AI can be given a picture from before its tap.**
+   A key picture counts as fresh once the round trip is answered, on the premise that "what was queued before the answer is read first". It is the other way round: datagrams that arrive during `connect` stay inside the adapter, the answer is returned first, and they are handed over with the next packet. `biased` cannot order what has not reached the socket yet.
+   - A page watches over a slow link and a key picture is on its way (asked by the page, or a repeated request of the previous capture). The AI taps and asks for a screenshot. That key picture arrives before the SYN-ACK, is handed over after `round_answered`, and is delivered as fresh. The AI sees the screen from before the tap and acts on it.
+   - Reproduced for the ordering: 28 datagrams sent before the answer were read after it. The whole path to a wrong screenshot was not reproduced.
+   - The tests call `round_answered` and `publish` by hand in the assumed order, so they cannot see it.
+   - Fix: decide by something carried in the video itself, such as the RTP sequence or timestamp seen when the answer arrives with the adapter drained; or always answer from a stream opened after the request when nobody watches, and wait for a second key picture otherwise. Test it through a fake tunnel, not through `Requests`.
+
+3. **Major | `rust/src/viewer/level.rs:112-118`, `:176-183` | Automatic does not go down on a link that is already full.**
+   The queue is the round trip minus the lowest one of the last 5 min, but that lowest one may itself have been measured with the link full.
+   - The video lags in Normal with the screen moving, and the person picks "Automatic: lowers if the picture lags". `choose(None)` starts with no samples and does not reopen the stream, so 550 ms becomes the zero. With L3's typical round trips (550-676 ms), 30 simulated minutes give no change: it stays in Normal. It corrects itself only when the screen goes quiet, or with two samples in a row 2 s above that false zero.
+   - The same after more than 5 min moving in Light: the 80 ms sample expires, 266-278 ms looks calm, it goes up, and Normal at 550-676 ms no longer reaches `SLOW`. In the simulation it stayed in Normal for the rest of the hour when the first sample after reopening was 266 ms or more; with 80 ms it does go down again.
+   - Fix: keep the lowest round trip of the connection across `choose` and longer than 5 min, or take it from the vitals connection, which does not carry the video. Going up should not depend on an expired minimum. Tests: those two cases.
+
+### Doubts
+
+1. **CPU inside the session's task.** `light::size_of` decodes the whole JPEG and copies it to RGB (`viewer/light.rs:47-55`) in the same `select!` that moves video and input (`agent/supervisor.rs:417`), without `spawn_blocking`. Each light capture or thumbnail holds that iPhone's session meanwhile. Settle by timing it in release with a 1290x2796 JPEG on the slowest supported computer.
+2. **Screen size from lockdown.** `screen_size` is marked "Not yet checked on a real iPhone". A size more than 64 px off, or larger than the frame, falls back to a whole capture; one slightly smaller would be accepted, and both the picture and the page would be cut by those pixels. Settle by comparing it with a PNG on the owner's iPhones.
+3. **A decoder that fails once.** One exception in `decode` sets `broken` until the panel is reloaded (`panel/src/lib/decoder.ts:115`), so a passing failure (computer waking up, graphics restarting) brings back the 6 MB captures with no notice. Settle by suspending and waking the computer with the app open. If it happens, retry after a while.
+
+### Spec criteria and lenses
+
+| Criterion | Result |
+|---|---|
+| Data saving and still picture removed | ✔ route, field, `still.js`, texts and tests gone |
+| Levels Normal and Light, 400 for the rest | ✔ `the_level_is_set_without_reconnecting_and_said_in_info` |
+| Level changes without dropping the connection or cutting input | ✔ by reading: `Over::Level` holds the gate, never with something pressed; not seen on an iPhone |
+| Automatic lowers when the picture lags | ✘ findings 1 and 3 |
+| Automatic does not go back and forth | ✔ the wait doubles up to 10 min (`a_link_that_only_takes_light_is_tried_less_and_less_often`) |
+| Light captures, and today's one without a decoder, with an odd size or in black | ✔ `viewer/light.rs` tests |
+| Only a picture sent after the request | ✘ finding 2 |
+| Another iPhone's picture | ✔ requests live in each `Hub`; answers are matched by id |
+| A picture of a secret | ✔ `a_jpeg_that_a_secret_crossed_is_not_delivered` |
+| `/ws/decoder`: key, same origin, this computer | ✔ `only_the_panel_of_this_computer_opens_the_decoder_socket` |
+| A failed capture does not end the session | ✔ by reading: refusals and missing key pictures end only the capture; a broken link still reconnects |
+| Remainder of round 2 | ✔ `InFlight`, `Held::tapped` and their two tests |
