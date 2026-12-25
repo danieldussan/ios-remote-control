@@ -13,7 +13,6 @@ use crate::{
     agent::state::Vitals,
     device::{Device, Target, arrival::arriving},
     stats::{Reason, Stats},
-    turn::now_ms,
     viewer::{light, session::Hub},
 };
 
@@ -187,7 +186,7 @@ async fn serve(
         .await
         .context("timed out")??;
     if let Some(latency) = device.latency().filter(|_| vitals) {
-        stats.latency(latency, now_ms());
+        hub.idle_trip(latency);
     }
     // For the crop of a light capture; a capture says it too, so a failure is no matter.
     if vitals

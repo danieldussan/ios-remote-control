@@ -31,7 +31,7 @@ In the `control` router (key + active account). Other values: 400 `bad_minutes`.
 - The level belongs to the iPhone, which sends one video to everyone. It changes without dropping the connection. The agent keeps it in memory; each page remembers its own choice and sends it when it opens.
 - Viewer's `/info` and `video` in `/stats`: `level`, the one in use now, and `auto`, whether the agent chooses it. They replace `video.light`. Default: automatic, starting at `normal`.
 - `video.lag_ms`: time to open a port inside the video's own tunnel, behind what is queued. Only automatic measures it: `null` with a level chosen, with no live video or with no sample in 10 s.
-- Automatic: queue = sample − the lowest of 5 min. Down at 450 ms three samples in a row or 2 s two in a row; up after 60 s under 150 ms, doubling up to 10 min when it goes down again at once.
+- Automatic: queue = sample − the lowest round trip of the connection (kept when a person chooses a level, fed also by the connection without video, forgotten on reconnecting). Down at 450 ms three samples in a row or 2 s two in a row; up after 60 s under 150 ms, doubling up to 10 min when it goes down again at once.
 - `/info` also has `"screen": [w, h]`, absent until one capture has been read.
 
 ## Removed by task 10 (never released)

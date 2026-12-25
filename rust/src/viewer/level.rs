@@ -1,6 +1,6 @@
 //! How much the video may send, for slow links, and the choosing of it by the lag.
 
-use std::{collections::VecDeque, time::Duration};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -26,7 +26,8 @@ impl Level {
     }
 }
 
-// The queue is a round trip minus the lowest one lately: what the video makes it wait.
+// The queue is a round trip minus the lowest one of the connection: what the video makes it
+// wait. That zero is never forgotten: a later one may be taken with the link full.
 // L3, hotspot, screen moving: with no ceiling the round trip was typically 550-676 ms
 // (worst 3.5-5.6 s), about 500 ms of queue; at 600 kb/s, 266-278 ms (worst 0.4-0.6 s).
 /// Between the two typical ones, and above a path that got 400 ms slower for good.
@@ -48,16 +49,14 @@ const TOO_SOON: Duration = Duration::from_secs(60);
 const HELD_UP: Duration = Duration::from_secs(600);
 /// The stream is being replaced.
 const SETTLE: Duration = Duration::from_secs(5);
-/// How far back the lowest round trip is looked for.
-const MEMORY: Duration = Duration::from_secs(300);
 /// Longer between samples than the slowest one: the video was off, so nothing is in a row.
 const GAP: Duration = Duration::from_secs(15);
 
 /// Chooses a level from round trips. The clock is passed in.
 pub struct Auto {
     level: Level,
-    /// The round trips of the last [`MEMORY`].
-    taken: VecDeque<(Instant, Duration)>,
+    /// The lowest round trip of the connection.
+    lowest: Option<Duration>,
     slow: u32,
     stuck: u32,
     calm_since: Option<Instant>,
@@ -71,7 +70,7 @@ impl Auto {
     pub fn at(level: Level) -> Auto {
         Auto {
             level,
-            taken: VecDeque::new(),
+            lowest: None,
             slow: 0,
             stuck: 0,
             calm_since: None,
@@ -88,8 +87,13 @@ impl Auto {
 
     /// A new connection may take another path: the level stays, what was measured goes.
     pub fn reconnected(&mut self) {
-        self.taken.clear();
+        self.lowest = None;
         self.restart_counts();
+    }
+
+    /// A round trip that only says what the path takes.
+    fn seen(&mut self, taken: Duration) {
+        self.lowest = Some(self.lowest.map_or(taken, |lowest| lowest.min(taken)));
     }
 
     fn restart_counts(&mut self) {
@@ -102,18 +106,14 @@ impl Auto {
         if self.last.replace(now).is_some_and(|at| now - at > GAP) {
             self.restart_counts();
         }
-        self.taken.extend(taken.map(|taken| (now, taken)));
-        while self.taken.front().is_some_and(|(at, _)| now - *at > MEMORY) {
-            self.taken.pop_front();
+        if let Some(taken) = taken {
+            self.seen(taken);
         }
         if self.changed.is_some_and(|at| now - at < SETTLE) {
             return None;
         }
         let queue = match taken {
-            Some(taken) => {
-                let lowest = self.taken.iter().map(|(_, taken)| *taken).min();
-                taken - lowest.unwrap_or(taken)
-            }
+            Some(taken) => taken - self.lowest.unwrap_or(taken),
             None => LOST,
         };
         self.slow = if queue >= SLOW { self.slow + 1 } else { 0 };
@@ -178,7 +178,11 @@ impl Chooser {
             return;
         }
         self.auto = level.is_none();
-        self.by_lag = Auto::at(level.unwrap_or(self.level()));
+        // The counts start over; what the path takes is still true.
+        self.by_lag = Auto {
+            lowest: self.by_lag.lowest,
+            ..Auto::at(level.unwrap_or(self.level()))
+        };
         self.lag = None;
     }
 
@@ -193,14 +197,22 @@ impl Chooser {
         now: Instant,
         taken: Option<Duration>,
     ) -> Option<(Level, Level, Duration)> {
-        // Asked before a person chose.
+        // A person chose: it is only remembered, for when automatic is chosen again.
         if !self.auto {
+            if let Some(taken) = taken {
+                self.seen(taken);
+            }
             return None;
         }
         self.lag = taken.map(|taken| (now, taken));
         let from = self.level();
         let (to, queue) = self.by_lag.sample(now, taken)?;
         Some((from, to, queue))
+    }
+
+    /// A round trip over a connection without video, or one taken while it was off.
+    pub fn seen(&mut self, taken: Duration) {
+        self.by_lag.seen(taken);
     }
 
     /// The last round trip, while it is recent.
@@ -367,6 +379,41 @@ mod tests {
         assert_eq!(chooser.lag(now + Duration::from_secs(11)), None);
         chooser.sample(now, None);
         assert_eq!(chooser.lag(now), None);
+    }
+
+    #[test]
+    fn choosing_automatic_on_a_link_already_full_goes_down() {
+        let mut chooser = Chooser::default();
+        let mut now = Instant::now();
+        let mut feed = |chooser: &mut Chooser, trip| {
+            now += STEP;
+            chooser.sample(now, ms(trip));
+        };
+        feed(&mut chooser, 80);
+        chooser.choose(Some(Level::Normal));
+        (0..30).for_each(|_| feed(&mut chooser, 600));
+        chooser.choose(None);
+        (0..3).for_each(|_| feed(&mut chooser, 600));
+        assert_eq!(chooser.level(), Level::Light);
+
+        // Never quiet while the video was open: the other connection says what the path takes.
+        let mut chooser = Chooser::default();
+        chooser.choose(Some(Level::Normal));
+        chooser.seen(Duration::from_millis(90));
+        chooser.choose(None);
+        (0..3).for_each(|_| feed(&mut chooser, 600));
+        assert_eq!(chooser.level(), Level::Light);
+    }
+
+    #[test]
+    fn minutes_moving_in_light_do_not_raise_the_zero() {
+        let mut link = Link::quiet();
+        link.run(1800, |level| match level {
+            Level::Normal => ms(600),
+            Level::Light => ms(270),
+        });
+        assert_eq!(link.auto.level(), Level::Light, "{:?}", link.changes);
+        assert_eq!(link.changes.len(), 1, "{:?}", link.changes);
     }
 
     #[test]

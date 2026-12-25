@@ -349,6 +349,12 @@ impl Hub {
         self.kept.chooser().choose(None);
     }
 
+    /// The round trip of a connection that carries no video.
+    pub(crate) fn idle_trip(&self, taken: Duration) {
+        self.kept.stats.latency(taken, now_ms());
+        self.kept.chooser().seen(taken);
+    }
+
     fn sampled(&self, taken: Option<Duration>) {
         let changed = self.kept.chooser().sample(Instant::now(), taken);
         if let Some((from, to, queue)) = changed {
@@ -881,11 +887,11 @@ async fn ping(
 }
 
 /// One ping of the iPhone, whose round trip goes to the statistics.
-async fn alive(device: &mut Device, stats: &Stats, misses: &mut u32) -> anyhow::Result<()> {
+async fn alive(device: &mut Device, hub: &Hub, misses: &mut u32) -> anyhow::Result<()> {
     let ask = async {
         Box::pin(device.language()).await?;
         if let Some(latency) = device.latency() {
-            stats.latency(latency, now_ms());
+            hub.idle_trip(latency);
         }
         Ok(())
     };
@@ -916,7 +922,7 @@ async fn viewing(
                     // Somebody who starts watching does not wait for a slow answer.
                     tokio::select! {
                         () = hub.subscribed() => {}
-                        pinged = alive(device, hub.kept.stats(), &mut misses) => pinged?,
+                        pinged = alive(device, hub, &mut misses) => pinged?,
                     }
                     beat.as_mut().reset(Instant::now() + PING_EVERY);
                 }
@@ -1742,5 +1748,47 @@ mod tunnel_tests {
         })
         .await;
         assert_eq!(taken.annexb.last(), Some(&2), "a picture from before");
+    }
+
+    #[tokio::test]
+    async fn automatic_lowers_a_link_that_was_full_when_it_was_chosen() {
+        let mut rig = rig().await;
+        let _page = rig.hub.subscribe(true);
+        rig.hub.set_level(Level::Normal);
+        // What the connection without video took.
+        rig.hub.idle_trip(Duration::from_millis(80));
+        rig.hub.set_auto();
+        let Rig {
+            peer,
+            port,
+            hub,
+            probe,
+            stream,
+        } = &mut rig;
+        let held = Cell::new(false);
+        let gate = Gate::new(());
+        let opened = Opened {
+            level: Level::Normal,
+            h264: true,
+        };
+        let restart = async || bail!("no restart");
+        let pump = video(stream, restart, opened, Some(probe), hub, &held, &gate);
+        // Silence would restart the stream, so pictures keep coming.
+        let pictures = async {
+            let mut sequence = 0;
+            for n in 0..=u32::MAX {
+                for packet in fake::picture(&mut sequence, n == 0, 0) {
+                    peer.datagram(*port, packet);
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let ended = tokio::select! {
+            ended = pump => ended,
+            () = pictures => unreachable!("pictures never end"),
+            () = sleep(Duration::from_secs(20)) => panic!("still {:?}", hub.level()),
+        };
+        assert!(matches!(ended, Ok(Over::Level(_))));
+        assert_eq!(hub.level(), Level::Light);
     }
 }
