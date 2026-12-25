@@ -23,11 +23,19 @@ pub(crate) struct Seen {
     #[serde(default)]
     id: String,
     pub(crate) stage: String,
+    #[serde(default)]
+    link_down: bool,
     pub(crate) busy: Option<String>,
     pub(crate) locked: Option<bool>,
     pub(crate) model: Option<String>,
     viewer_port: Option<u16>,
     viewer_token: Option<String>,
+}
+
+impl Seen {
+    pub(crate) fn connected(&self) -> bool {
+        self.stage == "streaming" && !self.link_down
+    }
 }
 
 #[derive(Deserialize)]
@@ -169,5 +177,20 @@ impl Viewer {
 
     pub async fn clipboard(&self, text: &str) -> anyhow::Result<()> {
         self.post("/clipboard", json!({ "text": text })).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_whose_link_dropped_is_not_connected() {
+        let seen = |link_down: &str| {
+            let text = format!(r#"{{"stage":"streaming"{link_down}}}"#);
+            serde_json::from_str::<Seen>(&text).unwrap().connected()
+        };
+        assert!(seen(""));
+        assert!(!seen(r#","link_down":true"#));
     }
 }

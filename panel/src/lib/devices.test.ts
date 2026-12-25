@@ -69,6 +69,7 @@ test('one iPhone has no list', () => {
 test('every stage has one of four connection words', () => {
   const state = (stage: string, st?: string) => connectionState({ stage, state: st });
   equal(state('streaming'), 'connected');
+  equal(connectionState({ stage: 'streaming', link_down: true }), 'connecting');
   for (const s of ['connecting', 'reconnecting', 'starting', 'mounting', 'starting_viewer']) equal(state(s), 'connecting', s);
   equal(state('devmode', 'waiting'), 'connecting');
   equal(state('devmode', 'checking'), 'connecting');

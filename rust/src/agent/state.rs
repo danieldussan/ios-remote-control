@@ -135,6 +135,9 @@ pub struct Card {
     pub snapshot: Snapshot,
     /// Pictures are flowing.
     pub video: bool,
+    /// Streaming, but the link dropped and is being opened again under the same viewer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub link_down: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub busy: Option<&'static str>,
     #[serde(flatten)]
@@ -221,6 +224,7 @@ impl DeviceState {
     pub fn publish(&self, snapshot: Snapshot) {
         self.change(|card| {
             card.snapshot = snapshot;
+            card.link_down = false;
             true
         });
     }
@@ -231,6 +235,10 @@ impl DeviceState {
 
     pub fn set_video(&self, video: bool) {
         self.change(|card| std::mem::replace(&mut card.video, video) != video);
+    }
+
+    pub fn set_link_down(&self, down: bool) {
+        self.change(|card| std::mem::replace(&mut card.link_down, down) != down);
     }
 
     pub fn set_busy(&self, busy: Option<&'static str>) {
@@ -489,6 +497,7 @@ impl Shared {
                 name,
                 snapshot: Snapshot::stage("starting"),
                 video: false,
+                link_down: false,
                 busy: None,
                 vitals: Vitals::default(),
                 auto_unlock: false,
@@ -660,6 +669,31 @@ mod tests {
         snapshots.borrow_and_update();
         shared.set_account(inactive("https://example.test"));
         assert!(!snapshots.has_changed().unwrap(), "same status, no message");
+    }
+}
+
+#[cfg(test)]
+mod link {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn a_dropped_link_shows_until_it_is_back_or_the_stage_changes() {
+        let shared = Arc::new(Shared::new());
+        let device = shared.add("a1b2c3d4", None);
+        let down =
+            || serde_json::to_value(shared.snapshot()).unwrap()["devices"][0]["link_down"].clone();
+        device.publish(Snapshot::stage("streaming"));
+        assert!(down().is_null());
+        device.set_link_down(true);
+        assert_eq!(down(), true);
+        assert_eq!(shared.snapshot().devices[0].snapshot.stage, "streaming");
+        device.set_link_down(false);
+        assert!(down().is_null());
+        device.set_link_down(true);
+        device.publish(Snapshot::stage("reconnecting"));
+        assert!(down().is_null());
     }
 }
 

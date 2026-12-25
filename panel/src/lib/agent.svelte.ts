@@ -31,6 +31,8 @@ export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
   /** Absent in an older agent. */
   complete_prompts?: boolean;
   unlock_failed?: boolean;
+  /** Streaming, but the link is being opened again. */
+  link_down?: boolean;
   /** Absent in an older agent: there is no switch then. */
   data_saver?: boolean;
   model?: string;

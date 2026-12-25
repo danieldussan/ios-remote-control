@@ -147,7 +147,7 @@ impl Phones {
             .map(|entry| {
                 let seen = status.as_ref().and_then(|s| s.of(&entry.id, alone));
                 Listed {
-                    connected: seen.map(|s| s.stage == "streaming"),
+                    connected: seen.map(viewer_client::Seen::connected),
                     busy: seen.and_then(|s| s.busy.clone()),
                     locked: seen.and_then(|s| s.locked),
                     kind: seen

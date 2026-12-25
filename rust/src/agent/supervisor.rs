@@ -381,6 +381,7 @@ impl<B: Backend> Supervisor<B> {
                             self.state.record(Kind::Connected { link });
                             self.state.kept.stats().connected(link, now_ms());
                         }
+                        self.state.set_link_down(false);
                         connected
                     }
                 };
@@ -400,6 +401,7 @@ impl<B: Backend> Supervisor<B> {
                     Err(error) if session::reconnect_here(since.elapsed()) => {
                         self.state.log(&format!("{error:#}"));
                         disconnected();
+                        self.state.set_link_down(true);
                     }
                     Err(error) => return Err(error),
                 }
