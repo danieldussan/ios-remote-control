@@ -30,7 +30,8 @@ About keyboards (earlier): "el Iphone A esta en ingles [...] el otro que esta en
 10. The UI makes no request outside the agent and the viewer: fonts and icons are built in. No native browser widgets.
 
 ### Privacy
-11. Pictures for the tiles and the activity log stay on this computer, behind the same access key as the live picture. Both are erased when the iPhone is removed, the account closes or the app quits.
+11. Pictures for the tiles and the activity log stay on this computer, behind the same access key as the live picture. Both are erased when the iPhone is removed or the account closes. Pictures are memory only. The log is too, unless the owner turns on "Guardar el registro en este equipo" (Ajustes, off by default, only on the computer): then it survives quitting, in a private file per iPhone, and turning it off deletes the files.
+    Owner: "sobre lo del registro de actividad, depronto no es necesarios pero si abra cosas importantes que si se quieran guardar asi que debemos tener una opcion de momeria o algo similar para el que lo necesite".
 12. The activity log says what happened, never what was typed, copied or shown, nor where it was tapped. For secrets: the name and the outcome only.
 
 ### Automatic unlock (criterion 12 of `../multi-device/spec.md`)

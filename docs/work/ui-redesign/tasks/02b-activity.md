@@ -20,7 +20,10 @@ Equal but for `at` and `count` within 5 minutes: one entry, `count` grows, `at` 
 `last_activity` in the status = `at` of the newest entry of `used`, `text`, `app_opened`, `apps_moved`, `secret` or `unlocked`.
 
 ## Privacy, by construction
-`Entry` is an enum with those fields and no free text: a caller cannot pass typed text, clipboard, coordinates, keys or an error message. Memory only. Erased on removal, account close and exit. `Shared::log` stays as it is.
+`Entry` is an enum with those fields and no free text: a caller cannot pass typed text, clipboard, coordinates, keys or an error message. Memory by default; erased on removal and account close, and on exit when not kept.
+
+## Keeping it (opt-in)
+`GET /api/settings` → `{ "keep_activity": bool }`; `PUT /api/settings` with the same body, loopback callers of the computer only (as setting the PIN). Stored in `agent.json`, default `false`. When on, each iPhone's entries are written to `activity/<id>.json` beside `agent.json` with `config::write_private`, at most every 5 s and on exit, the same 200-entry cap; read at start. Turning it off, removing the iPhone or closing the account deletes the files. A file that does not parse is deleted. Tests: round trip; off by default writes nothing; each deletion. `Shared::log` stays as it is.
 
 ## Steps
 1. New `rust/src/activity.rs`: `Kind`, `Entry`, `Activity` (a `Mutex<VecDeque>`, 200), `add(kind, now)` with the merging, `list()`, `clear()`. Pure and tested with a given clock.
@@ -44,4 +47,4 @@ Merging and its 5 minute limit; the 200 cap; a pasted text, a key and a secret's
 cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 Done: gate passes. Commit: `feat(agent): keep an activity log per iPhone`.
-Out of scope: storing it on disk, search, export.
+Out of scope: search, export.

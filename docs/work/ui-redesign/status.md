@@ -1,6 +1,6 @@
 # Status: ui-redesign
 
-- [ ] Owner: decisions 1 to 5 of `plan.md`
+- [x] Owner: approved decisions 1 to 5 of `plan.md` as recommended; activity log optionally kept on disk (spec 11)
 - [ ] 00 foundation
 - [ ] A 01 spike (owner present), result in `spike.md`
 - [ ] A 02a vitals, thumbnails, tile actions

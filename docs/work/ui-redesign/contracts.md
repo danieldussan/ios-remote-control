@@ -31,6 +31,8 @@ Same auth and origin rules. `open` = account active, `local` = only from this co
 
 Error codes: `unknown_device` 404, `not_connected` 503, `ai_busy` 423, `person_control` 409, `bad_pin` 400 (4 or 6 digits), `key_store` 500. For unlock also: `locked` 409 (option off), `unlock_failed` 409 (typed once, did not open), `no_keypad` 502 (nothing was typed), `lock_unknown` 503.
 
+`GET /api/settings` → `{ "keep_activity": false }`; `PUT /api/settings` with that body, only from the computer that runs the app (403 otherwise). Keeps the activity log on disk.
+
 ## 3. Activity `Entry`
 ```json
 { "at": 1766600000000, "kind": "used", "by": "ai", "count": 12 }

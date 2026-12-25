@@ -38,3 +38,6 @@ cd panel && bun test && bun run check && bun run build
 Then by hand against criterion 9 of the spec: rename, change connection, pair, remove (focus stays inside), copy each assistant's command, remote on/off, QR, save/replace/delete a secret, approve/deny, bypass on/off, sign out.
 Done: gate passes and that list is in the report, item by item. Commit: `feat(panel): new secrets and settings screens`.
 Out of scope: adding an iPhone (03c), agent routes.
+
+## Added by the owner
+In Ajustes, only on the computer: a styled switch "Guardar el registro en este equipo" (es, en, pt), off by default, with one line saying what is kept (what happened, never what was typed). `GET`/`PUT /api/settings` `{ "keep_activity": bool }`.
