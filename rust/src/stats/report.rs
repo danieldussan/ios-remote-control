@@ -74,19 +74,26 @@ impl Stats {
         let latency_ms = self.latency_ms(now);
         let inner = self.lock();
         let per_point = (minutes / SAMPLE_SECS) as usize;
-        let newest: Vec<&Sample> = inner.samples.iter().rev().collect();
-        let mut points: Vec<Option<Sample>> = (0..POINTS as usize)
-            .map(|point| {
-                let group = newest.chunks(per_point).nth(point)?;
-                Some(group.iter().fold(Sample::default(), |sum, s| Sample {
-                    video: sum.video + s.video,
-                    captures: sum.captures + s.captures,
-                    rest: sum.rest + s.rest,
-                    down: sum.down || s.down,
-                }))
-            })
-            .collect();
-        points.reverse();
+        let mut points: Vec<Option<Sample>> = vec![None; POINTS as usize];
+        let step_ms = SAMPLE_SECS * 1000;
+        // Steps back from now. Counted between neighbours, so that a timer that runs a
+        // little late leaves no holes.
+        let (mut back, mut newer) = (0, None);
+        for &(at, sample) in inner.samples.iter().rev() {
+            back += match newer.replace(at) {
+                None => now.saturating_sub(at) / step_ms,
+                Some(newer) => ((newer.saturating_sub(at) + step_ms / 2) / step_ms).max(1),
+            };
+            let point = back as usize / per_point;
+            let Some(slot) = points.iter_mut().rev().nth(point) else {
+                break;
+            };
+            let sum = slot.get_or_insert_default();
+            sum.video += sample.video;
+            sum.captures += sample.captures;
+            sum.rest += sample.rest;
+            sum.down |= sample.down;
+        }
         Report {
             now,
             minutes,

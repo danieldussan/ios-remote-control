@@ -82,7 +82,8 @@ pub struct Sample {
 /// Times are Unix milliseconds.
 #[derive(Default)]
 struct Inner {
-    samples: VecDeque<Sample>,
+    /// When each one was taken: none are while the computer sleeps.
+    samples: VecDeque<(u64, Sample)>,
     sampled: [u64; 3],
     route: Option<Link>,
     connected_at: Option<u64>,
@@ -145,12 +146,13 @@ impl Stats {
         if inner.samples.len() == SAMPLES {
             inner.samples.pop_front();
         }
-        inner.samples.push_back(Sample {
+        let sample = Sample {
             video,
             captures,
             rest,
             down,
-        });
+        };
+        inner.samples.push_back((now, sample));
     }
 
     pub fn connected(&self, link: Link, now: u64) {

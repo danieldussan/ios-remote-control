@@ -77,7 +77,7 @@ async fn a_cancelled_capture_leaves_capturing_off() {
 #[test]
 fn a_gap_in_the_connection_marks_the_step_down() {
     let stats = Stats::default();
-    let down = || stats.lock().samples.back().unwrap().down;
+    let down = || stats.lock().samples.back().unwrap().1.down;
     stats.sample(T);
     assert!(down(), "not connected yet");
     stats.connected(Link::Usb, T);
@@ -102,7 +102,7 @@ fn a_sample_takes_what_arrived_since_the_last_one() {
     stats.sample(T);
     stats.sample(T + 5000);
     let inner = stats.lock();
-    let video: Vec<u64> = inner.samples.iter().map(|s| s.video).collect();
+    let video: Vec<u64> = inner.samples.iter().map(|s| s.1.video).collect();
     assert_eq!(video, [500, 0]);
     assert_eq!(inner.fps, 0);
     assert_eq!(inner.last_contact, Some(T));
@@ -117,7 +117,7 @@ fn the_ring_keeps_one_hour() {
     }
     let inner = stats.lock();
     assert_eq!(inner.samples.len(), 720);
-    assert_eq!(inner.samples.front().unwrap().video, 80);
+    assert_eq!(inner.samples.front().unwrap().1.video, 80);
 }
 
 #[test]
@@ -216,4 +216,34 @@ fn what_is_unknown_is_null_and_the_captures_are_their_median() {
         report["events"],
         serde_json::json!([{"at": T + 1, "kind": "capture_failed", "reason": "stalled"}])
     );
+}
+
+#[test]
+fn what_is_old_is_shown_where_it_happened_and_never_as_now() {
+    let stats = Stats::default();
+    let bytes = |minutes, now| {
+        let report = stats.report(minutes, now);
+        let points = report.points.iter();
+        points.map(|p| p.map(|p| p.video)).collect::<Vec<_>>()
+    };
+    let at = |step: u64| T + step * 5000;
+    for step in 0..60 {
+        stats.replayed(1);
+        stats.sample(at(step));
+    }
+    // The computer slept for an hour: the timer did not run.
+    let woke = at(59) + 3_600_000;
+    assert!(bytes(5, woke).iter().all(Option::is_none));
+    stats.replayed(7);
+    stats.sample(woke);
+    let five = bytes(5, woke);
+    assert_eq!(five[59], Some(7));
+    assert!(five[..59].iter().all(Option::is_none));
+    // An hour ago is off the chart of the hour, which ends with what is measured now.
+    let hour = bytes(60, woke);
+    assert_eq!(hour.iter().flatten().sum::<u64>(), 7);
+    // Half an hour after that, it sits in the middle of the chart.
+    let later = bytes(60, woke + 1_800_000);
+    assert_eq!(later[29], Some(7));
+    assert_eq!(later.iter().flatten().count(), 1);
 }
