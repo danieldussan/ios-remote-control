@@ -11,6 +11,8 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
+use std::time::Duration;
+
 use anyhow::Context;
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle};
 use uuid::Uuid;
@@ -47,10 +49,18 @@ pub fn random_token() -> String {
 }
 
 impl Front {
-    /// Listens on `wanted`, or on a free port if it is taken: remote access only
-    /// publishes the former.
+    /// Listens on `wanted`, or on a free port if it stays taken. Remote access only
+    /// publishes the former, so it is waited for: an app just closed may still hold it.
     pub async fn bind(wanted: u16) -> anyhow::Result<Front> {
-        let listener = match TcpListener::bind(("127.0.0.1", wanted)).await {
+        let mut bound = TcpListener::bind(("127.0.0.1", wanted)).await;
+        for _ in 0..20 {
+            if bound.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            bound = TcpListener::bind(("127.0.0.1", wanted)).await;
+        }
+        let listener = match bound {
             Ok(listener) => listener,
             Err(_) => TcpListener::bind(("127.0.0.1", 0))
                 .await
@@ -181,6 +191,19 @@ mod tests {
     async fn get(port: u16, path: &str, cookie: &str) -> u16 {
         let headers = vec![("Cookie", cookie.to_owned())];
         call(port, "GET", path.into(), headers, "").await.0
+    }
+
+    #[tokio::test]
+    async fn a_port_that_is_about_to_be_free_is_waited_for() {
+        let holder = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let wanted = holder.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            drop(holder);
+        });
+        assert_eq!(Front::bind(wanted).await.unwrap().port, wanted);
     }
 
     #[tokio::test]
