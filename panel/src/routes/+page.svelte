@@ -21,6 +21,7 @@
   import Secrets from '$lib/views/Secrets.svelte';
   import Settings from '$lib/views/Settings.svelte';
   import Soon from '$lib/views/Soon.svelte';
+  import Stats from '$lib/views/Stats.svelte';
   import { onMount } from 'svelte';
 
   const lang: Lang = detectLang();
@@ -75,6 +76,8 @@
       <Soon {lang} view={shown} />
     {:else if shown === 'secretos'}
       <Secrets {lang} {devices} />
+    {:else if shown === 'estadisticas'}
+      <Stats {lang} {devices} />
     {:else}
       <Settings {lang} {devices} />
     {/if}

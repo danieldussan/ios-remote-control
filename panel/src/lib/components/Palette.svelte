@@ -16,7 +16,7 @@
   let query = $state('');
   let active = $state(0);
 
-  const sections: Record<ViewName, Key> = { flota: 'nav_flota', control: 'nav_control', secretos: 'secrets', automatizar: 'nav_automatizar', asistente: 'nav_asistente', ajustes: 'nav_ajustes' };
+  const sections: Record<ViewName, Key> = { flota: 'nav_flota', control: 'nav_control', secretos: 'secrets', estadisticas: 'nav_estadisticas', automatizar: 'nav_automatizar', asistente: 'nav_asistente', ajustes: 'nav_ajustes' };
 
   function openDevice(id: string) {
     chosen.select(id);
