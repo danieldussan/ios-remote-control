@@ -159,3 +159,50 @@ fn captures_keep_the_last_good_ones_the_totals_and_why_they_failed() {
     assert_eq!(inner.inputs_lost, 61);
     assert_eq!(inner.events.len(), 50);
 }
+
+#[test]
+fn thirty_and_sixty_minutes_add_up_to_the_same_bytes_as_the_samples() {
+    let stats = Stats::default();
+    for step in 0..100 {
+        stats.replayed(step);
+        stats.sample(T);
+    }
+    for (minutes, measured) in [(30, 17), (60, 9)] {
+        let report = stats.report(minutes, T);
+        assert_eq!((report.points.len(), report.step), (60, minutes));
+        assert_eq!(report.points.iter().flatten().count(), measured);
+        assert!(report.points[0].is_none(), "not measuring yet");
+        let video: u64 = report.points.iter().flatten().map(|p| p.video).sum();
+        assert_eq!(video, (0..100).sum::<usize>() as u64);
+    }
+    // Five minutes are the last 60 samples.
+    let report = stats.report(5, T);
+    let video: u64 = report.points.iter().flatten().map(|p| p.video).sum();
+    assert_eq!(video, (40..100).sum::<usize>() as u64);
+}
+
+#[test]
+fn what_is_unknown_is_null_and_the_captures_are_their_median() {
+    let stats = Stats::default();
+    let empty = serde_json::to_value(stats.report(5, T)).unwrap();
+    assert_eq!(
+        empty["link"],
+        serde_json::json!({"route": null, "path": null, "latency_ms": null,
+            "connected_at": null, "last_contact": null})
+    );
+    assert_eq!(empty["captures"]["typical_ms"], serde_json::Value::Null);
+    assert_eq!(empty["video"]["state"], "off");
+    for (ms, bytes) in [(900, 30), (100, 10), (500, 20)] {
+        stats.capture(Duration::from_millis(ms), Ok(bytes), T);
+    }
+    stats.capture(Duration::from_secs(30), Err(Reason::Stalled), T + 1);
+    let report = serde_json::to_value(stats.report(5, T + 1)).unwrap();
+    assert_eq!(
+        report["captures"],
+        serde_json::json!({"typical_ms": 500, "typical_bytes": 20, "failed": 1, "total": 4})
+    );
+    assert_eq!(
+        report["events"],
+        serde_json::json!([{"at": T + 1, "kind": "capture_failed", "reason": "stalled"}])
+    );
+}

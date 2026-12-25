@@ -13,6 +13,7 @@ use std::{
 
 use ios_viewer::{
     account::{Account, Settings, State, Status},
+    activity::Link,
     agent::{
         self,
         api::{self, Api},
@@ -101,7 +102,7 @@ async fn owned_app(owner: bool) -> App {
     std::fs::create_dir_all(&dir).unwrap();
     // Ports nothing else uses, so that `remote/disable` finds nothing of ours.
     let config_path = dir.join("agent.json");
-    let config = r#"{"viewer_port":1,"devices":[{"id":"a1b2c3d4","udid":"0000-A"}]}"#;
+    let config = r#"{"viewer_port":1,"devices":[{"id":"a1b2c3d4","udid":"0000-A","host":"private-host.invalid"}]}"#;
     std::fs::write(&config_path, config).unwrap();
     let account = Account::new(Settings {
         issuer: "http://127.0.0.1:9".into(),
@@ -209,7 +210,7 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 16] = [
+const GATED: [(&str, &str); 17] = [
     ("POST", "/api/secret/type"),
     ("POST", "/api/devices/a1b2c3d4/activate"),
     ("POST", "/api/devices/a1b2c3d4/restart"),
@@ -226,6 +227,7 @@ const GATED: [(&str, &str); 16] = [
     ("POST", "/api/devices/a1b2c3d4/activity"),
     ("POST", "/api/devices/a1b2c3d4/unlock"),
     ("PUT", "/api/devices/a1b2c3d4/unlock"),
+    ("GET", "/api/devices/a1b2c3d4/stats?minutes=5"),
 ];
 
 #[tokio::test]
@@ -248,6 +250,7 @@ async fn control_routes_are_closed_without_an_active_account() {
     }
     // Without the access key the answer is about the key.
     assert_eq!(app.call(GATED[1].0, GATED[1].1, &[], false).await.0, 401);
+    assert_eq!(app.call(GATED[16].0, GATED[16].1, &[], false).await.0, 401);
 
     app.set(State::Active { grace_until: None });
     for (method, path) in [GATED[1], GATED[2], GATED[5], GATED[6]] {
@@ -1620,4 +1623,53 @@ async fn an_iphone_of_unknown_model_is_not_connected_rather_than_unsupported() {
     let on = json!({"enabled": true}).to_string();
     let (status, text) = app.send("PUT", PROMPTS, &[], true, on).await;
     assert!(status == 503 && text.contains("not_connected"), "{text}");
+}
+
+#[tokio::test]
+async fn the_statistics_have_sixty_points_for_each_period() {
+    let app = app().await;
+    active(&app);
+    for (path, step) in [
+        ("/api/devices/a1b2c3d4/stats?minutes=5", 5),
+        ("/api/devices/a1b2c3d4/stats?minutes=30", 30),
+        ("/api/devices/a1b2c3d4/stats?minutes=60", 60),
+    ] {
+        let (status, body) = app.call("GET", path, &[], true).await;
+        assert_eq!((status, &body["step"]), (200, &json!(step)), "{path}");
+        assert_eq!(body["points"].as_array().unwrap().len(), 60);
+        assert_eq!(body["video"]["state"], "off");
+    }
+    for path in [
+        "/api/devices/a1b2c3d4/stats",
+        "/api/devices/a1b2c3d4/stats?minutes=6",
+        "/api/devices/a1b2c3d4/stats?minutes=abc",
+    ] {
+        let (status, body) = app.call("GET", path, &[], true).await;
+        assert_eq!((status, &body["code"]), (400, &json!("bad_minutes")));
+    }
+    let other = "/api/devices/00000000/stats?minutes=5";
+    let (status, body) = app.call("GET", other, &[], true).await;
+    assert_eq!((status, &body["code"]), (404, &json!("unknown_device")));
+}
+
+#[tokio::test]
+async fn the_statistics_carry_no_name_address_or_secret() {
+    let app = app().await;
+    active(&app);
+    assert_eq!(save(&app, "PIN", "739182").await.0, 200);
+    app.device.set_name(Some("Private Name".into()));
+    app.device.publish(Snapshot {
+        viewer_token: Some("private-token".into()),
+        detail: Some("private-host.invalid:49152 no responde".into()),
+        ..Snapshot::stage("streaming")
+    });
+    // Over the network, so the Tailscale path of the host is looked up too.
+    app.device.kept.stats().connected(Link::Network, 1);
+    let path = "/api/devices/a1b2c3d4/stats?minutes=5";
+    let (status, text) = app.send("GET", path, &[], true, String::new()).await;
+    assert_eq!(status, 200);
+    assert!(text.contains(r#""route":"network""#), "{text}");
+    for private in ["private", "Private", "0000-A", "739182"] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
 }

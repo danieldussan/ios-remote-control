@@ -18,6 +18,7 @@ pub(crate) use secret_api::VAULT_TIMEOUT;
 mod prompt;
 mod prompt_api;
 pub mod state;
+mod stats_api;
 pub mod supervisor;
 pub mod thumbs;
 mod tile_api;

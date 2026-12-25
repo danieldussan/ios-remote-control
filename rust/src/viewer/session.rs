@@ -120,6 +120,10 @@ impl Kept {
         &self.activity
     }
 
+    pub fn light(&self) -> bool {
+        self.light.load(Ordering::Relaxed)
+    }
+
     pub fn stats(&self) -> &Arc<Stats> {
         &self.stats
     }
@@ -259,7 +263,7 @@ impl Hub {
     }
 
     pub fn light(&self) -> bool {
-        self.kept.light.load(Ordering::Relaxed)
+        self.kept.light()
     }
 
     /// True if this changed the mode, so the stream has to be opened again.

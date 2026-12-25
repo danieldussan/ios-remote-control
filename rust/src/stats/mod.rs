@@ -2,6 +2,7 @@
 //! nothing here has room for a name, an address or an error text.
 
 pub mod meter;
+pub mod report;
 #[cfg(test)]
 mod tests;
 
@@ -57,14 +58,13 @@ pub struct Event {
 }
 
 /// Bytes of one step of `SAMPLE_SECS`.
-#[derive(Debug, Clone, Copy, Default)]
-#[allow(dead_code, reason = "read by the statistics route")]
-struct Sample {
-    video: u64,
-    captures: u64,
-    rest: u64,
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct Sample {
+    pub video: u64,
+    pub captures: u64,
+    pub rest: u64,
     /// Not connected at some moment of it.
-    down: bool,
+    pub down: bool,
 }
 
 /// Times are Unix milliseconds.

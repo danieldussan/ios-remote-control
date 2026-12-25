@@ -7,6 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{process::Command, time::timeout};
 
+use crate::stats::report::Path;
+
 pub const PANEL_HTTPS: u16 = 8444;
 pub const VIEWER_HTTPS: u16 = 8443;
 pub const OPERATOR_HINT: &str = "sudo tailscale set --operator=$USER";
@@ -21,12 +23,15 @@ pub struct Me {
 }
 
 async fn tailscale(args: &[&str], limit: Duration) -> Result<String, String> {
-    let run = Command::new("tailscale")
+    let mut command = Command::new("tailscale");
+    command
         .args(args)
         .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = timeout(limit, run)
+        .kill_on_drop(true);
+    // CREATE_NO_WINDOW: it runs while the statistics are open.
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let output = timeout(limit, command.output())
         .await
         .map_err(|_| "tailscale no respondio")?
         .map_err(|_| "tailscale no esta instalado")?;
@@ -78,6 +83,47 @@ fn parse_ios_peers(status: &Value) -> Vec<Value> {
         })
         .map(|p| json!({"name": p["HostName"], "ip": p["TailscaleIPs"][0], "online": p["Online"]}))
         .collect()
+}
+
+/// How `host` (an address or a name of the tailnet) is reached; `None` if it is
+/// not a peer in use.
+fn parse_path(status: &Value, host: &str) -> Option<Path> {
+    let host = host.trim_end_matches('.');
+    let named = |name: &str| name.eq_ignore_ascii_case(host);
+    let peer = status["Peer"].as_object()?.values().find(|peer| {
+        let ips = peer["TailscaleIPs"].as_array();
+        let dns = peer["DNSName"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_end_matches('.');
+        ips.into_iter().flatten().any(|ip| ip == host)
+            || named(dns)
+            || named(dns.split('.').next().unwrap_or_default())
+            || peer["HostName"].as_str().is_some_and(named)
+    })?;
+    let filled = |key: &str| peer[key].as_str().filter(|text| !text.is_empty());
+    // `Relay` is filled on a direct path too, so it is looked at last.
+    let relayed = |relay: Option<&str>| Path {
+        kind: "relay",
+        relay: relay.map(Into::into),
+    };
+    if filled("CurAddr").is_some() {
+        Some(Path {
+            kind: "direct",
+            relay: None,
+        })
+    } else if filled("PeerRelay").is_some() {
+        Some(relayed(None))
+    } else if peer["Active"] == json!(true) {
+        filled("Relay").map(|code| relayed(Some(code)))
+    } else {
+        None
+    }
+}
+
+/// `None` without Tailscale, and nothing is logged.
+pub async fn path_to(host: &str) -> Option<Path> {
+    parse_path(&status().await?, host)
 }
 
 pub async fn tailscale_self() -> Option<Me> {
@@ -226,6 +272,44 @@ mod tests {
         assert!(conflicts(&web(&[("h:8444", &local(8765))]), &wanted).is_empty());
         let raw = json!({"TCP": {"8443": {"TCPForward": "127.0.0.1:22"}}});
         assert_eq!(conflicts(&raw, &wanted).len(), 1);
+    }
+
+    #[test]
+    fn the_path_to_a_peer_is_direct_relayed_or_unknown() {
+        let peer = |cur: &str, peer_relay: &str, relay: &str, active: bool| {
+            json!({"Peer": {"a": {
+                "HostName": "Phone", "DNSName": "iphone.tail.ts.net.",
+                "TailscaleIPs": ["100.0.0.2"], "CurAddr": cur,
+                "PeerRelay": peer_relay, "Relay": relay, "Active": active,
+            }}})
+        };
+        let path =
+            |status: &Value, host: &str| serde_json::to_value(parse_path(status, host)).unwrap();
+        let direct = peer("192.168.1.2:41641", "", "mia", true);
+        for host in [
+            "100.0.0.2",
+            "iphone.tail.ts.net",
+            "iphone.tail.ts.net.",
+            "iPhone",
+            "phone",
+        ] {
+            assert_eq!(
+                path(&direct, host),
+                json!({"kind": "direct", "relay": null}),
+                "{host}"
+            );
+        }
+        assert_eq!(
+            path(&peer("", "", "mia", true), "phone"),
+            json!({"kind": "relay", "relay": "mia"})
+        );
+        assert_eq!(
+            path(&peer("", "100.0.0.9:7:vni:1", "mia", true), "phone"),
+            json!({"kind": "relay", "relay": null})
+        );
+        assert_eq!(path(&peer("", "", "mia", false), "phone"), Value::Null);
+        assert_eq!(path(&direct, "other"), Value::Null);
+        assert_eq!(path(&json!({}), "phone"), Value::Null);
     }
 
     #[test]

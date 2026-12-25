@@ -32,7 +32,7 @@ fn not_connected() -> Response {
 }
 
 /// The session of a registered iPhone; `None` while it has none.
-fn find(api: &Api, id: &str) -> Result<Option<Arc<DeviceState>>, Box<Response>> {
+pub(super) fn find(api: &Api, id: &str) -> Result<Option<Arc<DeviceState>>, Box<Response>> {
     if !api.registry.list().iter().any(|entry| entry.id == id) {
         let detail = "iPhone desconocido";
         let unknown = refused(StatusCode::NOT_FOUND, "unknown_device", detail);

@@ -14,11 +14,11 @@ use tokio::{
     time::{Duration, Instant, sleep, timeout},
 };
 
-use super::{gate, history};
+use super::{gate, history, remote};
 use crate::{
     account::{self, Status},
     device::{lockdown::DeviceInfo, model},
-    stats::SAMPLE_SECS,
+    stats::{SAMPLE_SECS, report::Path},
     turn::now_ms,
     viewer::{
         session::{self, Hub},
@@ -29,6 +29,8 @@ use crate::{
 const LOG_LINES: usize = 200;
 const READ_WITHIN: Duration = Duration::from_secs(10);
 const BUSY_EVERY: Duration = Duration::from_secs(2);
+/// How long the Tailscale path of an iPhone is believed.
+const PATH_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Device {
@@ -179,6 +181,8 @@ pub struct DeviceState {
     asker: Mutex<Option<mpsc::Sender<Ask>>>,
     /// The video of the viewer that is up.
     screen: Mutex<Option<Hub>>,
+    /// The last answer of Tailscale, and when.
+    path: Mutex<Option<(Instant, Option<Path>)>>,
     /// One unlock at a time.
     pub unlocking: tokio::sync::Mutex<()>,
     /// When `last_activity` last changed in the status.
@@ -269,6 +273,28 @@ impl DeviceState {
         locked(&self.screen)
             .as_ref()
             .map(|hub| hub.subscribe(false))
+    }
+
+    /// Pictures are flowing.
+    pub fn video(&self) -> bool {
+        locked(&self.card).video
+    }
+
+    /// Codec string of the open video.
+    pub fn codec(&self) -> Option<String> {
+        locked(&self.screen).as_ref()?.codec()
+    }
+
+    /// How the tailnet reaches `host`.
+    pub async fn path(&self, host: &str) -> Option<Path> {
+        if let Some((at, path)) = locked(&self.path).clone()
+            && at.elapsed() < PATH_FOR
+        {
+            return path;
+        }
+        let path = remote::path_to(host).await;
+        *locked(&self.path) = Some((Instant::now(), path.clone()));
+        path
     }
 
     pub fn model(&self) -> Option<String> {
@@ -467,6 +493,7 @@ impl Shared {
             typist: Mutex::default(),
             asker: Mutex::default(),
             screen: Mutex::default(),
+            path: Mutex::default(),
             unlocking: tokio::sync::Mutex::default(),
             published: Mutex::default(),
             activate: Notify::new(),
