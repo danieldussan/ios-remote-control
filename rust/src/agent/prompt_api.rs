@@ -85,7 +85,7 @@ async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<(), Refu
     let _one = device.unlocking.lock().await;
     let _synced = Synced(device);
     // No picture of the PIN is taken or kept.
-    let _private = api.thumbs.hold(&device.id());
+    let _private = device.kept.private().hold();
     let option = |entry: &Entry| entry.complete_prompts;
     let mut iphone = Iphone::new(api, device, caller, option);
     prompt::run(&mut iphone, &marker).await

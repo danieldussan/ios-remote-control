@@ -20,9 +20,7 @@ const BOUNDS: (u32, u32) = (360, 1280);
 struct Slot {
     picture: Option<(Bytes, Instant)>,
     asking: bool,
-    /// Callers that are typing something private right now.
-    held: u32,
-    /// Moves on with every hold and release: a capture that saw it move is dropped.
+    /// New with every slot: a capture asked before an erase is not kept.
     epoch: u64,
 }
 
@@ -49,18 +47,6 @@ impl Inner {
 #[derive(Default)]
 pub struct Thumbs(Mutex<Inner>);
 
-/// No picture is taken or kept while this lives.
-pub struct Hold {
-    thumbs: Arc<Thumbs>,
-    id: String,
-}
-
-impl Drop for Hold {
-    fn drop(&mut self) {
-        self.thumbs.hold_by(&self.id, false);
-    }
-}
-
 fn is_locked(device: &DeviceState) -> bool {
     device.kept.reported().vitals.locked == Some(true)
 }
@@ -84,14 +70,14 @@ impl Thumbs {
         if old
             && !device.kept.reported().data_saver
             && !slot.asking
-            && slot.held == 0
+            && !device.kept.private().held()
             && !is_locked(device)
             && let Some(asker) = device.asker()
         {
             let (reply, answer) = oneshot::channel();
             if asker.try_send(Ask::Thumb(reply)).is_ok() {
                 slot.asking = true;
-                let started = slot.epoch;
+                let started = (slot.epoch, device.kept.private().stamp());
                 tokio::spawn(self.clone().keep(device.clone(), answer, started));
             }
         }
@@ -102,7 +88,7 @@ impl Thumbs {
         self: Arc<Self>,
         device: Arc<DeviceState>,
         answer: oneshot::Receiver<Vec<u8>>,
-        started: u64,
+        started: (u64, u64),
     ) {
         let small = match answer.await {
             Ok(capture) => {
@@ -119,34 +105,10 @@ impl Thumbs {
         };
         slot.asking = false;
         if let Some(shot) = small
-            && slot.epoch == started
+            && (slot.epoch, device.kept.private().stamp()) == started
             && !is_locked(&device)
         {
             slot.picture = Some((shot.bytes.into(), Instant::now()));
-        }
-    }
-
-    fn hold_by(&self, id: &str, more: bool) {
-        let mut inner = self.lock();
-        inner.turns += 1;
-        let turns = inner.turns;
-        // Erased meanwhile: nothing left to protect.
-        if !more && !inner.slots.contains_key(id) {
-            return;
-        }
-        let slot = inner.slot(id);
-        slot.held = match more {
-            true => slot.held + 1,
-            false => slot.held.saturating_sub(1),
-        };
-        slot.epoch = turns;
-    }
-
-    pub fn hold(self: &Arc<Self>, id: &str) -> Hold {
-        self.hold_by(id, true);
-        Hold {
-            thumbs: self.clone(),
-            id: id.into(),
         }
     }
 
@@ -241,13 +203,13 @@ mod tests {
         assert!(thumbs.get(&device).is_none());
         assert!(asks.try_recv().is_err());
         device.set_vitals(Vitals::default());
-        let hold = thumbs.hold("a1b2c3d4");
+        let hold = device.kept.private().hold();
         thumbs.get(&device);
         assert!(asks.try_recv().is_err());
         drop(hold);
         // A capture that a secret crossed is dropped.
         thumbs.get(&device);
-        drop(thumbs.hold("a1b2c3d4"));
+        drop(device.kept.private().hold());
         answer(&mut asks).await;
         sleep(Duration::from_millis(300)).await;
         assert!(thumbs.get(&device).is_none());

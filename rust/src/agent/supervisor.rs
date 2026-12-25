@@ -413,7 +413,7 @@ impl<B: Backend> Supervisor<B> {
         let ended = tokio::select! {
             ended = until(session, interrupt, stop) => ended.unwrap_or(Ok(())),
             () = pictures => Err(anyhow!("unreachable")),
-            () = side::run(target, asks, self.state.kept.stats(), |vitals| self.state.set_vitals(vitals)) => Err(anyhow!("unreachable")),
+            () = side::run(target, asks, &self.state.kept, |vitals| self.state.set_vitals(vitals)) => Err(anyhow!("unreachable")),
         };
         viewer.close();
         self.state.set_typist(None);

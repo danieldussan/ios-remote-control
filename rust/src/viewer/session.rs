@@ -27,7 +27,7 @@ use crate::{
     secret::Secret,
     stats::Stats,
     turn::{Person, now_ms},
-    viewer::codec,
+    viewer::{codec, private::Private},
 };
 
 /// Pictures waiting for a slow page before its deltas are dropped.
@@ -109,6 +109,7 @@ pub struct Kept {
     reported: Arc<Mutex<Reported>>,
     activity: Arc<Activity>,
     stats: Arc<Stats>,
+    private: Private,
 }
 
 impl Kept {
@@ -134,6 +135,11 @@ impl Kept {
 
     pub fn stats(&self) -> &Arc<Stats> {
         &self.stats
+    }
+
+    /// Held while something private is typed.
+    pub fn private(&self) -> &Private {
+        &self.private
     }
 
     pub fn reported(&self) -> Reported {
@@ -734,7 +740,7 @@ async fn inputs(
     commands: &mut mpsc::Receiver<Request>,
     held: &mut Held,
     pressed: &Cell<bool>,
-    stats: &Stats,
+    kept: &Kept,
 ) -> anyhow::Result<()> {
     clear_secret(input, guard, held, INPUT_TIMEOUT).await?;
     if let Some((x, y)) = held.contact {
@@ -754,9 +760,11 @@ async fn inputs(
             let _ = done.send(());
             return Ok(());
         }
+        // Here too: whoever asked may hang up while it is being typed.
+        let _private = matches!(command, Command::Secret(_)).then(|| kept.private.hold());
         send(input, guard, held, &command)
             .await
-            .inspect_err(|_| stats.input_lost(now_ms()))?;
+            .inspect_err(|_| kept.stats.input_lost(now_ms()))?;
         pressed.set(held.any());
         let _ = done.send(());
     }
@@ -800,7 +808,7 @@ pub async fn live(
     let mut stream = None;
     let ended = tokio::select! {
         ended = viewing(device, &mut stream, hub, &pressed) => ended.map(|()| Ended::Restart),
-        ended = inputs(&mut input, guard, commands, held, &pressed, hub.kept.stats()) => ended.map(|()| Ended::Restart),
+        ended = inputs(&mut input, guard, commands, held, &pressed, &hub.kept) => ended.map(|()| Ended::Restart),
         _ = stop.wait_for(|stop| *stop) => Ok(Ended::Stopped),
     };
     // `inputs` may have been dropped halfway through a secret.

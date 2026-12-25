@@ -20,6 +20,7 @@ use crate::{
     },
     stats::{Reason, Stats},
     turn::now_ms,
+    viewer::session::Kept,
 };
 
 const ASK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -144,33 +145,37 @@ async fn connection(
     }
 }
 
-/// Takes one picture and hands it to `send`; `gone` resolves once nobody waits for it,
-/// and then it stops arriving.
+/// Takes one picture; `gone` resolves once nobody waits for it, and then it stops
+/// arriving. One that a hold of `kept.private` crosses is taken again afterwards.
 async fn capture(
     target: &Target,
     slot: &mut Option<Device>,
-    stats: &Stats,
+    kept: &Kept,
     png: bool,
     gone: impl Future<Output = ()>,
 ) -> Option<anyhow::Result<Vec<u8>>> {
-    let started = Instant::now();
-    let taken = async {
-        let mut device = connection(target, slot, stats).await?;
-        let meter = device.meter().clone();
-        let _capturing = meter.capture();
-        let work = async {
-            if png {
-                Box::pin(device.screenshot()).await
-            } else {
-                Box::pin(device.capture()).await
-            }
+    let stats = kept.stats();
+    let attempt = async || {
+        let started = Instant::now();
+        let taken = async {
+            let mut device = connection(target, slot, stats).await?;
+            let meter = device.meter().clone();
+            let _capturing = meter.capture();
+            let work = async {
+                if png {
+                    Box::pin(device.screenshot()).await
+                } else {
+                    Box::pin(device.capture()).await
+                }
+            };
+            let image = arriving(|| meter.received(), work).await?;
+            *slot = Some(device);
+            anyhow::Ok(image)
         };
-        let image = arriving(|| meter.received(), work).await?;
-        *slot = Some(device);
-        anyhow::Ok(image)
+        (taken.await, started)
     };
-    let taken = tokio::select! {
-        taken = taken => taken,
+    let (taken, started) = tokio::select! {
+        taken = kept.private().unseen(attempt) => taken,
         () = gone => return None,
     };
     if let Ok(image) = &taken {
@@ -186,12 +191,13 @@ async fn serve(
     slot: &mut Option<Device>,
     ask: Ask,
     fixed: &mut Fixed,
-    stats: &Stats,
+    kept: &Kept,
 ) -> anyhow::Result<()> {
+    let stats = kept.stats();
     match ask {
-        Ask::Screenshot(reply) => deliver(target, slot, stats, true, reply).await,
-        Ask::Still(reply) => deliver(target, slot, stats, false, reply).await,
-        Ask::Thumb(mut reply) => match capture(target, slot, stats, false, reply.closed()).await {
+        Ask::Screenshot(reply) => deliver(target, slot, kept, true, reply).await,
+        Ask::Still(reply) => deliver(target, slot, kept, false, reply).await,
+        Ask::Thumb(mut reply) => match capture(target, slot, kept, false, reply.closed()).await {
             Some(taken) => taken.map(|image| drop(reply.send(image))),
             None => Ok(()),
         },
@@ -214,11 +220,11 @@ async fn serve(
 async fn deliver(
     target: &Target,
     slot: &mut Option<Device>,
-    stats: &Stats,
+    kept: &Kept,
     png: bool,
     mut reply: oneshot::Sender<Picture>,
 ) -> anyhow::Result<()> {
-    let Some(taken) = capture(target, slot, stats, png, reply.closed()).await else {
+    let Some(taken) = capture(target, slot, kept, png, reply.closed()).await else {
         return Ok(());
     };
     let _ = reply.send(taken.as_ref().cloned().map_err(reason));
@@ -230,13 +236,13 @@ async fn deliver(
 pub async fn run(
     target: &Target,
     asks: &mut mpsc::Receiver<Ask>,
-    stats: &Stats,
+    kept: &Kept,
     report: impl Fn(Vitals),
 ) {
     let mut camera = None;
     let mut unused = Fixed::default();
     let picture = async |ask| {
-        if let Err(error) = serve(target, &mut camera, ask, &mut unused, stats).await {
+        if let Err(error) = serve(target, &mut camera, ask, &mut unused, kept).await {
             eprintln!("request failed: {error:#}");
         }
     };
@@ -262,7 +268,7 @@ pub async fn run(
             if ask.abandoned() {
                 continue;
             }
-            if let Err(error) = serve(target, &mut device, ask, &mut fixed, stats).await {
+            if let Err(error) = serve(target, &mut device, ask, &mut fixed, kept).await {
                 eprintln!("request failed: {error:#}");
             }
             if let Some(vitals) = own.and_then(|mut answer| answer.try_recv().ok()) {
