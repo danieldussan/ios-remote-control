@@ -59,6 +59,8 @@ Same auth and origin rules. All writes are `open_only`.
 | `POST /api/devices/{id}/activate` and `/restart` | → `{ "ok": true }` |
 | `POST /api/secret/type` | `{ "name", "device"? }`; `device` is required with several |
 
+`POST /api/secret/type` answers `"pasted": true` when the value went through the pasteboard and may not have landed.
+
 `POST /api/secret/type`: the header `x-ares-actor: ai` says the caller holds the iPhone's lock. Without it the agent takes the lock until the value is typed, or answers `ai_busy`. `take` while the approval waits withdraws the request (`person_control`).
 
 Every entry answered by these routes adds `paired`: a usable pairing record of its `udid` is on disk. It is not stored in `agent.json`.

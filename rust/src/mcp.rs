@@ -181,6 +181,9 @@ pub struct Server {
 
 type Reply = Result<CallToolResult, rmcp::ErrorData>;
 
+const PASTED: &str = "pegado, sin confirmar: iOS puede haber pedido permiso y descartado el \
+texto. Haz una captura y comprueba el campo antes de seguir.";
+
 /// idevice futures are not `Send`, so each action is driven on a blocking thread.
 /// The turn goes with it: a cancelled call does not stop an action in flight.
 async fn drive<T, F>(
@@ -432,7 +435,10 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
             .await
         }
         .await;
-        self.ok(result)
+        self.reply(result.map(|pasted| {
+            let text = if pasted { PASTED } else { "ok" };
+            vec![ContentBlock::text(text)]
+        }))
     }
 
     #[tool(description = "Pulsa una tecla del teclado virtual.")]

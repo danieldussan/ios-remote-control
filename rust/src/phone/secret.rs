@@ -80,7 +80,8 @@ impl Phone {
         serde_json::from_value(answer["names"].take()).map_err(|_| anyhow!(NO_APP))
     }
 
-    pub async fn type_secret(&self, name: &str) -> anyhow::Result<()> {
+    /// `true` when the value went through the pasteboard, so it may not have landed.
+    pub async fn type_secret(&self, name: &str) -> anyhow::Result<bool> {
         // A 1.x app ignores `device` and would type on its own iPhone.
         if Config::read(&self.config_path)?.devices.len() > 1 {
             let status = self.ask_app("/api/status", None, LIST_WITHIN).await?;
@@ -92,6 +93,6 @@ impl Phone {
         let body = serde_json::json!({ "name": name, "device": self.id });
         self.ask_app("/api/secret/type", Some(body), TYPE_WITHIN)
             .await
-            .map(drop)
+            .map(|answer| answer["pasted"] == true)
     }
 }

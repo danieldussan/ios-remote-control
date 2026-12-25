@@ -19,7 +19,6 @@ use tokio::{
     sync::{Notify, mpsc, oneshot, watch},
     time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
-use zeroize::Zeroizing;
 
 use crate::{
     device::{AccessUnit, Device, Input, Stream},
@@ -407,7 +406,7 @@ impl Held {
             Command::Paste(_) => self.keys = true,
             Command::Secret(secret) => {
                 self.keys = true;
-                self.pasteboard |= secret.digits().is_none();
+                self.pasteboard |= secret.keys().is_none();
             }
             Command::Touch { .. } | Command::Button(_) | Command::Restart => {}
         }
@@ -421,7 +420,7 @@ impl Held {
             Command::Paste(_) => self.keys = false,
             Command::Secret(secret) => {
                 self.keys = false;
-                if secret.digits().is_none() {
+                if secret.keys().is_none() {
                     self.pasteboard = false;
                 }
             }
@@ -588,8 +587,8 @@ async fn apply(input: &mut Input, command: &Command) -> anyhow::Result<()> {
         Command::Keys(usages) => input.keys(usages).await,
         Command::Button(name) => input.button(name).await,
         Command::Paste(text) => input.paste(text).await,
-        Command::Secret(secret) => match secret.digits().map(Zeroizing::new) {
-            Some(usages) => input.type_keys(&usages).await,
+        Command::Secret(secret) => match secret.keys() {
+            Some(keys) => input.type_keys(&keys).await,
             None => input.paste_secret(secret.expose()).await,
         },
         // Handled by `inputs`: it ends the connection.
@@ -919,7 +918,7 @@ mod tests {
     #[test]
     fn a_pasted_secret_stays_on_record_until_it_is_typed() {
         let mut held = Held::default();
-        let pasted = Command::Secret(Secret::new("clave".into()));
+        let pasted = Command::Secret(Secret::new("cla@ve".into()));
         held.begin(&pasted);
         assert!(held.pasteboard && held.keys);
         // It failed: releasing the keys says nothing about the pasteboard.
@@ -932,9 +931,9 @@ mod tests {
     }
 
     #[test]
-    fn a_numeric_secret_never_uses_the_pasteboard() {
+    fn a_typed_secret_never_uses_the_pasteboard() {
         let mut held = Held::default();
-        let typed = Command::Secret(Secret::new("1234".into()));
+        let typed = Command::Secret(Secret::new("Clave 1234".into()));
         held.begin(&typed);
         assert!(held.keys && !held.pasteboard);
         held.done(&typed);

@@ -192,7 +192,7 @@ fn resolve(api: &Api, id: Option<&str>) -> Result<Arc<DeviceState>, Failure> {
 }
 
 /// `locked`: the caller already holds the iPhone's lock.
-async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Result<(), Failure> {
+async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Result<bool, Failure> {
     if !api.vault.names().iter().any(|known| known == name) {
         return Err(UNKNOWN);
     }
@@ -233,12 +233,14 @@ async fn typed(api: &Api, name: &str, device: &DeviceState, locked: bool) -> Res
     }
     let typist = device.typist().ok_or(NOT_CONNECTED)?;
     let (done, answer) = oneshot::channel();
-    let command = Command::Secret(value.ok_or(UNKNOWN)?);
+    let value = value.ok_or(UNKNOWN)?;
+    let pasted = value.keys().is_none();
+    let command = Command::Secret(value);
     typist
         .try_send(Request { command, done })
         .map_err(|_| NOT_CONNECTED)?;
     match timeout(TYPE_TIMEOUT, answer).await {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(())) => Ok(pasted),
         _ => Err(TYPING_FAILED),
     }
 }
@@ -274,5 +276,9 @@ pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Re
         }
         result
     };
-    respond(result.await)
+    match result.await {
+        // The caller must not take a paste for done: iOS may have refused it.
+        Ok(true) => Json(json!({ "ok": true, "pasted": true })).into_response(),
+        result => respond(result.map(drop)),
+    }
 }
