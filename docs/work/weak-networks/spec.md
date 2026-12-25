@@ -32,3 +32,10 @@ el modo foto de va"
 - The existing light mode becomes several video levels, each lighter than the one before, plus an automatic choice that lowers the level when the picture lags and raises it when the link recovers.
 - Live evidence: hotspot, direct path, 80 ms: video 1.2 Mb/s at 19 fps lags behind the phone while touches apply at once; a capture is 6.2 MB and takes 24 s. Light mode today caps at 600 kb/s. Not known: how low iOS honors the ceiling, and whether the lag is measurable from what arrives.
 - Also fix the minor remainder of review round 2.
+
+## Light captures, 2026-12-25
+
+Owner's words (verbatim): "Si vamos con A y Probando B aparte, porque cuando se implementen el modulo de automatizaciones y del asistente se van a necesitar"
+
+- In 2.2.0 (option A): captures for the AI (MCP) and fleet thumbnails come from a key picture of the video (54 KB HEVC against a 6 MB PNG), decoded by the open app, which already decodes this video. No new library or codec shipped. With no app able to decode, today's capture is used.
+- Outside 2.2.0 (option B): a trial, on its own branch, of the agent decoding with each system's own decoder, so captures are light without the app.
