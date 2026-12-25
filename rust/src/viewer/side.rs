@@ -1,4 +1,4 @@
-//! A second connection for request/answer work (screenshot, clipboard, language),
+//! Connections of their own for request/answer work (screenshot, clipboard, language),
 //! opened on first use, so a slow answer cannot block input or drop the video.
 
 use std::{
@@ -46,6 +46,10 @@ pub enum Ask {
 }
 
 impl Ask {
+    fn picture(&self) -> bool {
+        matches!(self, Ask::Screenshot(_) | Ask::Still(_) | Ask::Thumb(_))
+    }
+
     fn abandoned(&self) -> bool {
         match self {
             Ask::Screenshot(reply) | Ask::Still(reply) => reply.is_closed(),
@@ -56,6 +60,36 @@ impl Ask {
             Ask::Thumb(reply) => reply.is_closed(),
         }
     }
+}
+
+/// Pictures wait in a queue of their own and everything else in another: a capture may
+/// take minutes, and a lock reading is only waited for 10 s.
+async fn lanes(
+    asks: &mut mpsc::Receiver<Ask>,
+    mut picture: impl AsyncFnMut(Ask),
+    others: impl AsyncFnOnce(mpsc::Receiver<Ask>),
+) {
+    let (to_pictures, mut pictures) = mpsc::channel(4);
+    let (to_others, queued) = mpsc::channel(4);
+    // A full queue drops the ask, which tells whoever sent it that it failed.
+    let sort = async move {
+        while let Some(ask) = asks.recv().await {
+            let lane = if ask.picture() {
+                &to_pictures
+            } else {
+                &to_others
+            };
+            let _ = lane.try_send(ask);
+        }
+    };
+    let shots = async {
+        while let Some(ask) = pictures.recv().await {
+            if !ask.abandoned() {
+                picture(ask).await;
+            }
+        }
+    };
+    tokio::join!(sort, shots, others(queued));
 }
 
 /// Neither changes while connected, so both are read once.
@@ -191,45 +225,86 @@ async fn deliver(
     taken.map(drop)
 }
 
-/// Answers what is asked and, when nothing is, reads the vitals into `report`.
-/// Never returns.
+/// Answers what is asked and, when nothing is, reads the vitals into `report`. Pictures
+/// go over a connection of their own. Never returns.
 pub async fn run(
     target: &Target,
     asks: &mut mpsc::Receiver<Ask>,
     stats: &Stats,
     report: impl Fn(Vitals),
 ) {
-    let mut device = None;
-    let mut fixed = Fixed::default();
-    let mut due = interval(VITALS_EVERY);
-    due.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    loop {
-        let mut own = None;
-        let ask = tokio::select! {
-            biased;
-            ask = asks.recv() => match ask {
-                Some(ask) => ask,
-                None => break,
-            },
-            _ = due.tick() => {
-                let (reply, answer) = oneshot::channel();
-                own = Some(answer);
-                Ask::Vitals(reply)
-            }
-        };
-        if ask.abandoned() {
-            continue;
-        }
-        if let Err(error) = serve(target, &mut device, ask, &mut fixed, stats).await {
+    let mut camera = None;
+    let mut unused = Fixed::default();
+    let picture = async |ask| {
+        if let Err(error) = serve(target, &mut camera, ask, &mut unused, stats).await {
             eprintln!("request failed: {error:#}");
         }
-        if let Some(vitals) = own.and_then(|mut answer| answer.try_recv().ok()) {
-            // The link broke while reading the lock: connect again next time.
-            if vitals.locked.is_none() {
-                device = None;
+    };
+    let others = async |mut asks: mpsc::Receiver<Ask>| {
+        let mut device = None;
+        let mut fixed = Fixed::default();
+        let mut due = interval(VITALS_EVERY);
+        due.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let mut own = None;
+            let ask = tokio::select! {
+                biased;
+                ask = asks.recv() => match ask {
+                    Some(ask) => ask,
+                    None => break,
+                },
+                _ = due.tick() => {
+                    let (reply, answer) = oneshot::channel();
+                    own = Some(answer);
+                    Ask::Vitals(reply)
+                }
+            };
+            if ask.abandoned() {
+                continue;
             }
-            report(vitals);
+            if let Err(error) = serve(target, &mut device, ask, &mut fixed, stats).await {
+                eprintln!("request failed: {error:#}");
+            }
+            if let Some(vitals) = own.and_then(|mut answer| answer.try_recv().ok()) {
+                // The link broke while reading the lock: connect again next time.
+                if vitals.locked.is_none() {
+                    device = None;
+                }
+                report(vitals);
+            }
+        }
+    };
+    lanes(asks, picture, others).await;
+    pending().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_reading_does_not_wait_behind_a_picture() {
+        let (asker, mut asks) = mpsc::channel(4);
+        let session = lanes(
+            &mut asks,
+            async |_still| pending::<()>().await,
+            async |mut others| {
+                while let Some(Ask::Locked(reply)) = others.recv().await {
+                    let _ = reply.send(true);
+                }
+            },
+        );
+        let unlock = async {
+            let (still, _picture) = oneshot::channel();
+            let (reply, locked) = oneshot::channel();
+            assert!(asker.send(Ask::Still(still)).await.is_ok());
+            assert!(asker.send(Ask::Locked(reply)).await.is_ok());
+            // What `DeviceState::read_locked` gives it.
+            timeout(Duration::from_secs(10), locked).await
+        };
+        tokio::select! {
+            () = session => unreachable!("the asker is alive"),
+            locked = unlock => assert!(matches!(locked, Ok(Ok(true)))),
         }
     }
-    pending().await
 }
