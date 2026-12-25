@@ -72,8 +72,6 @@ Without a cable: in **Settings → This iPhone** choose *Network*, press **Pair 
 
 **Statistics:** latency, drops and data sent by each iPhone, with a diagnosis you can copy.
 
-**Data saving:** turned on per iPhone in **Settings → This iPhone**. The viewer opens without video, on a still picture that updates when you ask and after each action.
-
 ## Automatic unlock
 
 With an iPhone's passcode saved, the app unlocks it when needed. It is off by default and turned on per iPhone in **Settings → This iPhone** (or in **Secrets**), only on the computer that runs the app. **Whoever controls your AI can get into the iPhone.** The PIN is kept in the system's password store and is deleted when you turn this off or remove the iPhone.
@@ -105,7 +103,7 @@ In **Settings → Remote access** turn on **Sign in from your phone**. On the ot
 | Video drops every few seconds | The iPhone's screen turns off: set Auto-Lock to "Never". |
 | Video stutters | Turn on **Modo ligero** (light mode). |
 | Can't reach the iPhone (network mode) | Tailscale running on the iPhone, screen on. |
-| Slow or unstable network | Check **Statistics** and, if needed, turn on **Data saving**. |
+| Slow or unstable network | Check **Statistics** and turn on **Modo ligero** (light mode). |
 | `access denied` when enabling remote access | Run once: `sudo tailscale set --operator=$USER`. |
 | A port is already in use | Change `viewer_port` in `~/.config/ares-connect/agent.json`. |
 
