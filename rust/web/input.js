@@ -122,8 +122,9 @@ function ownsKey(event) {
   if ($("#help").open) return true;
   if (event.target.closest("input, textarea")) return true;
   if (event.code === "Tab" && event.shiftKey) return true;
-  // Arrows, Home and End move between tabs.
-  if (event.target.closest('[role="tab"]') && /^(Arrow|Home|End)/.test(event.code)) return true;
+  // Arrows, Home and End move between tabs and between radios.
+  if (event.target.closest('[role="tab"], [role="radio"]') && /^(Arrow|Home|End)/.test(event.code))
+    return true;
   const control = event.target.closest("button, summary");
   return Boolean(control) && ["Enter", "Space", "Tab"].includes(event.code);
 }

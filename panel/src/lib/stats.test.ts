@@ -12,7 +12,7 @@ const stats = (over: { link?: Partial<Stats['link']>; video?: Partial<Stats['vid
   step: 5,
   points: [null, point(5000, 10000, 1000)],
   link: { route: 'network', path: null, latency_ms: 18, connected_at: NOW - 48_000, last_contact: NOW - 1000, ...over.link },
-  video: { state: 'live', fps: 58, codec: 'hevc', screen: [1170, 2532], light: false, ...over.video },
+  video: { state: 'live', fps: 58, codec: 'hevc', screen: [1170, 2532], level: 'normal', auto: false, ...over.video },
   captures: { typical_ms: 300, typical_bytes: 184_320, failed: 0, total: 4, ...over.captures },
   inputs: { lost: 0 },
   events: over.events ?? []
@@ -69,6 +69,11 @@ test('unknown values are a dash, never a zero', () => {
   ok(!rows.some((r) => r.label === 'Camino'));
   equal(total([null]), null);
   deepEqual(rates([null], 5), { video: null, captures: null, rest: null });
+});
+
+test('the level in use is a row', () => {
+  const quality = facts('es', stats({ video: { level: 'light' } })).video.find((r) => r.label === 'Calidad del video');
+  equal(quality?.value, 'Ligera');
 });
 
 test('the path is a row only when known', () => {

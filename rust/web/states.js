@@ -13,3 +13,36 @@ export function veil({ state, info, seen }) {
 
 /** Whether taps and typed keys must stay out of the iPhone. */
 export const blocks = (kind) => ["paused", "locked", "unlock_failed"].includes(kind);
+
+// ---- the video level ----
+
+export const LEVELS = ["normal", "light"];
+
+/** What a page sends when it opens: its stored level, else the old light mode, else nothing. */
+export function storedLevel(stored, oldLight) {
+  if (LEVELS.includes(stored)) return stored;
+  return oldLight === "1" ? "light" : null;
+}
+
+/**
+ * Keeps the mark from going back: what `info` says counts only if no choice was being
+ * made between asking for it and reading it.
+ */
+export function marker() {
+  let pending = 0;
+  let version = 0;
+  return {
+    ask() {
+      const at = version;
+      return (level) => (pending || at !== version ? null : level);
+    },
+    choose() {
+      pending++;
+      version++;
+      return () => {
+        pending--;
+        version++;
+      };
+    },
+  };
+}

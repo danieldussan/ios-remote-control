@@ -1,6 +1,6 @@
 // Run with `bun web/states.check.js`; not served.
 import assert from "node:assert/strict";
-import { blocks, veil } from "./states.js";
+import { blocks, veil, marker, storedLevel } from "./states.js";
 
 const locked = { locked: true, auto_unlock: true };
 const on = (state, info = {}, seen = false) => veil({ state, info, seen });
@@ -24,3 +24,24 @@ assert.equal(on("live", { ...locked, unlock_failed: true }, true), null);
 for (const kind of ["paused", "locked", "unlock_failed"]) assert.ok(blocks(kind), kind);
 for (const kind of [null, "connecting", "reconnecting"]) assert.ok(!blocks(kind), String(kind));
 console.log("states ok");
+
+// ---- the video level ----
+assert.equal(storedLevel(null, null), null);
+assert.equal(storedLevel(null, "1"), "light");
+assert.equal(storedLevel(null, "0"), null);
+assert.equal(storedLevel("normal", "1"), "normal");
+assert.equal(storedLevel("ultra", null), null);
+{
+  const mark = marker();
+  assert.equal(mark.ask()("light"), "light");
+  const before = mark.ask();
+  const settle = mark.choose();
+  const during = mark.ask();
+  assert.equal(mark.ask()("normal"), null);
+  settle();
+  // Neither can say what was in use after the change.
+  assert.equal(before("normal"), null);
+  assert.equal(during("normal"), null);
+  assert.equal(mark.ask()("light"), "light");
+}
+console.log("level ok");

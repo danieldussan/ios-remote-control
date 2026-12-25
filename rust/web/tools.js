@@ -3,6 +3,8 @@ import { setupActivity } from "./activity.js";
 import { lang, t } from "./i18n.js";
 import { releaseKeys, switchKeyboard } from "./input.js";
 import { request, send, sleep } from "./remote.js";
+import { marker, storedLevel } from "./states.js";
+import { nextTab } from "./tabs.js";
 import { $, busy, done, failed, seeScreen, showAiBusy, showInfo, state } from "./ui.js";
 import { pause, resume } from "./video.js";
 
@@ -128,10 +130,12 @@ function setupRestart() {
 
 async function askInfo() {
   if (document.hidden || state() === "expired") return;
+  const current = mark.ask();
   const response = await request("info");
   if (!response) return;
   const info = await response.json();
   showInfo(info);
+  showLevel(current(info.level));
   showAiBusy(info.busy === "ai");
 }
 
@@ -169,32 +173,63 @@ function setupVeil() {
   );
 }
 
-// ---- light mode ----
+// ---- video level ----
 
-const LIGHT = "iosrc-light";
+const mark = marker();
+// One change at a time, in the order chosen.
+let changing = Promise.resolve();
 
-function setupLight() {
-  const button = $("#light");
-  const show = (on) => button.setAttribute("aria-checked", String(on));
-  show(localStorage.getItem(LIGHT) === "1");
+const radios = () => [...document.querySelectorAll("#quality [role=radio]")];
+
+/** Marks the level in use. What is unknown leaves the mark as it was. */
+function showLevel(level) {
+  const all = radios();
+  const chosen = all.find((radio) => radio.dataset.level === level);
+  if (!chosen) return;
+  for (const radio of all) {
+    radio.setAttribute("aria-checked", String(radio === chosen));
+    radio.tabIndex = radio === chosen ? 0 : -1;
+  }
+}
+
+function setupQuality() {
+  const key = `iosrc-level:${location.pathname}`;
+  const choose = (radio, level) => {
+    const settle = mark.choose();
+    // Not `busy`: disabling the radio would drop the keyboard focus.
+    radio?.setAttribute("aria-busy", "true");
+    changing = changing.then(async () => {
+      const sent = await request("quality", { level }).catch(() => null);
+      settle();
+      radio?.removeAttribute("aria-busy");
+      if (!sent) return failed(t("mode_failed"));
+      localStorage.setItem(key, level);
+      showLevel(level);
+    });
+  };
+  const group = $("#quality");
+  group.addEventListener("click", (event) => {
+    const radio = event.target.closest("[role=radio]");
+    if (radio) choose(radio, radio.dataset.level);
+  });
+  group.addEventListener("keydown", (event) => {
+    const all = radios();
+    const next = nextTab(event.code, all.indexOf(event.target), all.length);
+    if (next === null || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    all[next].focus();
+    all[next].click();
+  });
   // The agent forgets the choice when it restarts; the page is what remembers it.
-  if (localStorage.getItem(LIGHT) === "1") request("quality", { light: true });
-  button.addEventListener("click", () =>
-    busy(button, async () => {
-      const on = button.getAttribute("aria-checked") !== "true";
-      if (!(await request("quality", { light: on }))) return failed(t("mode_failed"));
-      localStorage.setItem(LIGHT, on ? "1" : "0");
-      show(on);
-      done(on ? t("light_on") : t("light_off"));
-    }),
-  );
+  const stored = storedLevel(localStorage.getItem(key), localStorage.getItem("iosrc-light"));
+  if (stored) choose(null, stored);
 }
 
 export function setupTools() {
+  setupQuality();
   setupAiNotice();
   setupVeil();
   setupActivity(() => request("activity"));
-  setupLight();
   screenshot("#shot-save", save, t("shot_failed"));
   screenshot("#shot", save, t("shot_failed"));
   screenshot("#shot-copy", copy, t("shot_copy_failed"));

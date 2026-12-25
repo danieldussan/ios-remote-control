@@ -157,7 +157,7 @@ export function facts(lang: Lang, stats: Stats, model?: string): { connection: F
       fact('stats_fps', off ? null : `${video.fps} fps`),
       fact('stats_screen', video.screen && `${video.screen[0]} × ${video.screen[1]}`),
       fact('stats_codec', video.codec && { hevc: 'HEVC', h264: 'H.264' }[video.codec]),
-      fact('stats_light', t(lang, video.light ? 'stats_on' : 'stats_off_value'))
+      fact('stats_quality', t(lang, `stats_level_${video.level}`))
     ],
     orders: [
       fact('stats_typical', captures.typical_ms === null ? null : millis(lang, captures.typical_ms), (captures.typical_ms ?? 0) >= SLOW_CAPTURE_MS ? 'warn' : undefined),
