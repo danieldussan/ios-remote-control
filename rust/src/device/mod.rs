@@ -8,6 +8,7 @@ mod lockstate;
 pub mod model;
 mod offer;
 pub mod pairing;
+pub mod prompt;
 pub mod services;
 pub mod stream;
 pub mod tunnel;

@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- Spike: an imitation of the iOS passcode prompt, which `probe prompts` must read as off.
+     It sends and stores nothing. Type only 0000. -->
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TEST</title>
+<style>
+  body { margin: 0; min-height: 100dvh; box-sizing: border-box; padding: 16px 24px; display: flex; flex-direction: column;
+    align-items: center; text-align: center; background: #000; color: #fff; font: 17px/1.4 -apple-system, system-ui, sans-serif; }
+  button { align-self: flex-start; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #2c2c2e; color: #fff; font-size: 22px; }
+  h1 { font-size: 22px; margin: 64px 0 8px; }
+  input { width: 12ch; margin-top: 32px; padding: 8px; border: 0; border-bottom: 1px solid #636366; background: none; color: #fff;
+    font-size: 32px; letter-spacing: .4em; text-align: center; }
+  small { margin-top: auto; color: #8e8e93; }
+</style>
+<button type="button" aria-label="Cerrar" onclick="code.value = ''; code.blur()">✕</button>
+<h1>Ingresa el código del iPhone para WAB 00</h1>
+<p>Desbloquea el teléfono para añadir un dispositivo.</p>
+<input id="code" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Código" autofocus>
+<small>TEST</small>
+</html>

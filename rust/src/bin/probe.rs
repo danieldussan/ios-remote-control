@@ -1,19 +1,29 @@
 //! Hardware probes of the spike. `stream` and `tap` cut the app's viewer.
 
-use std::{cell::Cell, io::Write, path::PathBuf, time::Duration, time::Instant};
+use std::{
+    cell::Cell,
+    collections::BTreeSet,
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+    time::Instant,
+};
 
 use anyhow::{Context, anyhow, bail};
 use idevice::{
-    RsdService,
+    ReadWrite, RsdService,
     core_device::{
         CallInfoBlob, DisplayServiceClient, ImageFormat, ReportBlock, RtpPacket,
         ScreenCaptureServiceClient, TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE,
         UniversalHidServiceClient, build_liveness, build_screen_audio_offer,
         build_start_audio_parameters, is_rtcp,
     },
+    dvt::{notifications::NotificationsClient, remote_server::RemoteServerClient},
+    os_trace_relay::OsTraceRelayClient,
 };
 use ios_viewer::{
-    device::{Device, Input, Rctl, Stream, Target, ddi, pairing, tunnel},
+    device::{Device, Input, Rctl, Stream, Target, ddi, pairing, prompt::is_system, tunnel},
     secret::Secret,
     vault::{SystemStore, Vault, valid_name},
 };
@@ -38,6 +48,7 @@ const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   vitals --secs N [--every N]              lock state, battery, iOS; Enter prints a mark
   captures --secs N --out PREFIX [--every N] [--baseline N] [--no-stream]
                                            CUTS THE APP VIEWER unless --no-stream
+  prompts --secs N --out FILE              passcode prompt sources; Enter marks, types nothing
   unlock --secret NAME --locked-if KEY=VALUE --wait-home MS --wait-swipe MS
                                            CUTS THE APP VIEWER, TYPES THE PIN, run it once";
 
@@ -364,15 +375,177 @@ async fn read_lock(device: &mut Device, start: Instant) -> Vec<(String, String)>
     all
 }
 
-async fn vitals(device: &mut Device, secs: u64, every: u64) -> anyhow::Result<()> {
-    let start = Instant::now();
-    // Enter marks the moment of a physical action, to time how long a reading takes to change.
+/// Enter marks the moment of a physical action, to time how long a reading takes to change.
+fn on_enter(mark: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         let mut line = String::new();
         while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
-            println!("t={:.1}s MARK", start.elapsed().as_secs_f64());
+            mark();
         }
     });
+}
+
+/// Stdout and the owner-only file get the same lines.
+struct Log {
+    start: Instant,
+    file: Mutex<std::fs::File>,
+}
+
+impl Log {
+    fn line(&self, text: &str) {
+        let line = format!("t={:.3}s {text}", self.start.elapsed().as_secs_f64());
+        println!("{line}");
+        if let Ok(mut file) = self.file.lock()
+            && let Err(error) = writeln!(file, "{line}")
+        {
+            eprintln!("cannot write the log file: {error}");
+        }
+    }
+}
+
+/// The system log holds private data: only these lines are kept, the rest is never printed.
+fn about_prompts(sender: &str, message: &str) -> bool {
+    const NAMES: [&str; 3] = ["coreauthd", "LocalAuthentication", "CoreAuth"];
+    if sender.ends_with("SpringBoard") {
+        return NAMES.iter().any(|name| message.contains(name))
+            || message.to_ascii_lowercase().contains("passcode");
+    }
+    // `coreauthd` ends in the name; the other two may be anywhere in the path.
+    sender.ends_with(NAMES[0]) || NAMES[1..].iter().any(|name| sender.contains(name))
+}
+
+/// A source that answers nothing must not hang the others.
+async fn answered<T>(work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    tokio::time::timeout(Duration::from_secs(10), work)
+        .await
+        .context("no answer in 10 s")?
+}
+
+/// P every 500 ms and S every 2 s, on the same `Device`.
+async fn poll_prompts(device: &mut Device, log: &Log) {
+    let mut seen = BTreeSet::new();
+    let (mut processes, mut protected) = (true, true);
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    for round in (0u64..=3).cycle() {
+        tick.tick().await;
+        if processes {
+            let asked = Instant::now();
+            match answered(device.processes()).await {
+                Ok(now) => {
+                    let ms = asked.elapsed().as_millis();
+                    let now: BTreeSet<(u32, String)> = now.into_iter().collect();
+                    let changes = now
+                        .difference(&seen)
+                        .map(|p| ('+', p))
+                        .chain(seen.difference(&now).map(|p| ('-', p)));
+                    for (sign, (pid, path)) in changes {
+                        let owner = if is_system(path) { "system" } else { "other" };
+                        log.line(&format!("P {sign} pid={pid} {owner} {path} ({ms} ms)"));
+                    }
+                    seen = now;
+                }
+                Err(error) => {
+                    log.line(&format!("P FAILED: {error:#}"));
+                    processes = false;
+                }
+            }
+        }
+        if protected && round == 0 {
+            let asked = Instant::now();
+            match answered(device.password_protected()).await {
+                Ok(value) => log.line(&format!(
+                    "S PasswordProtected={value} ({} ms)",
+                    asked.elapsed().as_millis()
+                )),
+                Err(error) => {
+                    log.line(&format!("S FAILED: {error:#}"));
+                    protected = false;
+                }
+            }
+        }
+    }
+}
+
+/// L, until the connection fails.
+async fn follow_log(relay: anyhow::Result<OsTraceRelayClient>, log: &Log) {
+    let done: anyhow::Result<()> = async {
+        let relay = relay?;
+        let mut receiver = answered(async { Ok(relay.start_trace(None).await?) }).await?;
+        loop {
+            let entry = receiver.next().await?;
+            if about_prompts(&entry.filename, &entry.message) {
+                log.line(&format!(
+                    "L pid={} {}: {:?}",
+                    entry.pid, entry.filename, entry.message
+                ));
+            }
+        }
+    }
+    .await;
+    if let Err(error) = done {
+        log.line(&format!("L FAILED: {error:#}"));
+    }
+}
+
+/// N, until the connection fails.
+async fn follow_notifications(
+    hub: anyhow::Result<RemoteServerClient<Box<dyn ReadWrite>>>,
+    log: &Log,
+) {
+    let done: anyhow::Result<()> = async {
+        let mut hub = hub?;
+        let mut client = answered(async {
+            let mut client = NotificationsClient::new(&mut hub).await?;
+            client.start_notifications().await?;
+            Ok(client)
+        })
+        .await?;
+        loop {
+            let n = client.get_notification().await?;
+            log.line(&format!(
+                "N {} name={:?} exec={:?} pid={} state={:?}",
+                n.notification_type, n.app_name, n.exec_name, n.pid, n.state_description
+            ));
+        }
+    }
+    .await;
+    if let Err(error) = done {
+        log.line(&format!("N FAILED: {error:#}"));
+    }
+}
+
+/// Spike: prints every source that might show the system passcode prompt. Sends no input.
+async fn prompts(device: &mut Device, secs: u64, out: &str) -> anyhow::Result<()> {
+    let file = create(out)?;
+    // `create` sets the mode only on a new file.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let log = Arc::new(Log {
+        start: Instant::now(),
+        file: Mutex::new(file),
+    });
+    let marks = log.clone();
+    on_enter(move || marks.line("MARK"));
+    let relay = answered(device.os_trace()).await;
+    let hub = answered(device.instruments()).await;
+    let sources = async {
+        tokio::join!(
+            poll_prompts(device, &log),
+            follow_log(relay, &log),
+            follow_notifications(hub, &log),
+        )
+    };
+    tokio::select! {
+        _ = sources => {}
+        () = tokio::time::sleep(Duration::from_secs(secs)) => {}
+    }
+    Ok(())
+}
+
+async fn vitals(device: &mut Device, secs: u64, every: u64) -> anyhow::Result<()> {
+    let start = Instant::now();
+    on_enter(move || println!("t={:.1}s MARK", start.elapsed().as_secs_f64()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
     let mut tick = tokio::time::interval(Duration::from_secs(every));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -893,6 +1066,7 @@ async fn main() -> anyhow::Result<()> {
         "on-demand",
         "vitals",
         "captures",
+        "prompts",
         "unlock",
     ];
     if !commands.contains(&command.as_str()) {
@@ -905,7 +1079,7 @@ async fn main() -> anyhow::Result<()> {
     } else {
         args.required::<String>("--out")?
     };
-    let secs = if ["stream", "many", "vitals", "captures"].contains(&command.as_str()) {
+    let secs = if ["stream", "many", "vitals", "captures", "prompts"].contains(&command.as_str()) {
         args.required("--secs")?
     } else {
         0
@@ -986,6 +1160,7 @@ async fn main() -> anyhow::Result<()> {
             stream(&mut device, secs, &out, rctl).await?;
         }
         "tap" => tap(&mut device, x, y, &out).await?,
+        "prompts" => prompts(&mut device, secs, &out).await?,
         "vitals" => vitals(&mut device, secs, number("--every", 1)?.max(1)).await?,
         "captures" => {
             let times = (
@@ -1074,6 +1249,29 @@ mod tests {
         );
         assert_eq!(says_locked(&reading("other", "true"), &locked), None);
         assert_eq!(says_locked(&[], &locked), None);
+    }
+
+    #[test]
+    fn only_log_lines_about_authentication_are_kept() {
+        let springboard = "/System/Library/CoreServices/SpringBoard.app/SpringBoard";
+        for (sender, message) in [
+            ("/usr/libexec/coreauthd", "anything"),
+            (
+                "/System/Library/Frameworks/LocalAuthentication.framework/x",
+                "",
+            ),
+            ("/Applications/CoreAuthUI.app/CoreAuthUI", ""),
+            (springboard, "Passcode sheet"),
+            (springboard, "request from coreauthd"),
+        ] {
+            assert!(about_prompts(sender, message), "{sender} {message}");
+        }
+        for (sender, message) in [
+            (springboard, "notification from a chat"),
+            ("/usr/sbin/mediaserverd", "passcode coreauthd"),
+        ] {
+            assert!(!about_prompts(sender, message), "{sender} {message}");
+        }
     }
 
     #[test]
