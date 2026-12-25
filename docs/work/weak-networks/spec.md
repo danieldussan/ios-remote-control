@@ -20,3 +20,15 @@ iPhone over Tailscale through a relay: ping from 160 ms to 4 s with timeouts; 19
 - No new server endpoint leaks secrets; "Copiar diagnóstico" carries no PIN, secret, key or screen content.
 - Live checks on a real iPhone need the owner present and their OK.
 - No push.
+
+## Scope change, 2026-12-25 (replaces scope item 3)
+
+Owner's words (verbatim):
+"Quita lo del ahorro de datos y se mejora el modo ligere que ya tenemos con varios configuraciones, ligera, rapida, ultra ligera , etc, asi cada esta mas optimizado que el anterior, el ajuste automatico me parece bien y las estadisticas
+
+el modo foto de va"
+
+- Remove the data-saving setting and the still-picture mode completely (code, texts, docs). Keep the statistics, the drop and capture fixes and the fixes from review.
+- The existing light mode becomes several video levels, each lighter than the one before, plus an automatic choice that lowers the level when the picture lags and raises it when the link recovers.
+- Live evidence: hotspot, direct path, 80 ms: video 1.2 Mb/s at 19 fps lags behind the phone while touches apply at once; a capture is 6.2 MB and takes 24 s. Light mode today caps at 600 kb/s. Not known: how low iOS honors the ceiling, and whether the lag is measurable from what arrives.
+- Also fix the minor remainder of review round 2.
