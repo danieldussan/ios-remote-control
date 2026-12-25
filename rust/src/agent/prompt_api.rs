@@ -139,6 +139,11 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
             return refused(StatusCode::CONFLICT, "unlock_required", detail);
         }
         let device_model = device.as_ref().and_then(|device| device.model());
+        // Unknown until it connects once: that is no verdict on the model.
+        if device_model.is_none() {
+            let detail = "el iPhone no está conectado";
+            return refused(StatusCode::SERVICE_UNAVAILABLE, "not_connected", detail);
+        }
         if device_model.as_deref().and_then(model::way) != Some(Way::Swipe) {
             return respond(Failure::Unsupported.into(), device_model.as_deref());
         }

@@ -1611,3 +1611,13 @@ async fn a_secret_approved_after_the_iphone_locked_is_not_typed() {
     assert_eq!(code(&asked.await.unwrap()), said(409, "locked"));
     assert!(phone.typed.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_iphone_of_unknown_model_is_not_connected_rather_than_unsupported() {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    app.registry.set_auto_unlock("a1b2c3d4", true).unwrap();
+    let on = json!({"enabled": true}).to_string();
+    let (status, text) = app.send("PUT", PROMPTS, &[], true, on).await;
+    assert!(status == 503 && text.contains("not_connected"), "{text}");
+}
