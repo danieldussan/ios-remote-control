@@ -25,7 +25,8 @@ use crate::{
     agent::state::Vitals,
     device::{AccessUnit, Device, Input, Stream},
     secret::Secret,
-    turn::Person,
+    stats::Stats,
+    turn::{Person, now_ms},
     viewer::codec,
 };
 
@@ -99,6 +100,7 @@ pub struct Kept {
     person: Arc<Person>,
     reported: Arc<Mutex<Reported>>,
     activity: Arc<Activity>,
+    stats: Arc<Stats>,
 }
 
 impl Kept {
@@ -116,6 +118,10 @@ impl Kept {
 
     pub fn activity(&self) -> &Activity {
         &self.activity
+    }
+
+    pub fn stats(&self) -> &Arc<Stats> {
+        &self.stats
     }
 
     pub fn reported(&self) -> Reported {
@@ -293,6 +299,7 @@ impl Hub {
     }
 
     pub fn publish(&self, unit: &AccessUnit) {
+        self.kept.stats.picture();
         if unit.key
             && let Some(codec) = codec::codec_string(&unit.annexb)
         {
@@ -676,6 +683,7 @@ async fn inputs(
     commands: &mut mpsc::Receiver<Request>,
     held: &mut Held,
     pressed: &Cell<bool>,
+    stats: &Stats,
 ) -> anyhow::Result<()> {
     clear_secret(input, guard, held, INPUT_TIMEOUT).await?;
     if let Some((x, y)) = held.contact {
@@ -695,7 +703,9 @@ async fn inputs(
             let _ = done.send(());
             return Ok(());
         }
-        send(input, guard, held, &command).await?;
+        send(input, guard, held, &command)
+            .await
+            .inspect_err(|_| stats.input_lost(now_ms()))?;
         pressed.set(held.any());
         let _ = done.send(());
     }
@@ -734,7 +744,7 @@ pub async fn live(
     let mut stream = None;
     let ended = tokio::select! {
         ended = viewing(device, &mut stream, hub, &pressed) => ended.map(|()| Ended::Restart),
-        ended = inputs(&mut input, guard, commands, held, &pressed) => ended.map(|()| Ended::Restart),
+        ended = inputs(&mut input, guard, commands, held, &pressed, hub.kept.stats()) => ended.map(|()| Ended::Restart),
         _ = stop.wait_for(|stop| *stop) => Ok(Ended::Stopped),
     };
     // `inputs` may have been dropped halfway through a secret.
@@ -770,6 +780,7 @@ pub async fn replay(
                     at = 0;
                 }
                 hub.publish(&units[at]);
+                hub.kept.stats.replayed(units[at].annexb.len());
                 at = (at + 1) % units.len();
             }
             Some(request) = commands.recv() => {

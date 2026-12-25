@@ -158,6 +158,8 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     let shared = Arc::new(state::Shared::locked_in(turn::dir(&config_path)));
     let busy = shared.clone();
     tokio::spawn(async move { busy.watch_busy().await });
+    let measured = shared.clone();
+    tokio::spawn(async move { measured.watch_stats().await });
     let account = Account::new(Settings::from_env());
     // From the file alone: a valid lease opens at once, without the network.
     shared.set_account(account.status());

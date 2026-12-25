@@ -12,12 +12,16 @@ pub mod services;
 pub mod stream;
 pub mod tunnel;
 
+use std::time::{Duration, Instant};
+
 use anyhow::{Context, anyhow};
 use idevice::{
     RsdService,
     core_device::{ImageFormat, PasteboardServiceClient, ScreenCaptureServiceClient},
     lockdown::LockdownClient,
 };
+
+use crate::stats::Meter;
 
 pub use input::Input;
 pub use stream::{AccessUnit, Rctl, Stream};
@@ -40,26 +44,40 @@ pub struct Device {
     pub bitrate_cap: Option<u64>,
     /// Ask for H.264 in the next stream, for a viewer that cannot decode HEVC.
     pub h264: bool,
+    meter: Meter,
+    latency: Option<Duration>,
 }
 
 impl Device {
     /// The futures of `idevice` are tens to hundreds of KB and every caller embeds them, so
     /// each one is boxed here, where it is called.
-    pub async fn connect(target: &Target) -> anyhow::Result<Device> {
+    pub async fn connect(target: &Target, meter: &Meter) -> anyhow::Result<Device> {
         let tunnel = match target {
-            Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref())).await?,
+            Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref(), meter)).await?,
             Target::Network { host, port, udid } => {
                 // pymobiledevice3 derives its identifier from the same hostname.
                 let hostname = pairing::hostname()?;
                 let pairing = pairing::load(udid, &hostname)?;
-                Box::pin(tunnel::network(host, *port, pairing, &hostname)).await?
+                Box::pin(tunnel::network(host, *port, pairing, &hostname, meter)).await?
             }
         };
         Ok(Device {
             tunnel,
             bitrate_cap: None,
             h264: false,
+            meter: meter.clone(),
+            latency: None,
         })
+    }
+
+    /// The meter of this connection.
+    pub fn meter(&self) -> &Meter {
+        &self.meter
+    }
+
+    /// Round trip of the last lockdown connection.
+    pub fn latency(&self) -> Option<Duration> {
+        self.latency
     }
 
     /// Number of RSD services offered by the device.
@@ -106,10 +124,21 @@ impl Device {
         key: Option<&str>,
         domain: Option<&str>,
     ) -> anyhow::Result<plist::Value> {
-        let mut client =
-            LockdownClient::connect_rsd(&mut self.tunnel.adapter, &mut self.tunnel.handshake)
-                .await
-                .map_err(|e| anyhow!("lockdown service: {e}"))?;
+        // In two parts: opening the port is one round trip, timed at no extra traffic.
+        let name = LockdownClient::rsd_service_name();
+        let service = self.tunnel.handshake.services.get(&*name);
+        let port = service.context("lockdown service: not offered")?.port;
+        let start = Instant::now();
+        let stream = self
+            .tunnel
+            .adapter
+            .connect(port)
+            .await
+            .map_err(|e| anyhow!("lockdown service: {e}"))?;
+        self.latency = Some(start.elapsed());
+        let mut client = <LockdownClient as RsdService>::from_stream(Box::new(stream))
+            .await
+            .map_err(|e| anyhow!("lockdown service: {e}"))?;
         client
             .get_value(key, domain)
             .await

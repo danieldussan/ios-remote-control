@@ -18,6 +18,8 @@ use super::{gate, history};
 use crate::{
     account::{self, Status},
     device::{lockdown::DeviceInfo, model},
+    stats::SAMPLE_SECS,
+    turn::now_ms,
     viewer::{
         session::{self, Hub},
         side::Ask,
@@ -424,6 +426,17 @@ impl Shared {
                 device.publish_activity();
             }
             self.save_activity(false);
+        }
+    }
+
+    /// Takes a sample of every iPhone's traffic. Never returns.
+    pub async fn watch_stats(&self) {
+        loop {
+            sleep(Duration::from_secs(SAMPLE_SECS)).await;
+            let now = now_ms();
+            for device in self.each() {
+                device.kept.stats().sample(now);
+            }
         }
     }
 

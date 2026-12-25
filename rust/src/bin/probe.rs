@@ -15,6 +15,7 @@ use idevice::{
 use ios_viewer::{
     device::{Device, Input, Rctl, Stream, Target, ddi, pairing, tunnel},
     secret::Secret,
+    stats::Meter,
     vault::{SystemStore, Vault, valid_name},
 };
 use serde::Deserialize;
@@ -539,11 +540,18 @@ async fn input_idle(target: &Target, x: u16, y: u16, out: &str) -> anyhow::Resul
 /// own tunnel and repeats the audio half of `Stream::start`.
 async fn input_audio(target: &Target, x: u16, y: u16, out: &str) -> anyhow::Result<()> {
     let mut tunnel = match target {
-        Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref())).await?,
+        Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref(), &Meter::default())).await?,
         Target::Network { host, port, udid } => {
             let hostname = pairing::hostname()?;
             let pairing = pairing::load(udid, &hostname)?;
-            Box::pin(tunnel::network(host, *port, pairing, &hostname)).await?
+            Box::pin(tunnel::network(
+                host,
+                *port,
+                pairing,
+                &hostname,
+                &Meter::default(),
+            ))
+            .await?
         }
     };
     let mut display = DisplayServiceClient::connect_rsd(&mut tunnel.adapter, &mut tunnel.handshake)
@@ -825,7 +833,7 @@ fn many(targets: Vec<Target>, secs: u64, video: Option<usize>, every: u64) -> an
                 .spawn(move || {
                     let done = runtime.block_on(async {
                         let start = Instant::now();
-                        let mut device = Device::connect(&target).await?;
+                        let mut device = Device::connect(&target, &Meter::default()).await?;
                         ddi::ensure(&mut device, &target, &|line| println!("{name} {line}"))
                             .await?;
                         println!("{name} connected: {} ms", start.elapsed().as_millis());
@@ -859,7 +867,7 @@ fn many(targets: Vec<Target>, secs: u64, video: Option<usize>, every: u64) -> an
 
 async fn connect(target: &Target) -> anyhow::Result<Device> {
     let start = Instant::now();
-    let mut device = Device::connect(target).await?;
+    let mut device = Device::connect(target, &Meter::default()).await?;
     // Like the app: mounts the developer image if the iPhone lacks it (needs developer mode).
     ddi::ensure(&mut device, target, &|line| println!("{line}")).await?;
     println!(

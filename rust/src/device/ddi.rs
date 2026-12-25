@@ -134,7 +134,8 @@ pub async fn ensure(
         download(dir.clone()).await?;
         install(device, &dir).await?;
     }
-    *device = Device::connect(target).await?;
+    let meter = device.meter().clone();
+    *device = Device::connect(target, &meter).await?;
     Ok(())
 }
 

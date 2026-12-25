@@ -11,6 +11,7 @@ pub mod phones;
 pub mod registry;
 pub mod screen;
 pub mod secret;
+pub mod stats;
 pub mod turn;
 pub mod vault;
 pub mod viewer;

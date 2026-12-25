@@ -4,16 +4,19 @@ use std::{net::SocketAddr, time::Duration, time::Instant};
 
 use anyhow::{Context, anyhow, bail};
 use idevice::{
-    IdeviceService,
+    IdeviceService, ReadWrite,
     core_device_proxy::CoreDeviceProxy,
     remote_pairing::{
         RemotePairingClient, RpPairingFile, RpPairingSocket, connect_tls_psk_tunnel_native,
     },
     rsd::RsdHandshake,
     tcp::{adapter::Adapter, handle::AdapterHandle},
+    tunnel::TunnelInfo,
     usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection},
 };
 use tokio::net::{TcpStream, lookup_host};
+
+use crate::stats::Meter;
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(20);
 const LABEL: &str = "ios-viewer";
@@ -47,7 +50,7 @@ impl Steps {
     }
 }
 
-pub async fn usb(udid: Option<&str>) -> anyhow::Result<Tunnel> {
+pub async fn usb(udid: Option<&str>, meter: &Meter) -> anyhow::Result<Tunnel> {
     let mut steps = Steps::default();
     let mut usbmuxd = steps.run("usbmuxd", UsbmuxdConnection::default()).await?;
     let devices = steps.run("list devices", usbmuxd.get_devices()).await?;
@@ -60,12 +63,11 @@ pub async fn usb(udid: Option<&str>) -> anyhow::Result<Tunnel> {
     let proxy = steps
         .run("core device proxy", CoreDeviceProxy::connect(&provider))
         .await?;
-    let rsd_port = proxy.tunnel_info().server_rsd_port;
-    let adapter = proxy
-        .create_software_tunnel()
-        .map_err(|e| anyhow!("software tunnel: {e}"))?
-        .to_async_handle();
-    rsd(adapter, rsd_port, None, steps).await
+    // By hand instead of `create_software_tunnel`, to meter the stream.
+    let tunnel = proxy.into_tunnel();
+    let info = tunnel.info.clone();
+    let adapter = adapter(tunnel.into_inner(), &info, meter)?;
+    rsd(adapter, info.server_rsd_port, None, steps).await
 }
 
 /// Pair-verify with the existing record only. `connect()`/`pair()` are never
@@ -75,6 +77,7 @@ pub async fn network(
     port: u16,
     mut pairing: RpPairingFile,
     hostname: &str,
+    meter: &Meter,
 ) -> anyhow::Result<Tunnel> {
     let mut steps = Steps::default();
     let mut address: SocketAddr = steps
@@ -105,23 +108,27 @@ pub async fn network(
         )
         .await?;
     let info = tunnel.info.clone();
+    let adapter = adapter(tunnel.into_inner(), &info, meter)?;
+    let keep_alive: Box<dyn std::any::Any + Send + Sync> = Box::new(client);
+    rsd(adapter, info.server_rsd_port, Some(keep_alive), steps).await
+}
+
+/// The IP stack over a tunnel of raw IP packets, counting what arrives.
+fn adapter(
+    stream: impl ReadWrite + 'static,
+    info: &TunnelInfo,
+    meter: &Meter,
+) -> anyhow::Result<AdapterHandle> {
     if info.mtu < 1280 {
-        bail!("TLS tunnel: MTU {} is too small", info.mtu);
+        bail!("tunnel: MTU {} is too small", info.mtu);
     }
     let mut adapter = Adapter::new(
-        Box::new(tunnel.into_inner()),
+        Box::new(meter.wrap(stream)),
         info.client_address.parse().context("client address")?,
         info.server_address.parse().context("server address")?,
     );
     adapter.set_mss(usize::from(info.mtu).min(8192) - 60);
-    let keep_alive: Box<dyn std::any::Any + Send + Sync> = Box::new(client);
-    rsd(
-        adapter.to_async_handle(),
-        info.server_rsd_port,
-        Some(keep_alive),
-        steps,
-    )
-    .await
+    Ok(adapter.to_async_handle())
 }
 
 async fn rsd(

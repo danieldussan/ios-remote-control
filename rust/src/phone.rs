@@ -14,6 +14,7 @@ use crate::{
     config::{self, Config, Entry, Mode},
     device::{Device, Target, lockdown},
     layout::{self, State},
+    stats::Meter,
 };
 
 pub type Point = (u16, u16);
@@ -137,7 +138,7 @@ impl Phone {
             Some(link) => link,
             None => link.insert(Link {
                 // Boxed: the futures of `idevice` are too large to nest on a stack.
-                device: Box::pin(Device::connect(&target)).await?,
+                device: Box::pin(Device::connect(&target, &Meter::default())).await?,
                 target,
             }),
         };
