@@ -173,6 +173,8 @@ Con la app cerrada el MCP abre su propia sesión y funciona igual, solo que sin 
 
 Cada iPhone tiene la suya. El MCP usa la que tengas elegida para él en la app: **Automático**, **USB** o **Red / Tailscale** (en Automático cambia solo al conectar o quitar el cable). Si la cambias, reinicia el servidor MCP (en Claude Code, desde `/mcp`).
 
+Con la app abierta, las capturas pasan por ella. En una red muy lenta una puede tardar hasta dos minutos y medio, y si no llega falla con un mensaje claro.
+
 ## Seguridad
 
 - La IA ve todo lo que hay en pantalla: mensajes, códigos de verificación, datos bancarios. Eso se envía al proveedor del modelo.

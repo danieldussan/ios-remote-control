@@ -70,6 +70,10 @@ Sin cable: en **Ajustes → Este iPhone** elige *Red*, pulsa **Emparejar por USB
 
 **Varios iPhone:** pulsa **Agregar iPhone** y sigue los pasos: cable, confianza, modo desarrollador, emparejar (opcional) y nombre. Cada iPhone tiene su propia conexión. **Flota** los muestra todos.
 
+**Estadísticas:** latencia, cortes y datos que envía cada iPhone, con un diagnóstico para copiar.
+
+**Ahorro de datos:** se activa por iPhone en **Ajustes → Este iPhone**. El visor abre sin video, con una imagen fija que se actualiza cuando la pides y después de cada acción.
+
 ## Desbloqueo automático
 
 Con el PIN de un iPhone guardado, la app lo desbloquea cuando haga falta. Viene desactivado y se activa por iPhone en **Ajustes → Este iPhone** (o en **Secretos**), solo en el computador donde está la app. **Quien controle tu IA podrá entrar al iPhone.** El PIN se guarda en el almacén de contraseñas del sistema y se borra al desactivarlo o al quitar el iPhone.
@@ -101,6 +105,7 @@ En **Ajustes → Acceso remoto** activa **Entrar desde tu teléfono**. En el otr
 | El vídeo se corta cada pocos segundos | La pantalla del iPhone se apaga: Bloqueo automático en "Nunca". |
 | El vídeo va a saltos | Activa **Modo ligero**. |
 | No se alcanza el iPhone (modo red) | Tailscale activo en el iPhone y pantalla encendida. |
+| La red va lenta o inestable | Mira **Estadísticas** y, si hace falta, activa **Ahorro de datos**. |
 | `access denied` al activar el acceso remoto | Ejecuta una vez `sudo tailscale set --operator=$USER`. |
 | Un puerto ya está en uso | Cambia `viewer_port` en `~/.config/ares-connect/agent.json`. |
 
