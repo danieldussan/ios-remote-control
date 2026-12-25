@@ -15,21 +15,42 @@ export function fit(frame, screen, shownWidth, dpr) {
   return { source: [width, height], target: [target, Math.round((target * height) / width)] };
 }
 
-// The real screen size, or null. The agent knows it after any capture; the small still
-// picture is asked only before that, never the full screenshot: megabytes on a slow link.
-export async function screenSize(get, signal, decode = createImageBitmap) {
+const isSize = (value) =>
+  Array.isArray(value) && value.length === 2 && value.every((n) => Number.isInteger(n) && n > 0);
+
+// The real screen size, or null. The agent knows it after any capture; before that the one
+// remembered serves, and only then is a picture asked: it can be megabytes.
+export async function screenSize(get, signal, store, key, decode = createImageBitmap) {
+  const remember = (size) => {
+    try {
+      store.setItem(key, JSON.stringify(size));
+    } catch {
+      // It is asked again next time.
+    }
+    return size;
+  };
+  const remembered = () => {
+    try {
+      const size = JSON.parse(store.getItem(key));
+      return isSize(size) ? size : null;
+    } catch {
+      return null;
+    }
+  };
   try {
     const info = await get("info", { signal });
     const known = info.ok && (await info.json()).screen;
-    if (known) return known;
+    if (known) return remember(known);
+    const stored = remembered();
+    if (stored) return stored;
     const response = await get("still", { signal });
     if (!response.ok) return null;
     const image = await decode(await response.blob());
     const size = [image.width, image.height];
     image.close();
-    return size;
+    return remember(size);
   } catch {
     // The picture works without it, padding included.
-    return null;
+    return remembered();
   }
 }

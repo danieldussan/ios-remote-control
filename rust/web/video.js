@@ -44,7 +44,13 @@ async function measure(signal) {
   if (measuring === signal) return;
   measuring = signal;
   // `fetch` refuses to be called detached from the window on some engines.
-  const size = await screenSize((path, options) => fetch(path, options), signal);
+  // Looked up on each use: where storage is blocked, merely reading `localStorage` throws.
+  const store = {
+    getItem: (key) => localStorage.getItem(key),
+    setItem: (key, value) => localStorage.setItem(key, value),
+  };
+  const key = `iosrc-screen:${location.pathname}`;
+  const size = await screenSize((path, options) => fetch(path, options), signal, store, key);
   screen = size ?? screen;
 }
 
