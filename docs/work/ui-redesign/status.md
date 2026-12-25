@@ -12,7 +12,7 @@
 - [x] C 04a control layout
 - [x] C 04b states and activity
 - [ ] Merge, QA with a recording (1200, 1000, 390 px; light, dark; keyboard; 1, 3 and 10 iPhones; es, en, pt)
-- [ ] Blind review (lenses in `plan.md`)
+- [x] Blind review (lenses in `plan.md`)
 - [ ] Live check
 - [ ] Version 2.0.0 (`rust/`, `panel/`, `desktop/src-tauri/`) and release notes; tick 02e in `../multi-device/status.md`
 
