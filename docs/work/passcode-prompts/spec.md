@@ -20,3 +20,13 @@ Desbloquea el teléfono para añadir un dispositivo.", with an X at the top left
 6. The PIN is in no answer, log, status, file, thumbnail or AI transcript.
 7. A person taking control before the PIN leaves stops it.
 8. Before any design is built, the spike says whether criterion 2 can be met. If not, the feature is not built as is: the owner decides.
+
+## Decisión del dueño (2026-12-25), reemplaza el límite "solo en el diálogo del sistema"
+"Dejemos los asi, es responsabilidad de los usuarios cuidar su informacion nosotros somos una herramienta"
+
+- Se construye sin comprobar que el diálogo sea el de iOS y sin aprobación por uso.
+- Se mantiene: opción aparte por iPhone, apagada por defecto, un solo intento, visible en el registro de actividad,
+  el PIN nunca llega a la IA.
+- El interruptor avisa en una frase: una app que imite el diálogo recibiría el PIN.
+- El spike queda sin terminar (ver spike.md): el diálogo real se distingue al cerrarse; no se probó al abrirse.
+  El código del spike y sus features de `idevice` se quitan.

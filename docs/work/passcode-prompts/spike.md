@@ -59,3 +59,8 @@ Limit: a native app that opens the real prompt and closes it by code is not test
 - **C:** none. Write "the agent cannot tell them apart" and stop: the mitigations are in [`plan.md`](plan.md) and the owner chooses.
 
 One wrong row in 7, 8 or 9 is never A, whatever the average.
+
+## Parada (2026-12-25)
+Un recorrido por red en un iPhone con Face ID: al cerrar el diálogo real el registro del sistema nombra
+`PasscodeViewController`; la página falsa no deja nada; al abrir no se vio ninguna línea. Sin veredicto.
+El dueño decidió construir sin esta comprobación (ver spec.md).
