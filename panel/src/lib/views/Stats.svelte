@@ -11,7 +11,8 @@
   import { deviceName, hasList, modelOf } from '$lib/devices';
   import { noIphones } from '$lib/fleet';
   import { forDevice, t, type Lang } from '$lib/i18n';
-  import { diagnosis, facts, verdict } from '$lib/stats';
+  import { nav } from '$lib/nav.svelte';
+  import { diagnosis, facts, suggestsSaver, verdict } from '$lib/stats';
   import { toast } from '$lib/toast.svelte';
   import { ui } from '$lib/ui.svelte';
   import { onMount } from 'svelte';
@@ -33,7 +34,9 @@
   const model = $derived(modelOf(chosen.device));
   // The numbers of another iPhone are never shown under this one.
   const stats = $derived(answer && answer.id === id ? answer.stats : undefined);
-  const rows = $derived(stats && facts(lang, stats, model));
+  const saver = $derived(chosen.device?.data_saver);
+  const rows = $derived(stats && facts(lang, stats, model, saver));
+  const judged = $derived(stats && verdict(stats));
   const nothing = $derived(!!stats && !stats.events.length && stats.link.last_contact === null && stats.points.every((p) => !p));
 
   onMount(() => {
@@ -75,7 +78,7 @@
   });
 
   async function copy() {
-    const text = diagnosis(lang, stats!, version, model);
+    const text = diagnosis(lang, stats!, version, model, saver);
     try {
       await navigator.clipboard.writeText(text);
       toast.show(t(lang, 'stats_copied'));
@@ -116,8 +119,8 @@
       <h2>{t(lang, 'stats_empty_t')}</h2>
       <p>{forDevice(t(lang, 'stats_empty_d'), model)}</p>
     </section>
-  {:else if stats && rows}
-    <Verdict {lang} {model} verdict={verdict(stats)} oncopy={copy} />
+  {:else if stats && rows && judged}
+    <Verdict {lang} {model} verdict={judged} oncopy={copy} onsave={suggestsSaver(judged, stats.link.route, saver) ? () => nav.go('ajustes') : undefined} />
     <Traffic {lang} {model} {stats} bind:period />
     <div class="cols">
       <Facts title={t(lang, 'stats_connection')} rows={rows.connection} />

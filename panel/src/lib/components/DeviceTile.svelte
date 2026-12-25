@@ -62,6 +62,7 @@
       <span class="row"><span class="led {status}" aria-hidden="true"></span><span class="name">{name}</span></span>
       <span class="word {status}">{word}</span>
       {#if facts}<span class="facts">{facts}</span>{/if}
+      {#if device.data_saver}<span class="facts">{t(lang, 'data_saver')}</span>{/if}
       {#if device.unlock_failed && status === 'locked'}<span class="facts">{t(lang, 'unlock_failed_note', model)}</span>{/if}
     </span>
   </button>
