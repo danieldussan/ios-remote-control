@@ -1,0 +1,58 @@
+# Review: weak networks
+
+## Round 1
+
+`53d30e3055e269a735d077061334af03cd3866aa` (base `main`, merge-base `a5178d8`) | tier high | lenses: Risk (new route, copied text, captures near secrets), Resilience (in-place reconnection, input), Reliability (counts, MCP, 1.x) | reviewer: blind
+
+**Verdict: CHANGES_REQUESTED**
+
+Checks run on this sha: `cargo fmt --check`, `clippy -D warnings` and `cargo test` pass (2 tests ignored by design); panel `bun test` 63 pass, `svelte-check` 0 errors; all `rust/web/*.check.js` pass. Not run: panel production build, desktop app, installers. No real iPhone and no browser: the findings come from reading the code, and none was reproduced by running it.
+
+### Findings
+
+1. **Major | `rust/src/viewer/side.rs:223`, `rust/src/agent/state.rs:256`, `rust/src/device/arrival.rs:13` | A slow capture makes unlocking fail, for the person and for the MCP.**
+   All side requests share one serial queue. A capture may now hold it for 150 s (30 s on `main`), while a lock reading gives up after 10 s.
+   - Data saving on, locked iPhone with automatic unlock, slow link. Control opens and asks for `/still`. "Unlock", or any MCP action that first calls `ensure_unlocked`, waits behind it, reads `None` after 10 s and fails with `LockUnknown`. This also breaks "the MCP keeps working the same".
+   - Worse: the page's automatic retry (`rust/web/still.js:61`) starts a capture after the last reading before the PIN. The PIN opens the iPhone, but the 5 s confirmation loop (`unlock.rs`, end of `run`) gets no reading. It answers `Failed`, deletes the `proven` file and leaves the marker. The marker clears at a later unlocked reading; app passcode prompts stay refused until another PIN unlock.
+   - With data saving off, a fleet thumbnail already in flight can cause the first case too.
+   - Fix: `Ask::Locked` must not wait for a capture. Give it priority by cancelling the capture in flight, or read it over another connection. Test: a pending capture plus a lock reading answered within its limit.
+
+2. **Major | `rust/src/viewer/http.rs:317`, `rust/web/still.js:61` | The new automatic pictures ignore the "typing something private" hold.**
+   Unlock, passcode prompts and saved secrets take `thumbs.hold` ("No picture of the keypad is taken or kept"), but only `Thumbs` looks at it. `/still` goes straight to the iPhone.
+   - A refresh failed on a weak link, so a retry is due in 5 to 60 s (or an action was sent under 900 ms ago). A secret is then typed from the panel or by the AI. The timer fires and captures the screen with it. In a plain text field the value is readable, and it stays on the canvas until the next refresh.
+   - Live video also shows this, and so did a screenshot asked by hand. What is new is a capture nobody asked for, kept on screen.
+   - Fix: put the hold where `/still` can see it (`Kept`), refuse or delay while held, drop a capture that overlapped it, and have the page ask again afterwards.
+
+3. **Major | `rust/src/viewer/session.rs:500` and `:759` | "Taps and keys not sent" is too low, down to 0 during a real loss.**
+   `input_lost` is called only when a `send` fails. Input that arrives while reconnecting is thrown away by `discarding`, gets 503, and is never counted. Neither is what was queued behind the input that failed.
+   - The link drops and reconnecting takes 20 s. The person taps five times and sees "action lost" each time. Statistics and the copied diagnosis still say 0 (or 1, if a tap was what broke the link).
+   - Fix: count each discarded `Request` that is a press, without counting releases or drag points one by one. Test it through `discarding`.
+
+4. **Major | `rust/src/stats/mod.rs:133`, `rust/src/stats/report.rs:73` | After the computer sleeps, old traffic is shown as the last minutes.**
+   Samples carry no time, and `report` uses `now` only for the latency and the header: it takes the newest 60 samples as "the last 5 minutes". On Linux and macOS the 5 s timer does not advance during sleep.
+   - Five minutes of video, laptop closed for an hour, then opened. The 5 min chart, "Total for the period" and the copied diagnosis show the traffic from an hour ago as current, with no gap. The event list uses real times, so the two disagree.
+   - Fix: store the time of each sample and place it by age, leaving `null` where nothing was measured. Test: `report(5, T + 1 h)` has no old bytes.
+
+### Doubts
+
+1. **MCP limit against the queue.** `STILL_WITHIN` (160 s) also covers time spent behind another capture of up to 150 s. The MCP could then say "the iPhone stopped sending" about a capture that had barely begun. Settle with a test: two queued stills, the first one slow.
+2. **Status during an in-place reconnection.** `supervisor.rs` records the drop in the statistics and activity but does not publish a new stage, so `/api/status` keeps saying `streaming` while Statistics says "No connection". Settle by checking what the panel and `list_devices` show with the link cut.
+3. **Real thresholds.** A silent dead link with nobody watching and no input takes about 70 s to notice (two pings of 15 + 20 s), against about 20 s before. It is bounded, and input notices in 10 s. Whether that suits the relay needs the owner's iPhone.
+
+### Spec criteria and lenses
+
+| Criterion | Result |
+|---|---|
+| `/stats` contract: periods, 60 points, codes, control router | ✔ `rust/tests/api.rs:230`, `:1635-1652` |
+| Nothing private in `/stats` or the diagnosis | ✔ numbers and enums, plus relay code, app version and device type (`stats/mod.rs`, `panel/src/lib/stats.ts` `diagnosis`) |
+| Only honest numbers | ✘ findings 3 and 4 |
+| Measuring adds no noticeable traffic | ✔ `/stats` reads memory; latency is timed on connections already made |
+| Captures fail clearly on a slow link | ✔ 503/504 (`viewer/http.rs` tests), `rust/tests/phone.rs:209` |
+| Orders recover on a slow link | ✘ finding 1 (unlock) |
+| Nothing replayed or left pressed after reconnecting | ✔ `discarding` drops input; `inputs` releases contact and keys first |
+| A dead link is noticed | ✔ bounded, see doubt 3 |
+| Data saving off by default and remembered | ✔ `config.rs` test, `rust/tests/api.rs:1683-1707` |
+| No automatic fleet captures with it on | ✔ `thumbs.rs` test |
+| Still picture on demand and after actions, no video | ✔ `still.check.js` and code; not seen in a browser |
+| MCP the same with data saving on | ✘ finding 1 |
+| 1.x: an app without `/still` | ✔ any error but 504 or a timeout falls back to the MCP's own connection |
