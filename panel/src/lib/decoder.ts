@@ -90,16 +90,19 @@ const AGAIN = 60_000;
 const supports = async (codec: string) =>
   (await VideoDecoder.isConfigSupported({ codec }).catch(() => null))?.supported === true;
 
-/** `retry` connects now instead of in a while; a decoder that failed stays away. */
+/**
+ * `retry` connects now instead of in a while. A decoder that failed stays away for that
+ * while all the same: a computer waking up fails once, one that cannot decode always does.
+ */
 export function startDecoder(): { retry: () => void; stop: () => void } {
   let ws: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
-  let broken = false;
+  let notBefore = 0;
   let hevc: boolean | undefined;
 
   function connect() {
-    if (stopped || broken || ws || hevc === undefined) return;
+    if (stopped || ws || hevc === undefined || Date.now() < notBefore) return;
     clearTimeout(timer);
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const socket = new WebSocket(`${proto}://${location.host}/ws/decoder`);
@@ -112,13 +115,13 @@ export function startDecoder(): { retry: () => void; stop: () => void } {
       try {
         socket.send(pack(job.id, await decode(job)));
       } catch {
-        broken = true;
+        notBefore = Date.now() + AGAIN;
         socket.send(pack(job.id));
       }
     };
     socket.onclose = () => {
       ws = undefined;
-      if (!stopped && !broken) timer = setTimeout(connect, AGAIN);
+      if (!stopped) timer = setTimeout(connect, AGAIN);
     };
   }
 

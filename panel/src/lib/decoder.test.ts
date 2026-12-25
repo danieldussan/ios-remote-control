@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { crop, pack, unpack } from './decoder';
+import { crop, pack, startDecoder, unpack } from './decoder';
 
 const message = () =>
   new Uint8Array([0, 0, 1, 2, 4, 146, 9, 228, 4, ...new TextEncoder().encode('avc1'), 7, 8]).buffer;
@@ -33,4 +33,49 @@ test('a screen that does not fit the frame leaves it whole', () => {
   for (const [width, height] of [[0, 0], [1290, 2796], [390, 844]]) {
     deepEqual(crop(frame, { width, height }), frame);
   }
+});
+
+test('a decoder that failed once comes back after a while', async (t) => {
+  const sockets: Socket[] = [];
+  class Socket {
+    onopen?: () => void;
+    onmessage?: (message: { data: ArrayBuffer }) => Promise<void>;
+    onclose?: () => void;
+    constructor() {
+      sockets.push(this);
+    }
+    send() {}
+    close() {}
+  }
+  class Decoder {
+    static isConfigSupported = async () => ({ supported: true });
+    state = 'closed';
+    configure() {
+      throw new Error('the graphics restarted');
+    }
+  }
+  const timers: (() => void)[] = [];
+  let now = 0;
+  const real = { setTimeout, now: Date.now };
+  const fakes = { WebSocket: Socket, VideoDecoder: Decoder, location: { protocol: 'http:', host: 'x' } };
+  Object.assign(globalThis, fakes, { setTimeout: (run: () => void) => timers.push(run) });
+  Date.now = () => now;
+  t.after(() => {
+    Object.assign(globalThis, { setTimeout: real.setTimeout });
+    for (const name of Object.keys(fakes)) delete (globalThis as Record<string, unknown>)[name];
+    Date.now = real.now;
+  });
+
+  const decoder = startDecoder();
+  await new Promise((resolve) => real.setTimeout(resolve, 10));
+  equal(sockets.length, 1);
+  await sockets[0].onmessage!({ data: message() });
+  // The agent closes on the empty answer.
+  sockets[0].onclose!();
+  decoder.retry();
+  equal(sockets.length, 1);
+  now += 60_000;
+  timers.at(-1)!();
+  equal(sockets.length, 2);
+  decoder.stop();
 });
