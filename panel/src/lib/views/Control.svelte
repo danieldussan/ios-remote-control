@@ -53,6 +53,9 @@
       case 'palette':
         ui.palette = true;
         break;
+      case 'secret':
+        ui.typeSecret = id ?? '';
+        break;
       case 'unlock':
         unlock();
         break;

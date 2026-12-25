@@ -7,6 +7,9 @@ import { noIphones, tileActions, tileState } from './fleet';
 import { isKey, parts, T } from './i18n';
 import { startView, VIEWS, viewFromHash } from './nav';
 import { filterByLabel } from './palette';
+import { pinProblem } from './pin';
+import { parsePort } from './port';
+import { asksApproval, bypassFor } from './secrets';
 
 const iphone = (extra: Partial<DeviceState> = {}): DeviceState => ({ id: 'a', name: 'Ana', stage: 'streaming', video: true, ...extra });
 
@@ -88,4 +91,23 @@ test('no style asks anything from outside', () => {
     ok(!/https?:\/\//.test(css), file);
     for (const [, url] of css.matchAll(/url\(\s*['"]?([^'")]+)/g)) ok(/^(\/fonts\/|\.\.?\/|data:|\/_app\/)/.test(url), `${file}: ${url}`);
   }
+});
+
+test('a PIN is 4 or 6 digits, typed twice', () => {
+  equal(pinProblem('1234', '1234'), null);
+  equal(pinProblem('123456', '123456'), null);
+  for (const pin of ['', '123', '12345', '1234567', '12a4', ' 1234']) equal(pinProblem(pin, pin), 'format', pin);
+  equal(pinProblem('1234', '1235'), 'mismatch');
+});
+
+test('asking for approval is the bypass inverted', () => {
+  equal(asksApproval({ owner: true, bypass: true }), false);
+  equal(asksApproval({ owner: true, bypass: false }), true);
+  equal(bypassFor(true), 'off');
+  equal(bypassFor(false), 'on');
+});
+
+test('a typed port is a number in range or nothing', () => {
+  equal(parsePort('49152'), 49152);
+  for (const bad of ['', '0', '65536', '1e3', '-1', '80.5', 'abc']) equal(parsePort(bad), null, bad);
 });

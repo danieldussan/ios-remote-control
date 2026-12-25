@@ -86,10 +86,10 @@
 </dialog>
 
 <style>
-  dialog { width: min(420px, calc(100% - 2 * 16px)); padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--fg); box-shadow: 0 30px 80px #0008; }
-  dialog[open] { display: flex; flex-direction: column; gap: 12px; animation: rise 200ms var(--out); }
-  dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+  dialog { width: min(440px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--fg); box-shadow: 0 30px 80px #0008; }
+  dialog[open] { display: flex; flex-direction: column; gap: 14px; transition: opacity 200ms var(--out), transform 200ms var(--out); @starting-style { opacity: 0; transform: scale(0.96); } }
+  dialog::backdrop { background: #040812b3; backdrop-filter: blur(3px); }
   h2 { overflow-wrap: anywhere; }
   .row { display: flex; gap: 8px; }
-  .row button { flex: 1; }
+  .row button { flex: 1; min-height: 44px; }
 </style>

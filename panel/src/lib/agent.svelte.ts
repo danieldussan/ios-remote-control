@@ -150,6 +150,12 @@ export const api = {
   secrets: () => get<{ names: string[] }>('/api/secrets'),
   saveSecret: (name: string, value: string) => send<unknown>(`/api/secrets/${encodeURIComponent(name)}`, { value }, 'PUT'),
   deleteSecret: (name: string) => send<unknown>(`/api/secrets/${encodeURIComponent(name)}`, undefined, 'DELETE'),
+  setUnlock: (id: string, unlock: { enabled: true; pin: string } | { enabled: false }) => send<unknown>(device(id, '/unlock'), unlock, 'PUT'),
+  typeSecret: (name: string, id: string) =>
+    fetch('/api/secret/type', { method: 'POST', headers: { 'content-type': 'application/json', 'x-ares-actor': 'person' }, body: JSON.stringify({ name, device: id }) }).then((r) => j<{ pasted?: boolean }>(r)),
+  version: () => get<{ version: string }>('/api/version'),
+  settings: () => get<{ keep_activity: boolean }>('/api/settings'),
+  setSettings: (keep_activity: boolean) => send<unknown>('/api/settings', { keep_activity }, 'PUT'),
   lock: (id: string) => send<unknown>(device(id, '/lock'), {}),
   // The header says a person asked, not the AI.
   unlock: (id: string) =>

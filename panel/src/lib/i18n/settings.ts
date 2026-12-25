@@ -59,5 +59,19 @@ export const settings = {
     es: 'Una sola vez, con {name} conectado por cable. Después podrás conectar sin él.',
     en: 'Once, with {name} plugged in. Afterwards you can connect without the cable.',
     pt: 'Uma única vez, com {name} no cabo. Depois você conecta sem ele.'
-  }
+  },
+  this_iphone: { es: 'Este iPhone', en: 'This iPhone', pt: 'Este iPhone' },
+  which_iphone: { es: 'Qué iPhone', en: 'Which iPhone', pt: 'Qual iPhone' },
+  connection: { es: 'Conexión', en: 'Connection', pt: 'Conexão' },
+  auto_unlock: { es: 'Desbloqueo automático', en: 'Automatic unlock', pt: 'Desbloqueio automático' },
+  auto_unlock_d: { es: 'Usa el PIN guardado. Quien controle tu IA podrá entrar.', en: 'Uses the saved PIN. Whoever controls your AI can get in.', pt: 'Usa o PIN salvo. Quem controlar sua IA poderá entrar.' },
+  saved: { es: 'Guardado', en: 'Saved', pt: 'Salvo' },
+  remove_t: { es: '¿Quitar {name}?', en: 'Remove {name}?', pt: 'Remover {name}?' },
+  remote_switch: { es: 'Entrar desde tu teléfono', en: 'Sign in from your phone', pt: 'Entrar pelo seu telefone' },
+  remote_switch_d: { es: 'Por tu red de Tailscale, nunca pública.', en: 'Over your Tailscale network, never public.', pt: 'Pela sua rede Tailscale, nunca pública.' },
+  show_qr: { es: 'Ver QR', en: 'Show QR', pt: 'Ver QR' },
+  application: { es: 'Aplicación', en: 'Application', pt: 'Aplicativo' },
+  version: { es: 'Versión {version}', en: 'Version {version}', pt: 'Versão {version}' },
+  keep_activity: { es: 'Guardar el registro en este equipo', en: 'Keep the log on this computer', pt: 'Guardar o registro neste computador' },
+  keep_activity_d: { es: 'Se guarda lo que pasó, nunca lo que se escribió.', en: 'What happened is kept, never what was typed.', pt: 'Guarda o que aconteceu, nunca o que foi digitado.' }
 } as const;

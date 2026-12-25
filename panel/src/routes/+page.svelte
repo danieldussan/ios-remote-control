@@ -6,16 +6,19 @@
   import Login from '$lib/components/Login.svelte';
   import Notices from '$lib/components/Notices.svelte';
   import SecretRequest from '$lib/components/SecretRequest.svelte';
-  import Settings from '$lib/components/Settings.svelte';
   import Shell from '$lib/components/Shell.svelte';
+  import TypeSecret from '$lib/components/TypeSecret.svelte';
   import Toast from '$lib/components/ui/Toast.svelte';
   import { deviceName, hasList } from '$lib/devices';
   import { detectLang, t, type Lang } from '$lib/i18n';
   import { startView, viewFromHash } from '$lib/nav';
   import { nav } from '$lib/nav.svelte';
+  import { ui } from '$lib/ui.svelte';
   import { toView } from '$lib/view';
   import Control from '$lib/views/Control.svelte';
   import Fleet from '$lib/views/Fleet.svelte';
+  import Secrets from '$lib/views/Secrets.svelte';
+  import Settings from '$lib/views/Settings.svelte';
   import Soon from '$lib/views/Soon.svelte';
   import { onMount } from 'svelte';
 
@@ -69,10 +72,15 @@
       <Fleet {lang} {devices} />
     {:else if shown === 'automatizar' || shown === 'asistente'}
       <Soon {lang} view={shown} />
+    {:else if shown === 'secretos'}
+      <Secrets {lang} {devices} />
     {:else}
-      <Settings {lang} ai={false} onclose={() => nav.go(startView(devices.length))} />
+      <Settings {lang} {devices} />
     {/if}
   </Shell>
+{/if}
+{#if ui.typeSecret && view.kind !== 'key' && view.kind !== 'account'}
+  <TypeSecret {lang} id={ui.typeSecret} onclose={() => (ui.typeSecret = '')} />
 {/if}
 <SecretRequest {lang} />
 <Toast />

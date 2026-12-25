@@ -23,8 +23,8 @@
 
 <style>
   fieldset { display: flex; flex-wrap: wrap; gap: 3px; margin: 0; padding: 3px; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
-  label { flex: 1; display: flex; cursor: pointer; }
-  span { flex: 1; display: grid; place-items: center; min-height: 36px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 500; white-space: nowrap; transition: background-color 150ms; }
+  label { flex: 1 0 auto; display: flex; max-width: 100%; cursor: pointer; }
+  span { flex: 1; display: grid; place-items: center; min-height: 36px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 500; text-align: center; overflow-wrap: anywhere; transition: background-color 150ms; }
   input:checked + span { background: var(--panel); color: var(--sig); box-shadow: 0 1px 4px #0003; }
   input:focus-visible + span { outline: 2px solid var(--sig); outline-offset: 1px; }
   fieldset:disabled { opacity: 0.5; }
