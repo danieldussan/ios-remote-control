@@ -24,7 +24,7 @@ use tokio::{
 use crate::{
     activity::Activity,
     agent::state::Vitals,
-    device::{AccessUnit, Device, Input, Stream, broken},
+    device::{AccessUnit, Device, Input, Probe, Stream, broken},
     secret::Secret,
     stats::Stats,
     turn::{Person, now_ms},
@@ -727,13 +727,20 @@ fn only_captures(hub: &Hub, held: &Cell<bool>) -> bool {
     !hub.watched() && !held.get()
 }
 
-/// Pumps the open stream, of level `open`, until it has to end, or fails.
+/// What the open stream was asked to be.
+struct Opened {
+    level: Level,
+    h264: bool,
+}
+
+/// Pumps the open stream until it has to end, or fails.
 async fn video<'a>(
-    device: &mut Device,
     slot: &mut Option<Stream>,
+    mut restart: impl AsyncFnMut() -> anyhow::Result<Stream>,
+    opened: Opened,
+    probe: Option<&Probe>,
     hub: &Hub,
     held: &Cell<bool>,
-    open: Level,
     gate: &'a Gate<()>,
 ) -> anyhow::Result<Over<'a>> {
     let mut wait = KeyWait::default();
@@ -768,17 +775,18 @@ async fn video<'a>(
                         if !should_be_open(true, hub.unwatched(now), held.get()) {
                             return Ok(Over::Unwatched);
                         }
-                        if hub.needs_h264(now) != device.h264 {
+                        if hub.needs_h264(now) != opened.h264 {
                             return Ok(Over::Codec);
                         }
-                        if hub.kept.auto()
-                            && sampler.due(now)
-                            && let Ok(ask) = device.round_trip()
+                        // Asked even when a person chose the level, which ignores it: the
+                        // iPhone may close a connection left idle.
+                        if sampler.due(now)
+                            && let Some(probe) = probe.filter(|probe| probe.alive())
                         {
-                            sampler.start(now, ask);
+                            sampler.start(now, probe.ask());
                         }
                         // The gate is taken only between two sends.
-                        if change_level(open, hub.level(), held.get())
+                        if change_level(opened.level, hub.level(), held.get())
                             && let Ok(shut) = gate.try_lock()
                         {
                             return Ok(Over::Level(shut));
@@ -790,9 +798,9 @@ async fn video<'a>(
                         let mut captures = hub.captures();
                         if round.is_none() && captures.wants_round() {
                             captures.round_started();
-                            match device.round_trip() {
-                                Ok(ask) => round = Some(trip(ask)),
-                                Err(_) => captures.round_failed(),
+                            match probe {
+                                Some(probe) => round = Some(trip(probe.ask())),
+                                None => captures.round_failed(),
                             }
                             asked = None;
                         }
@@ -834,7 +842,7 @@ async fn video<'a>(
                 have_key = false;
                 hub.captures().freshen();
                 round = None;
-                match start_stream(device).await {
+                match restart().await {
                     Ok(stream) => *slot = Some(stream),
                     Err(error) if !broken(&error) && only_captures(hub, held) => {
                         eprintln!("capture: {error:#}");
@@ -899,11 +907,13 @@ async fn viewing(
 ) -> anyhow::Result<()> {
     // Kept while one stream is replaced by another.
     let mut shut = None;
+    let mut probe: Option<Probe> = None;
     loop {
         let mut beat = pin!(sleep(PING_EVERY));
         let mut misses = 0;
         while !should_be_open(false, hub.unwatched(Instant::now()), held.get()) {
             shut = None;
+            probe = None;
             tokio::select! {
                 () = hub.subscribed() => {}
                 () = &mut beat => {
@@ -921,6 +931,18 @@ async fn viewing(
         device.bitrate_cap = level.ceiling();
         device.h264 = hub.needs_h264(Instant::now());
         hub.captures().freshen();
+        // Before the stream: opening it holds the tunnel for a round trip.
+        if !probe.as_ref().is_some_and(Probe::alive) {
+            probe = match timeout(START_TIMEOUT, device.probe()).await {
+                Ok(Ok(probe)) => Some(probe),
+                Ok(Err(error)) if broken(&error) => return Err(error),
+                Ok(Err(error)) => {
+                    eprintln!("lag: {error:#}");
+                    None
+                }
+                Err(_) => None,
+            };
+        }
         match start_stream(device).await {
             Ok(stream) => *slot = Some(stream),
             Err(error) if !broken(&error) && only_captures(hub, held) => {
@@ -933,7 +955,12 @@ async fn viewing(
             Err(error) => return Err(error),
         }
         drop(shut.take());
-        match video(device, slot, hub, held, level, gate).await? {
+        let opened = Opened {
+            level,
+            h264: device.h264,
+        };
+        let restart = async || start_stream(device).await;
+        match video(slot, restart, opened, probe.as_ref(), hub, held, gate).await? {
             Over::Codec => return Ok(()),
             Over::Level(guard) => shut = Some(guard),
             Over::Unwatched => {}
@@ -1596,5 +1623,88 @@ mod tests {
         let kept = Kept::default();
         Hub::with(kept.clone()).set_level(Level::Light);
         assert_eq!(Hub::with(kept).level(), Level::Light);
+    }
+}
+
+/// The loop that pumps a stream, over a fake tunnel to a slow peer.
+#[cfg(test)]
+mod tunnel_tests {
+    use idevice::{RsdService, lockdown::LockdownClient};
+
+    use super::*;
+    use crate::device::fake::{self, Fake};
+
+    const TRIP: Duration = Duration::from_millis(600);
+
+    struct Rig {
+        peer: Fake,
+        port: u16,
+        hub: Hub,
+        probe: Probe,
+        stream: Option<Stream>,
+    }
+
+    async fn rig() -> Rig {
+        let (mut adapter, peer) = fake::tunnel(TRIP);
+        let video = adapter.bind_udp(0).await.unwrap();
+        let port = video.local_port();
+        let lockdown = adapter.connect(fake::PORT).await.unwrap();
+        let client = <LockdownClient as RsdService>::from_stream(Box::new(lockdown));
+        Rig {
+            peer,
+            port,
+            hub: Hub::new(),
+            probe: Probe::new(client.await.unwrap()),
+            stream: Some(Stream::fake(video)),
+        }
+    }
+
+    /// Runs the loop beside `test`.
+    async fn pumping<T>(rig: &mut Rig, test: impl AsyncFnOnce(&Hub, &mut Fake, u16) -> T) -> T {
+        let Rig {
+            peer,
+            port,
+            hub,
+            probe,
+            stream,
+        } = rig;
+        let held = Cell::new(false);
+        let gate = Gate::new(());
+        let restart = async || bail!("no restart");
+        let opened = Opened {
+            level: hub.level(),
+            h264: true,
+        };
+        let pump = video(stream, restart, opened, Some(probe), hub, &held, &gate);
+        tokio::select! {
+            ended = pump => panic!("the loop ended: {:?}", ended.map(|_| ())),
+            done = test(hub, peer, *port) => done,
+        }
+    }
+
+    #[tokio::test]
+    async fn measuring_the_lag_does_not_stop_the_video() {
+        let mut rig = rig().await;
+        let mut page = rig.hub.subscribe(true);
+        let longest = pumping(&mut rig, async |hub, peer, port| {
+            let mut sequence = 0;
+            let mut longest = Duration::ZERO;
+            let mut last = Instant::now();
+            // Long enough for the question of every two seconds to be asked and answered.
+            for n in 0..160 {
+                for packet in fake::picture(&mut sequence, n == 0, 0) {
+                    peer.datagram(port, packet);
+                }
+                page.recv().await.unwrap();
+                longest = longest.max(last.elapsed());
+                last = Instant::now();
+                sleep(Duration::from_millis(20)).await;
+            }
+            let lag = hub.kept.chooser().lag(Instant::now()).expect("a lag");
+            assert!(lag >= TRIP, "{lag:?}");
+            longest
+        })
+        .await;
+        assert!(longest < TRIP / 3, "the video waited {longest:?}");
     }
 }

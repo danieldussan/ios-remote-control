@@ -194,7 +194,8 @@ async fn drain_audio(socket: UdpSocketHandle, peer: Peer) {
 
 pub struct Stream {
     pub rctl: Rctl,
-    client: DisplayServiceClient<Box<dyn ReadWrite>>,
+    /// `None` only in tests, where nothing was started on an iPhone.
+    client: Option<DisplayServiceClient<Box<dyn ReadWrite>>>,
     video: UdpSocketHandle,
     audio: JoinHandle<()>,
     peer: Peer,
@@ -294,13 +295,23 @@ impl Stream {
             }
         };
 
+        let audio = tokio::spawn(drain_audio(audio, audio_peer));
+        Ok(Stream::over(Some(client), video, audio, peer))
+    }
+
+    fn over(
+        client: Option<DisplayServiceClient<Box<dyn ReadWrite>>>,
+        video: UdpSocketHandle,
+        audio: JoinHandle<()>,
+        peer: Peer,
+    ) -> Stream {
         let mut feedback = interval(Duration::from_millis(50));
         feedback.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        Ok(Stream {
+        Stream {
             rctl: Rctl::default(),
             client,
             video,
-            audio: tokio::spawn(drain_audio(audio, audio_peer)),
+            audio,
             peer,
             pictures: Pictures::default(),
             liveness: interval(Duration::from_secs(1)),
@@ -315,7 +326,18 @@ impl Stream {
             packets_in_frame: 0,
             last_frame_packets: 0,
             last_frame_ts: 0,
-        })
+        }
+    }
+
+    /// A stream read from `video`, for tests over a fake tunnel.
+    #[cfg(test)]
+    pub(crate) fn fake(video: UdpSocketHandle) -> Stream {
+        let peer = Peer {
+            rtcp_port: 50001,
+            our_ssrc: 1,
+            device_ssrc: 2,
+        };
+        Stream::over(None, video, tokio::spawn(async {}), peer)
     }
 
     /// Next picture. RTCP feedback is only sent while this is being polled, so
@@ -346,8 +368,10 @@ impl Stream {
 
     pub async fn stop(mut self) {
         self.audio.abort();
-        // Bounded: a dead link must not hang the exit.
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.client.stop_media_stream()).await;
+        if let Some(client) = &mut self.client {
+            // Bounded: a dead link must not hang the exit.
+            let _ = tokio::time::timeout(Duration::from_secs(5), client.stop_media_stream()).await;
+        }
     }
 
     fn receive(&mut self, data: &[u8]) -> Option<AccessUnit> {

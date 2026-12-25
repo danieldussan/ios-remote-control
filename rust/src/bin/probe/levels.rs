@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use ios_viewer::device::{Device, Input, Stream};
-use tokio::time::{MissedTickBehavior, interval, sleep, sleep_until};
+use ios_viewer::device::{Device, Input, Probe, Stream};
+use tokio::time::{MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
 const ROUND_TRIP_EVERY: Duration = Duration::from_secs(2);
 /// What `connect` waits before giving up.
@@ -37,8 +37,9 @@ pub async fn levels(
     let mut stopped = Instant::now();
     for &cap in caps.iter().chain(caps) {
         device.bitrate_cap = (cap > 0).then(|| cap * 1000);
+        let probe = device.probe().await?;
         let mut stream = super::start_stream(device).await?;
-        let run = measure(device, &mut stream, input.as_mut(), cap, secs, stopped).await;
+        let run = measure(&probe, &mut stream, input.as_mut(), cap, secs, stopped).await;
         // The end of the run may have cut a swipe in half: let go while the stream is open.
         if let Some(input) = input.as_mut() {
             input.touch(false, MIDDLE, MIDDLE).await?;
@@ -55,7 +56,7 @@ pub async fn levels(
 }
 
 async fn measure(
-    device: &Device,
+    probe: &Probe,
     stream: &mut Stream,
     input: Option<&mut Input>,
     cap: u64,
@@ -84,12 +85,10 @@ async fn measure(
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            match device.round_trip()?.await {
-                Ok(taken) => round_trips.push(taken.as_millis() as u64),
-                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                    round_trips.push(GAVE_UP_MS)
-                }
-                Err(error) => return Err(anyhow::Error::from(error).context("round trip")),
+            match timeout(Duration::from_millis(GAVE_UP_MS), probe.ask()).await {
+                Ok(Ok(taken)) => round_trips.push(taken.as_millis() as u64),
+                Err(_) => round_trips.push(GAVE_UP_MS),
+                Ok(Err(error)) => return Err(anyhow::Error::from(error).context("round trip")),
             }
         }
     };

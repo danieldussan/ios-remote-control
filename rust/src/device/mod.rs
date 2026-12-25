@@ -2,6 +2,8 @@
 
 pub mod arrival;
 pub mod ddi;
+#[cfg(test)]
+pub(crate) mod fake;
 mod h264;
 mod input;
 pub mod lockdown;
@@ -9,6 +11,7 @@ mod lockstate;
 pub mod model;
 mod offer;
 pub mod pairing;
+pub mod probe;
 pub mod services;
 pub mod stream;
 pub mod tunnel;
@@ -28,6 +31,7 @@ use idevice::{
 use crate::stats::Meter;
 
 pub use input::Input;
+pub use probe::Probe;
 pub use stream::{AccessUnit, Rctl, Stream};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +146,9 @@ impl Device {
 
     async fn lockdown(&mut self) -> anyhow::Result<LockdownClient> {
         // In two parts: opening the port is one round trip, timed at no extra traffic.
-        let port = self.lockdown_port()?;
+        let name = LockdownClient::rsd_service_name();
+        let service = self.tunnel.handshake.services.get(&*name);
+        let port = service.context("lockdown service: not offered")?.port;
         let start = Instant::now();
         // The errors keep their type: `broken` reads it.
         let stream = self.tunnel.adapter.connect(port).await;
@@ -153,22 +159,10 @@ impl Device {
             .context("lockdown service")
     }
 
-    fn lockdown_port(&self) -> anyhow::Result<u16> {
-        let name = LockdownClient::rsd_service_name();
-        let service = self.tunnel.handshake.services.get(&*name);
-        Ok(service.context("lockdown service: not offered")?.port)
-    }
-
-    /// Opens a port inside the tunnel and drops it, behind whatever video is queued there,
-    /// so the time says how late the video is. Borrows nothing: it runs beside a stream.
-    pub fn round_trip(&self) -> anyhow::Result<impl Future<Output = io::Result<Duration>> + use<>> {
-        let port = self.lockdown_port()?;
-        let mut adapter = self.tunnel.adapter.clone();
-        Ok(async move {
-            let start = Instant::now();
-            adapter.connect(port).await?;
-            Ok(start.elapsed())
-        })
+    /// A connection for timing round trips. Open it before a stream: the tunnel stands
+    /// still while it does.
+    pub async fn probe(&mut self) -> anyhow::Result<Probe> {
+        Ok(Probe::new(self.lockdown().await?))
     }
 
     async fn value(
