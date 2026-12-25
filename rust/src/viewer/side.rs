@@ -287,6 +287,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::arrival::QUEUED_WITHIN;
 
     #[tokio::test(start_paused = true)]
     async fn a_lock_reading_does_not_wait_behind_a_picture() {
@@ -311,6 +312,32 @@ mod tests {
         tokio::select! {
             () = session => unreachable!("the asker is alive"),
             locked = unlock => assert!(matches!(locked, Ok(Ok(true)))),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_capture_behind_a_slow_one_is_answered_within_its_limit() {
+        let (asker, mut asks) = mpsc::channel(4);
+        // Each one takes all but the ceiling, a byte at a time.
+        let session = lanes(
+            &mut asks,
+            async |ask| {
+                let Ask::Still(reply) = ask else { return };
+                tokio::time::sleep(Duration::from_secs(149)).await;
+                let _ = reply.send(Ok(Vec::new()));
+            },
+            async |_others| pending::<()>().await,
+        );
+        let mcp = async {
+            let (first, _first) = oneshot::channel();
+            let (second, picture) = oneshot::channel();
+            assert!(asker.send(Ask::Still(first)).await.is_ok());
+            assert!(asker.send(Ask::Still(second)).await.is_ok());
+            timeout(QUEUED_WITHIN, picture).await
+        };
+        tokio::select! {
+            () = session => unreachable!("the asker is alive"),
+            picture = mcp => assert!(picture.is_ok(), "given up while still queued"),
         }
     }
 }

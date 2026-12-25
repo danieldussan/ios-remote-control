@@ -9,11 +9,9 @@ use anyhow::{Context, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::stats::Reason;
+use crate::{device::arrival::QUEUED_WITHIN, stats::Reason};
 
 const STATUS_WITHIN: Duration = Duration::from_secs(5);
-/// A capture may arrive for 150 s before the app gives it up.
-const STILL_WITHIN: Duration = Duration::from_secs(160);
 /// Above any picture of a screen.
 const PICTURE_LIMIT: u64 = 64 << 20;
 /// The app may have to open the video stream before it can send the input.
@@ -117,7 +115,7 @@ impl Viewer {
     pub async fn still(&self) -> anyhow::Result<Option<Vec<u8>>> {
         let viewer = self.clone();
         let answer = tokio::task::spawn_blocking(move || {
-            http(STILL_WITHIN)
+            http(QUEUED_WITHIN)
                 .get(format!("{}/still", viewer.base))
                 .header("Cookie", &viewer.cookie)
                 .call()?

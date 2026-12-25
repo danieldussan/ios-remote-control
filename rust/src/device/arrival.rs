@@ -12,6 +12,9 @@ const SILENCE: Duration = Duration::from_secs(20);
 /// However steady the trickle.
 const CEILING: Duration = Duration::from_secs(150);
 
+/// What whoever asked for a capture waits: one ahead of it in the queue, then its own.
+pub const QUEUED_WITHIN: Duration = Duration::from_secs(2 * CEILING.as_secs() + 10);
+
 /// Runs `work` while `received`, the bytes of its connection, keeps growing.
 pub async fn arriving<T>(
     received: impl Fn() -> u64,
