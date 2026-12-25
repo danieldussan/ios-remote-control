@@ -1,6 +1,16 @@
 # Live spike: lock state, battery, keypad, pictures
 
-**Status: not run.** Probes written and compiled; every result below is still empty.
+**Status: run 2026-12-24 with the owner. Results in "Results" below; the empty tables are the plan and stay as written.**
+
+## Results
+- `getlockstate`: "is not implemented" on both iPhones (iOS 27.2.1). Not usable.
+- **Chosen source: lockdown `PasswordProtected`.** true = locked. Read true: locked screen off, keypad showing (A and B). Read false: in use, and A opened by Face ID while still on the lock screen.
+- So 02c must treat false as unlocked but still swipe up before it answers. The notification proxy is not needed.
+- Time per reading: B (USB) 3-7 ms; A (Tailscale) 130-210 ms. Both links had occasional `device socket io failed` after 5-8 s: a failed read means unknown, never unlocked.
+- Wake on B (`probe wake`, once): lock screen 0.3-1.5 s after home; keypad between 1.7 and 4.5 s after the swipe (Face ID is tried first). **Waits: 1800 ms after home, 5000 ms after swipe.**
+- Full sequence on B, once: PIN (4 digits) typed in 284 ms, read unlocked 259 ms later. About 10 s in total.
+- Not verified: wake timing on A, `--wait-*` over a slow link, captures beside a stream (step 6), whether polling every 15 s affects auto-lock, iPhones with a home button.
+
 Task: `tasks/01-spike.md`. Needs the owner present and their OK. A = over Tailscale, B = over USB, both iOS 27.2.1.
 
 ## Before

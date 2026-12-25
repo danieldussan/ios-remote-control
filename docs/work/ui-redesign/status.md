@@ -1,16 +1,16 @@
 # Status: ui-redesign
 
 - [x] Owner: approved decisions 1 to 5 of `plan.md` as recommended; activity log optionally kept on disk (spec 11)
-- [ ] 00 foundation
-- [ ] A 01 spike (owner present), result in `spike.md`
-- [ ] A 02a vitals, thumbnails, tile actions
-- [ ] A 02b activity
+- [x] 00 foundation
+- [x] A 01 spike (owner present), result in `spike.md`
+- [x] A 02a vitals, thumbnails, tile actions
+- [x] A 02b activity
 - [ ] A 02c automatic unlock (blocked by 01)
-- [ ] B 03a shell and fleet
-- [ ] B 03b secrets and settings
-- [ ] B 03c wizard, desktop, docs
-- [ ] C 04a control layout
-- [ ] C 04b states and activity
+- [x] B 03a shell and fleet
+- [x] B 03b secrets and settings
+- [x] B 03c wizard, desktop, docs
+- [x] C 04a control layout
+- [x] C 04b states and activity
 - [ ] Merge, QA with a recording (1200, 1000, 390 px; light, dark; keyboard; 1, 3 and 10 iPhones; es, en, pt)
 - [ ] Blind review (lenses in `plan.md`)
 - [ ] Live check
