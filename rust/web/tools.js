@@ -2,7 +2,7 @@
 import { lang, t } from "./i18n.js";
 import { switchKeyboard } from "./input.js";
 import { request, send } from "./remote.js";
-import { $, busy, done, failed, showAiBusy, showLink, state } from "./ui.js";
+import { $, busy, done, failed, showAiBusy, showInfo, state } from "./ui.js";
 
 // ---- screenshot ----
 
@@ -129,7 +129,7 @@ async function askInfo() {
   const response = await request("info");
   if (!response) return;
   const info = await response.json();
-  showLink(info.link);
+  showInfo(info);
   showAiBusy(info.busy === "ai");
 }
 
@@ -153,13 +153,13 @@ const LIGHT = "iosrc-light";
 
 function setupLight() {
   const button = $("#light");
-  const show = (on) => button.setAttribute("aria-pressed", String(on));
+  const show = (on) => button.setAttribute("aria-checked", String(on));
   show(localStorage.getItem(LIGHT) === "1");
   // The agent forgets the choice when it restarts; the page is what remembers it.
   if (localStorage.getItem(LIGHT) === "1") request("quality", { light: true });
   button.addEventListener("click", () =>
     busy(button, async () => {
-      const on = button.getAttribute("aria-pressed") !== "true";
+      const on = button.getAttribute("aria-checked") !== "true";
       if (!(await request("quality", { light: on }))) return failed(t("mode_failed"));
       localStorage.setItem(LIGHT, on ? "1" : "0");
       show(on);
@@ -172,6 +172,7 @@ export function setupTools() {
   setupAiNotice();
   setupLight();
   screenshot("#shot-save", save, t("shot_failed"));
+  screenshot("#shot", save, t("shot_failed"));
   screenshot("#shot-copy", copy, t("shot_copy_failed"));
   $("#shot-copy").hidden = !window.ClipboardItem;
   setupClipboard();

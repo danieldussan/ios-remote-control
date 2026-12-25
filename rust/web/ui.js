@@ -1,5 +1,6 @@
 // Status, messages and everything about how the page looks.
 import { t } from "./i18n.js";
+import { setupTabs } from "./tabs.js";
 
 export const $ = (selector) => document.querySelector(selector);
 
@@ -52,8 +53,16 @@ export const failed = (text) => toast("#failed", text);
 export const showAiBusy = (busy) => ($("#ai-card").hidden = !busy);
 
 const LINKS = ["usb", "network", "replay"];
-export const showLink = (link) =>
-  ($("#link").textContent = LINKS.includes(link) ? t(`link_${link}`) : "");
+
+/** The header line and the "this iPhone" card. What the agent does not know is left out. */
+export function showInfo({ ios, link, battery, auto_unlock: auto }) {
+  const via = LINKS.includes(link) ? t(`link_${link}`) : "";
+  const charge = Number.isFinite(battery) ? `${t("battery")} ${battery} %` : "";
+  $("#meta").textContent = [ios && `iOS ${ios}`, via, charge].filter(Boolean).join(" · ");
+  $("#connection").textContent = via || "—";
+  $("#auto-unlock").textContent = typeof auto === "boolean" ? t(auto ? "on" : "off") : "—";
+}
+
 export const showFps = (fps) => ($("#fps").textContent = state() === "live" ? `${fps} fps` : "");
 
 // ---- zoom and fullscreen ----
@@ -76,18 +85,8 @@ export function toggleFullscreen() {
   change.catch(() => failed(t("no_fullscreen")));
 }
 
-// Beside the iPhone on wide screens; closed under it on narrow ones.
-function setupPanels() {
-  const wide = matchMedia("(min-width: 761px)");
-  const fit = () => {
-    for (const panel of document.querySelectorAll("details.panel")) panel.open = wide.matches;
-  };
-  wide.addEventListener("change", fit);
-  fit();
-}
-
 export function setupView() {
-  setupPanels();
+  setupTabs($(".tabs"));
   $("#zoom-out").addEventListener("click", () => zoom(level - 1));
   $("#zoom-in").addEventListener("click", () => zoom(level + 1));
   $("#zoom-fit").addEventListener("click", () => zoom(ZOOMS.indexOf(1)));
@@ -98,7 +97,7 @@ export function setupView() {
     full.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement))),
   );
   // Buttons never take the focus from the iPhone keyboard. Keyboard users still reach them.
-  const controls = "header button, .dock button, .panel button, #ai-card button, summary";
+  const controls = "header button, .dock button, .tools button, #ai-card button, #overlay button";
   for (const button of document.querySelectorAll(controls)) {
     button.addEventListener("mousedown", (event) => event.preventDefault());
   }
