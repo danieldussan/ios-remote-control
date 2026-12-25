@@ -17,7 +17,6 @@ futures-core = "0.3"
 futures-util = "0.3.34"
 idevice = { git = "https://github.com/jkcoxson/idevice", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", features = [
   "usbmuxd", "springboardservices", "tcp", "tunnel_tcp_stack", "core_device_proxy", "core_device", "display_stream", "remote_pairing", "rsd", "amfi", "cryptexd", "pair",
-  "syslog_relay", "dvt",
 ] }
 gethostname = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
