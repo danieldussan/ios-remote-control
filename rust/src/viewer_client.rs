@@ -9,7 +9,13 @@ use anyhow::{Context, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::stats::Reason;
+
 const STATUS_WITHIN: Duration = Duration::from_secs(5);
+/// A capture may arrive for 150 s before the app gives it up.
+const STILL_WITHIN: Duration = Duration::from_secs(160);
+/// Above any picture of a screen.
+const PICTURE_LIMIT: u64 = 64 << 20;
 /// The app may have to open the video stream before it can send the input.
 const INPUT_WITHIN: Duration = Duration::from_secs(25);
 
@@ -104,6 +110,31 @@ impl Viewer {
             base: format!("http://127.0.0.1:{}{path}", seen.viewer_port?),
             cookie: format!("iosrc={}", seen.viewer_token.as_ref()?),
         })
+    }
+
+    /// The screen as the app takes it. `None` when this app cannot give it, an error
+    /// when the iPhone stopped sending: that one must not be tried again.
+    pub async fn still(&self) -> anyhow::Result<Option<Vec<u8>>> {
+        let viewer = self.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            http(STILL_WITHIN)
+                .get(format!("{}/still", viewer.base))
+                .header("Cookie", &viewer.cookie)
+                .call()?
+                .body_mut()
+                .with_config()
+                .limit(PICTURE_LIMIT)
+                .read_to_vec()
+        })
+        .await
+        .context("viewer request")?;
+        match answer {
+            Ok(image) => Ok(Some(image)),
+            Err(ureq::Error::StatusCode(504) | ureq::Error::Timeout(_)) => {
+                Err(Reason::Stalled.into())
+            }
+            Err(_) => Ok(None),
+        }
     }
 
     async fn post(&self, route: &'static str, body: Value) -> anyhow::Result<()> {

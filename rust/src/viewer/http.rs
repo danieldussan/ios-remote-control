@@ -30,6 +30,7 @@ use super::{
     session::{self, Command, Hub, PasteboardGuard},
     side::Ask,
 };
+use crate::stats::Reason;
 
 const COOKIE: &str = "iosrc";
 pub(crate) const ACTOR: &str = "x-ares-actor";
@@ -292,9 +293,29 @@ fn answered(response: Option<impl IntoResponse>) -> Response {
     }
 }
 
+/// 504 when the iPhone stopped sending, 503 for every other way of having no picture.
+fn pictured(picture: Option<Result<Vec<u8>, Reason>>) -> Response {
+    match picture {
+        Some(Ok(image)) => {
+            // PNG when the iPhone refuses JPEG.
+            let kind = match image::guess_format(&image) {
+                Ok(image::ImageFormat::Png) => "image/png",
+                _ => "image/jpeg",
+            };
+            ([(header::CONTENT_TYPE, kind)], image).into_response()
+        }
+        Some(Err(Reason::Stalled)) => StatusCode::GATEWAY_TIMEOUT.into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
 async fn screenshot(Extension(app): Shared) -> Response {
-    let png = ask(&app, Ask::Screenshot).await;
-    answered(png.map(|png| ([(header::CONTENT_TYPE, "image/png")], png)))
+    pictured(ask(&app, Ask::Screenshot).await)
+}
+
+/// The screen now, small: what control without video shows.
+async fn still(Extension(app): Shared) -> Response {
+    pictured(ask(&app, Ask::Still).await)
 }
 
 async fn copied(Extension(app): Shared) -> Response {
@@ -319,6 +340,9 @@ async fn info(Extension(app): Shared) -> Response {
     let mut info = json!(app.hub.reported());
     info["link"] = app.link.into();
     info["busy"] = json!(busy);
+    if let Some((width, height)) = app.hub.stats().screen_size() {
+        info["screen"] = json!([width, height]);
+    }
     Json(info).into_response()
 }
 
@@ -455,6 +479,7 @@ pub(crate) fn router(apps: Apps) -> Router {
                 .route(&at("/restart"), post(restart))
                 .route(&at("/quality"), post(quality))
                 .route(&at("/screenshot"), get(screenshot))
+                .route(&at("/still"), get(still))
                 .route(&at("/language"), get(language))
                 .route(&at("/info"), get(info))
                 .route(&at("/activity"), get(activity))
@@ -616,6 +641,53 @@ mod tests {
         assert_eq!(status().await, StatusCode::SERVICE_UNAVAILABLE);
         GUARD.enter();
         assert_eq!(status().await, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn a_still_picture_says_its_format_and_why_there_is_none() {
+        let (asks, mut queue) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let answers = [
+                Some(Ok(b"\xff\xd8\xff\xe0".to_vec())),
+                Some(Ok(b"\x89PNG\r\n\x1a\n".to_vec())),
+                Some(Err(Reason::Stalled)),
+                Some(Err(Reason::Link)),
+                None,
+            ];
+            for answer in answers {
+                let Some(Ask::Still(reply)) = queue.recv().await else {
+                    panic!("no still was asked");
+                };
+                if let Some(answer) = answer {
+                    let _ = reply.send(answer);
+                }
+            }
+        });
+        let ask = async || {
+            let response = still(app(asks.clone())).await;
+            let kind = response.headers().get(header::CONTENT_TYPE);
+            let kind = kind.and_then(|kind| kind.to_str().ok()).map(str::to_owned);
+            (response.status().as_u16(), kind.unwrap_or_default())
+        };
+        assert_eq!(ask().await, (200, "image/jpeg".into()));
+        assert_eq!(ask().await, (200, "image/png".into()));
+        assert_eq!(ask().await.0, 504);
+        assert_eq!(ask().await.0, 503);
+        assert_eq!(ask().await.0, 503);
+    }
+
+    #[tokio::test]
+    async fn info_gives_the_screen_once_a_capture_was_read() {
+        let app = app(mpsc::channel(1).0);
+        let (_, body) = text_of(info(app.clone()).await).await;
+        assert!(!body.contains("screen"), "{body}");
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(3, 7)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        app.0.hub.stats().screen(png.get_ref());
+        let (_, body) = text_of(info(app).await).await;
+        assert!(body.contains(r#""screen":[3,7]"#), "{body}");
     }
 
     #[test]

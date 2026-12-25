@@ -36,6 +36,8 @@ impl Traffic {
 pub struct Meter {
     pub(super) traffic: Arc<Traffic>,
     pub(super) capturing: Arc<AtomicBool>,
+    /// By this connection only; `traffic` adds up all of them.
+    pub(super) received: Arc<AtomicU64>,
 }
 
 impl Meter {
@@ -45,6 +47,10 @@ impl Meter {
             meter: self.clone(),
             packet: Packet::default(),
         }
+    }
+
+    pub fn received(&self) -> u64 {
+        self.received.load(Ordering::Relaxed)
     }
 
     /// While this is held, what is not video is a capture.
@@ -96,6 +102,9 @@ pub struct Metered<S> {
 
 impl<S> Metered<S> {
     fn count(&mut self, mut data: &[u8]) {
+        self.meter
+            .received
+            .fetch_add(data.len() as u64, Ordering::Relaxed);
         let traffic = &self.meter.traffic;
         let add = |next: Option<u8>, bytes: usize| {
             let count = if next == Some(UDP) {

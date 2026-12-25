@@ -12,9 +12,14 @@ use tokio::{sync::Mutex, time::sleep};
 
 use crate::{
     config::{self, Config, Entry, Mode},
-    device::{Device, Target, lockdown},
+    device::{
+        Device, Target,
+        arrival::{arriving, reason},
+        lockdown,
+    },
     layout::{self, State},
-    stats::Meter,
+    stats::{Meter, Reason},
+    viewer_client::Viewer,
 };
 
 pub type Point = (u16, u16);
@@ -23,6 +28,8 @@ pub type Point = (u16, u16);
 const LAYOUT_TIMEOUT: Duration = Duration::from_secs(5);
 /// idevice calls have no timeout of their own: a dead link must not hang a tool.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+const STALLED: &str = "el iPhone dejó de enviar la captura: la red está muy lenta. \
+                       Espera un momento y vuelve a intentarlo";
 
 struct Link {
     target: Target,
@@ -147,8 +154,36 @@ impl Phone {
 
     /// JPEG or PNG bytes at native size.
     pub async fn screenshot(&self) -> anyhow::Result<Vec<u8>> {
+        let taken = match self.app_still().await {
+            Ok(Some(image)) => return Ok(image),
+            // The one retry, over a connection of its own.
+            Ok(None) => self.own_capture().await,
+            Err(error) => Err(error),
+        };
+        taken.map_err(|error| match reason(&error) {
+            Reason::Stalled => anyhow!(STALLED),
+            _ => error,
+        })
+    }
+
+    /// Through the app's connection when it is streaming: one tunnel less on the link.
+    async fn app_still(&self) -> anyhow::Result<Option<Vec<u8>>> {
+        let key_path = self.config_path.with_file_name("access.key");
+        let alone = Config::load(&self.config_path).devices.len() == 1;
+        match Viewer::find(&self.agent_url, &key_path, &self.id, alone).await {
+            Some(viewer) => viewer.still().await,
+            None => Ok(None),
+        }
+    }
+
+    async fn own_capture(&self) -> anyhow::Result<Vec<u8>> {
         let mut link = self.link.lock().await;
-        let result = bounded(async { self.open(&mut link).await?.capture().await }).await;
+        let result = async {
+            let device = bounded(self.open(&mut link)).await?;
+            let meter = device.meter().clone();
+            arriving(|| meter.received(), device.capture()).await
+        }
+        .await;
         forget_on_error(&mut link, result)
     }
 

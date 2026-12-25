@@ -963,7 +963,8 @@ async fn tiles_give_a_picture_and_lock_from_this_computer_or_remote_access() {
                 .write_to(&mut png, image::ImageFormat::Png)
                 .unwrap();
             match ask {
-                Ask::Thumb(reply) | Ask::Screenshot(reply) => drop(reply.send(png.into_inner())),
+                Ask::Thumb(reply) => drop(reply.send(png.into_inner())),
+                Ask::Screenshot(reply) => drop(reply.send(Ok(png.into_inner()))),
                 _ => {}
             }
         }

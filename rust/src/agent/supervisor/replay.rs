@@ -34,6 +34,14 @@ fn picture(position: usize) -> Vec<u8> {
     png.into_inner()
 }
 
+/// A capture, counted like one of an iPhone.
+fn taken(position: usize, stats: &Stats) -> Vec<u8> {
+    let png = picture(position);
+    stats.screen(&png);
+    stats.capture(LATENCY, Ok(png.len()), now_ms());
+    png
+}
+
 /// What the fake link takes to answer.
 const LATENCY: Duration = Duration::from_millis(18);
 
@@ -54,12 +62,10 @@ async fn answer(
 ) {
     while let Some(ask) = asks.recv().await {
         match ask {
-            Ask::Screenshot(reply) | Ask::Thumb(reply) => {
-                let png = picture(position);
-                stats.screen(&png);
-                stats.capture(LATENCY, Ok(png.len()), now_ms());
-                drop(reply.send(png));
+            Ask::Screenshot(reply) | Ask::Still(reply) => {
+                drop(reply.send(Ok(taken(position, stats))));
             }
+            Ask::Thumb(reply) => drop(reply.send(taken(position, stats))),
             Ask::Vitals(reply) => drop(reply.send(vitals())),
             Ask::Locked(reply) => drop(reply.send(vitals().locked == Some(true))),
             // Dropped: there is no iPhone to ask.

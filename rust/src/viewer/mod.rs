@@ -215,6 +215,7 @@ mod tests {
         assert_eq!(get(port, "/d/a1b2c3d4/info", &ca).await, 200);
         assert_eq!(get(port, "/d/e5f60718/info", &ca).await, 401);
         assert_eq!(get(port, "/d/00000000/info", &ca).await, 401);
+        assert_eq!(get(port, "/d/e5f60718/still", &ca).await, 401);
         // A 1.x cookie of `Path=/` may come along with the right one.
         let both = format!("iosrc=stale; {ca}; {cb}");
         assert_eq!(get(port, "/d/a1b2c3d4/info", &both).await, 200);

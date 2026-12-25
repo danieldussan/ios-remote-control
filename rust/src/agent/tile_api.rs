@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     activity::{Actor, Kind},
+    stats::Reason,
     viewer::{
         session::{Command, Request},
         side::Ask,
@@ -23,6 +24,8 @@ use crate::{
 };
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(35);
+/// A capture may arrive for 150 s before it is given up.
+const CAPTURE_WITHIN: Duration = Duration::from_secs(160);
 
 type Ctx = State<Arc<Api>>;
 
@@ -72,13 +75,17 @@ pub async fn screenshot(State(api): Ctx, Path(id): Path<String>) -> Response {
     if asker.try_send(Ask::Screenshot(reply)).is_err() {
         return not_connected();
     }
-    match timeout(ANSWER_WITHIN, answer).await {
-        Ok(Ok(png)) => {
+    match timeout(CAPTURE_WITHIN, answer).await {
+        Ok(Ok(Ok(png))) => {
             let headers = [
                 (header::CONTENT_TYPE, "image/png"),
                 (header::CACHE_CONTROL, "no-store"),
             ];
             (headers, png).into_response()
+        }
+        Ok(Ok(Err(Reason::Stalled))) | Err(_) => {
+            let detail = "el iPhone dejó de enviar la captura";
+            refused(StatusCode::GATEWAY_TIMEOUT, "capture_stalled", detail)
         }
         _ => not_connected(),
     }

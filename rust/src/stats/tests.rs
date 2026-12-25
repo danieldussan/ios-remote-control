@@ -44,6 +44,17 @@ async fn mixed_packets_add_up_the_same_however_the_reads_cut_them() {
 }
 
 #[tokio::test]
+async fn each_connection_counts_its_own_bytes() {
+    let stats = Stats::default();
+    let (one, other) = (stats.meter(), stats.meter());
+    let data = packet(TCP, 100);
+    let mut stream = one.wrap(data.as_slice());
+    let mut buffer = [0; 64];
+    while stream.read(&mut buffer).await.unwrap() > 0 {}
+    assert_eq!((one.received(), other.received()), (140, 0));
+}
+
+#[tokio::test]
 async fn what_is_not_ipv6_counts_as_rest_from_then_on() {
     let data = [packet(UDP, 10), vec![0x45; 60], packet(UDP, 10)].concat();
     for cut in [data.len(), 7] {

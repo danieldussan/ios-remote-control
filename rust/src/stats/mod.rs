@@ -39,6 +39,18 @@ pub enum Reason {
     Refused,
 }
 
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Reason::Stalled => "the capture stopped arriving",
+            Reason::Link => "the link failed",
+            Reason::Refused => "the iPhone refused",
+        })
+    }
+}
+
+impl std::error::Error for Reason {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum What {
@@ -211,6 +223,11 @@ impl Stats {
     pub fn latency_ms(&self, now: u64) -> Option<u64> {
         let (latency, at) = self.lock().latency?;
         (now.saturating_sub(at) <= LATENCY_FRESH_MS).then_some(latency)
+    }
+
+    /// Width and height of the screen, once a capture was read.
+    pub fn screen_size(&self) -> Option<(u32, u32)> {
+        self.lock().screen
     }
 
     /// Takes the screen size from the header of a capture.

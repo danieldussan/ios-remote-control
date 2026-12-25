@@ -1,5 +1,6 @@
 //! Connection to one iPhone and the three things done with it.
 
+pub mod arrival;
 pub mod ddi;
 mod h264;
 mod input;
@@ -109,18 +110,19 @@ impl Device {
         &self.tunnel.steps
     }
 
-    /// PNG of the main display. Works with or without a stream.
-    pub async fn screenshot(&mut self) -> anyhow::Result<Vec<u8>> {
+    /// One picture of the main display. The error keeps its type: `arrival` reads it.
+    async fn image(&mut self, format: ImageFormat) -> Result<Vec<u8>, IdeviceError> {
         let mut client = ScreenCaptureServiceClient::connect_rsd(
             &mut self.tunnel.adapter,
             &mut self.tunnel.handshake,
         )
-        .await
-        .map_err(|e| anyhow!("screen capture service: {e}"))?;
-        client
-            .take_screenshot(None, ImageFormat::Png)
-            .await
-            .map_err(|e| anyhow!("screenshot: {e}"))
+        .await?;
+        client.take_screenshot(None, format).await
+    }
+
+    /// PNG of the main display. Works with or without a stream.
+    pub async fn screenshot(&mut self) -> anyhow::Result<Vec<u8>> {
+        self.image(ImageFormat::Png).await.context("screenshot")
     }
 
     /// Text on the general pasteboard; `None` when it holds none.

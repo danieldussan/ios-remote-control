@@ -2,15 +2,15 @@
 
 use std::pin::pin;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use futures_util::StreamExt;
 use idevice::{
     RsdService,
-    core_device::{AppListEntry, AppServiceClient, ImageFormat, ScreenCaptureServiceClient},
+    core_device::{AppListEntry, AppServiceClient, ImageFormat},
     springboardservices::SpringBoardServicesClient,
 };
 
-use super::Device;
+use super::{Device, arrival::refused};
 
 /// Layout format that `layout.rs` expects; without it SpringBoard answers another one.
 const ICON_FORMAT: &str = "2";
@@ -36,19 +36,12 @@ impl Springboard {
 }
 
 impl Device {
-    /// JPEG, or PNG if the iPhone refuses: the PNG is several times larger.
+    /// JPEG, or PNG if the iPhone refuses: the PNG is several times larger, so a link
+    /// that failed is not asked for one.
     pub async fn capture(&mut self) -> anyhow::Result<Vec<u8>> {
-        let jpeg = async {
-            let mut client = ScreenCaptureServiceClient::connect_rsd(
-                &mut self.tunnel.adapter,
-                &mut self.tunnel.handshake,
-            )
-            .await?;
-            client.take_screenshot(None, ImageFormat::Jpeg).await
-        };
-        match jpeg.await {
-            Ok(image) => Ok(image),
-            Err(_) => self.screenshot().await,
+        match self.image(ImageFormat::Jpeg).await {
+            Err(error) if refused(&error) => self.screenshot().await,
+            image => image.context("capture"),
         }
     }
 

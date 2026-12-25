@@ -228,6 +228,10 @@ impl Hub {
         self.kept.reported()
     }
 
+    pub fn stats(&self) -> &Stats {
+        self.kept.stats()
+    }
+
     pub fn pasteboard(&self) -> &PasteboardGuard {
         &self.kept.pasteboard
     }
