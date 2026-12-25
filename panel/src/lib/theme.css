@@ -1,28 +1,47 @@
-:root {
-  color-scheme: light dark;
+@import './tokens.css';
 
-  --background: light-dark(oklch(0.972 0.008 250), oklch(0.145 0.014 258));
-  --card: light-dark(oklch(1 0 0), oklch(0.185 0.02 260));
-  --foreground: light-dark(oklch(0.2 0.03 262), oklch(0.968 0.007 248));
-  --muted-fg: light-dark(oklch(0.38 0.03 260), oklch(0.767 0.027 261));
-  --primary: light-dark(oklch(0.55 0.11 222), oklch(0.9 0.065 215));
-  --on-primary: light-dark(oklch(0.99 0 0), oklch(0.24 0.045 245));
-  --border: light-dark(oklch(0.9 0.014 255), oklch(0.75 0.03 255 / 16%));
-  --ring: light-dark(oklch(0.65 0.12 215), oklch(0.9 0.065 215));
-  --danger: light-dark(oklch(0.577 0.245 27), oklch(0.704 0.191 22));
-  --ok: light-dark(oklch(0.55 0.13 150), oklch(0.78 0.16 155));
-  --hover: color-mix(in oklab, var(--foreground) 6%, var(--card));
-
-  --s-1: 4px;
-  --s-2: 8px;
-  --s-3: 12px;
-  --s-4: 16px;
-  --s-6: 24px;
-  --s-8: 32px;
-  --r-md: 10px;
-  --r-lg: 16px;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+/* Served by the agent: nothing comes from outside. */
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('/fonts/schibsted-grotesk-latin-wght-normal.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/fonts/ibm-plex-mono-latin-ext-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/fonts/ibm-plex-mono-latin-ext-500-normal.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB, U+2C60-2C7F, U+A720-A7FF;
 }
 
 *,
@@ -30,11 +49,20 @@
 *::after {
   box-sizing: border-box;
 }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
 body {
   margin: 0;
-  background: var(--background);
-  color: var(--foreground);
-  font: 1rem/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 14px/1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+::selection {
+  background: var(--sig-soft);
+  color: var(--fg);
 }
 h1,
 h2,
@@ -44,20 +72,26 @@ h3 {
   text-wrap: balance;
 }
 h1 {
-  font-size: 1.25rem;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 h2 {
-  font-size: 1.125rem;
+  font-size: 15px;
+  font-weight: 600;
 }
 h3 {
-  font-size: 0.875rem;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-2);
 }
 p {
   margin: 0;
+  color: var(--fg-2);
   text-wrap: pretty;
 }
 :focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--sig);
   outline-offset: 2px;
 }
 
@@ -66,47 +100,53 @@ button,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--s-2);
-  min-height: 40px;
-  padding: 0 var(--s-4);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--card);
-  color: var(--foreground);
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--fg);
   font: inherit;
-  font-size: 0.875rem;
   font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   transition:
     background-color 150ms,
-    transform 100ms var(--ease-out);
+    border-color 150ms,
+    transform 140ms var(--out);
 }
-button:hover:not(:disabled),
-.button:hover {
-  background: var(--hover);
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled),
+  .button:hover {
+    border-color: var(--sig);
+  }
+  .primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
 }
 button:active:not(:disabled),
 .button:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 button:disabled,
 button[aria-disabled='true'] {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 .primary {
-  background: var(--primary);
-  border-color: transparent;
-  color: var(--on-primary);
+  background: var(--sig);
+  border-color: var(--sig);
+  color: var(--sig-fg);
   font-weight: 600;
 }
-.primary:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+.ghost {
+  border-color: transparent;
+  background: none;
 }
 .danger {
-  color: var(--danger);
+  color: var(--err);
 }
 button.link {
   background: none;
@@ -119,54 +159,135 @@ input:not([type='radio']) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 0 var(--s-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--background);
-  color: var(--foreground);
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--fg);
   font: inherit;
+  caret-color: var(--sig);
+}
+input[aria-invalid='true'] {
+  border-color: var(--err);
 }
 summary {
-  min-height: 40px;
-  padding: var(--s-2) 0;
+  min-height: 38px;
+  padding: 8px 0;
   cursor: pointer;
-  color: var(--muted-fg);
-  font-size: 0.875rem;
+  color: var(--fg-2);
+}
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  color: var(--fg-2);
+  font: 10px var(--mono);
 }
 
-.card {
-  width: min(440px, calc(100% - 2 * var(--s-4)));
+/* A screen: its head and its cards. */
+.view {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: var(--s-3);
-  padding: var(--s-8) var(--s-6);
-  margin-block: var(--s-4);
-  text-align: center;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow);
-  animation: rise 220ms var(--ease-out);
+  gap: 18px;
+  padding: 20px 24px;
 }
-.card > button,
-.card > .button {
+.cols {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  align-items: start;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+/* One thing to read, in the middle. */
+.stand {
+  width: min(440px, calc(100% - 32px));
+  align-items: center;
+  margin-block: 16px;
+  padding: 32px 24px;
+  text-align: center;
+  animation: rise 220ms var(--out);
+}
+.stand > button,
+.stand > .button {
   align-self: stretch;
   min-height: 44px;
 }
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.line:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+.line > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.line small {
+  display: block;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.led {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.led.ai {
+  background: var(--ai);
+  animation: pulse 1.4s infinite;
+}
+.led.locked {
+  background: var(--warn);
+}
+.led.connecting {
+  background: var(--sig);
+  animation: pulse 1.4s infinite;
+}
+.led.attention {
+  background: var(--err);
+  border-radius: 2px;
+}
+.led.disconnected {
+  background: none;
+  border: 2px solid var(--fg-2);
+}
 .muted {
-  color: var(--muted-fg);
+  color: var(--fg-2);
 }
 .hint {
-  color: var(--muted-fg);
-  font-size: 0.8125rem;
+  color: var(--fg-2);
+  font-size: 13px;
 }
 .spin {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 3px solid var(--border);
-  border-top-color: var(--primary);
+  border: 3px solid var(--line);
+  border-top-color: var(--sig);
   animation: spin 0.9s linear infinite;
 }
 .sr-only {
@@ -189,13 +310,21 @@ summary {
     transform: rotate(360deg);
   }
 }
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
 
-@media (max-width: 640px), (pointer: coarse) {
+@media (max-width: 760px), (pointer: coarse) {
   button,
   .button,
   summary {
     min-height: 44px;
     min-width: 44px;
+  }
+  .view {
+    padding: 14px 12px 24px;
   }
 }
 

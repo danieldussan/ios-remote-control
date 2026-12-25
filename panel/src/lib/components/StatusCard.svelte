@@ -13,7 +13,7 @@
   const actionKey = { activate: 'activate', restart: 'retry' } as const;
 </script>
 
-<section class="card" aria-live="polite">
+<section class="card stand" aria-live="polite">
   {#if view.spinner}<div class="spin" aria-hidden="true"></div>{/if}
   <h1>{t(lang, view.title)}</h1>
   {#if view.detail}<p class="muted">{t(lang, view.detail)}</p>{/if}
@@ -41,11 +41,11 @@
 </section>
 
 <style>
-  ol { list-style: none; padding: 0; margin: var(--s-2) 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-2); }
-  li { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 0.8125rem; color: var(--muted-fg); }
-  li span { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); font-size: 0.6875rem; }
-  li[aria-current] { color: var(--foreground); border-color: var(--primary); }
-  li[aria-current] span { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  ol { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  li { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.8125rem; color: var(--fg-2); }
+  li span { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); font-size: 0.6875rem; }
+  li[aria-current] { color: var(--fg); border-color: var(--sig); }
+  li[aria-current] span { background: var(--sig); border-color: var(--sig); color: var(--sig-fg); }
   details { align-self: stretch; }
-  pre { margin: 0; padding: var(--s-2); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; background: var(--background); border-radius: var(--r-md); }
+  pre { margin: 0; padding: 8px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; background: var(--bg); border-radius: 10px; }
 </style>

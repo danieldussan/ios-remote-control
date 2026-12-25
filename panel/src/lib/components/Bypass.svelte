@@ -50,13 +50,13 @@
 </div>
 
 <style>
-  .bypass { display: flex; flex-direction: column; gap: var(--s-2); }
-  .toggle { justify-content: space-between; gap: var(--s-3); white-space: normal; text-align: left; }
-  .track { flex: none; width: 36px; height: 20px; padding: 2px; border-radius: 10px; background: var(--muted-fg); }
-  .track::after { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--card); transition: transform 150ms var(--ease-out); }
-  [aria-checked='true'] .track { background: var(--danger); }
+  .bypass { display: flex; flex-direction: column; gap: 8px; }
+  .toggle { justify-content: space-between; gap: 12px; white-space: normal; text-align: left; }
+  .track { flex: none; width: 36px; height: 20px; padding: 2px; border-radius: 10px; background: var(--fg-2); }
+  .track::after { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--panel); transition: transform 150ms var(--out); }
+  [aria-checked='true'] .track { background: var(--err); }
   [aria-checked='true'] .track::after { transform: translateX(16px); }
-  .warning { color: var(--danger); font-size: 0.875rem; }
-  .row { display: flex; gap: var(--s-2); }
+  .warning { color: var(--err); font-size: 0.875rem; }
+  .row { display: flex; gap: 8px; }
   .row button { flex: 1; }
 </style>

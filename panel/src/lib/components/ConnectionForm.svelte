@@ -101,20 +101,20 @@
 
 <style>
   h3 { overflow-wrap: anywhere; }
-  form, fieldset { display: flex; flex-direction: column; gap: var(--s-3); }
-  fieldset { gap: var(--s-2); border: 0; margin: 0; padding: 0; min-width: 0; }
-  legend { padding: 0; margin-bottom: var(--s-2); font-size: 0.875rem; font-weight: 600; }
-  .option { display: flex; gap: var(--s-3); align-items: center; padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); cursor: pointer; transition: background-color 150ms; }
-  .option::before { content: ''; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--muted-fg); }
-  .option:hover { background: var(--hover); }
-  .option:has(:checked) { border-color: var(--primary); background: color-mix(in oklab, var(--primary) 10%, transparent); }
-  .option:has(:checked)::before { border: 5px solid var(--primary); }
-  .option:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+  form, fieldset { display: flex; flex-direction: column; gap: 12px; }
+  fieldset { gap: 8px; border: 0; margin: 0; padding: 0; min-width: 0; }
+  legend { padding: 0; margin-bottom: 8px; font-size: 0.875rem; font-weight: 600; }
+  .option { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; transition: background-color 150ms; }
+  .option::before { content: ''; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--fg-2); }
+  .option:hover { background: var(--panel-2); }
+  .option:has(:checked) { border-color: var(--sig); background: color-mix(in oklab, var(--sig) 10%, transparent); }
+  .option:has(:checked)::before { border: 5px solid var(--sig); }
+  .option:has(:focus-visible) { outline: 2px solid var(--sig); outline-offset: 2px; }
   .option > span { min-width: 0; overflow-wrap: anywhere; }
   b { display: block; font-size: 0.875rem; }
-  small { display: block; color: var(--muted-fg); font-size: 0.8125rem; }
-  .field { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--muted-fg); }
-  .status { display: flex; align-items: center; gap: var(--s-2); font-size: 0.875rem; }
-  .dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--muted-fg); }
+  small { display: block; color: var(--fg-2); font-size: 0.8125rem; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--fg-2); }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; }
+  .dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--fg-2); }
   .dot.on { border: 0; background: var(--ok); }
 </style>

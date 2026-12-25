@@ -32,7 +32,7 @@
 {/if}
 
 <style>
-  aside { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-4); background: var(--card); border-bottom: 1px solid var(--border); font-size: 0.875rem; }
+  aside { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 0.875rem; }
   @media (max-width: 640px) {
     p { width: 100%; text-align: center; }
   }

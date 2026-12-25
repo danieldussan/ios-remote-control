@@ -31,8 +31,8 @@
 </section>
 
 <style>
-  section { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--border); }
+  section { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
   p { font-size: 0.875rem; }
-  .row { display: flex; gap: var(--s-2); }
+  .row { display: flex; gap: 8px; }
   .row button { flex: 1; }
 </style>

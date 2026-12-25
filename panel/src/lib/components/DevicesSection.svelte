@@ -142,16 +142,16 @@
 </section>
 
 <style>
-  section, form { display: flex; flex-direction: column; gap: var(--s-3); }
-  section { padding-top: var(--s-4); border-top: 1px solid var(--border); }
-  form { gap: var(--s-2); }
-  h4 { margin: var(--s-2) 0 0; font-size: 0.8125rem; font-weight: 600; color: var(--muted-fg); }
-  ul { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
-  li { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); }
+  section, form { display: flex; flex-direction: column; gap: 12px; }
+  section { padding-top: 16px; border-top: 1px solid var(--line); }
+  form { gap: 8px; }
+  h4 { margin: 8px 0 0; font-size: 0.8125rem; font-weight: 600; color: var(--fg-2); }
+  ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  li { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
   li.found { flex-direction: row; align-items: center; justify-content: space-between; }
   p { font-size: 0.875rem; overflow-wrap: anywhere; }
   .name { min-width: 0; font-weight: 600; }
-  label { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--muted-fg); }
-  .row { display: flex; gap: var(--s-2); }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--fg-2); }
+  .row { display: flex; gap: 8px; }
   .row button { flex: 1; }
 </style>

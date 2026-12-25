@@ -54,12 +54,12 @@
 
 <style>
   fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
-  legend { margin-bottom: var(--s-2); padding: 0; font-size: 0.875rem; color: var(--muted-fg); }
-  label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); font-size: 0.875rem; cursor: pointer; }
-  label:has(:checked) { border-color: var(--primary); background: var(--hover); }
-  label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
-  input { accent-color: var(--primary); margin: 0; }
-  pre { margin: 0; padding: var(--s-3); background: var(--background); border: 1px solid var(--border); border-radius: var(--r-md); font-size: 0.8125rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+  legend { margin-bottom: 8px; padding: 0; font-size: 0.875rem; color: var(--fg-2); }
+  label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 0.875rem; cursor: pointer; }
+  label:has(:checked) { border-color: var(--sig); background: var(--panel-2); }
+  label:has(:focus-visible) { outline: 2px solid var(--sig); outline-offset: 2px; }
+  input { accent-color: var(--sig); margin: 0; }
+  pre { margin: 0; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; font-size: 0.8125rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
   .path { overflow-wrap: anywhere; }
   .example { font-size: 0.875rem; }
 </style>

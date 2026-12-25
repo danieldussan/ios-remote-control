@@ -46,6 +46,6 @@
 {/if}
 
 <style>
-  aside { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); padding: var(--s-4); text-align: center; }
-  p { font-size: 0.875rem; color: var(--muted-fg); }
+  aside { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px; text-align: center; }
+  p { font-size: 0.875rem; color: var(--fg-2); }
 </style>

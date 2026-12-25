@@ -48,11 +48,11 @@
 </dialog>
 
 <style>
-  dialog { position: fixed; inset: 0 0 0 auto; width: min(400px, 100%); height: 100dvh; max-width: 100%; max-height: 100dvh; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--card); color: var(--foreground); }
-  dialog[open] { animation: slide 200ms var(--ease-out); }
+  dialog { position: fixed; inset: 0 0 0 auto; width: min(400px, 100%); height: 100dvh; max-width: 100%; max-height: 100dvh; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+  dialog[open] { animation: slide 200ms var(--out); }
   dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   @keyframes slide { from { opacity: 0; transform: translateX(24px); } }
-  .sheet { display: flex; flex-direction: column; gap: var(--s-4); height: 100%; overflow: auto; overscroll-behavior: contain; padding: max(var(--s-4), env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) max(var(--s-6), env(safe-area-inset-bottom)) var(--s-4); }
+  .sheet { display: flex; flex-direction: column; gap: 16px; height: 100%; overflow: auto; overscroll-behavior: contain; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) 16px; }
   .sheet > :global(*) { flex: none; }
   header { display: flex; justify-content: space-between; align-items: center; }
   @media (max-width: 640px) {

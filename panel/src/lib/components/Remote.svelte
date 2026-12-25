@@ -69,13 +69,13 @@
 </section>
 
 <style>
-  section { display: flex; flex-direction: column; gap: var(--s-3); padding-top: var(--s-4); border-top: 1px solid var(--border); }
-  label { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--muted-fg); }
+  section { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--fg-2); }
   .row { display: flex; gap: 6px; }
   .row input { flex: 1; }
-  .status { display: flex; align-items: center; gap: var(--s-2); font-size: 0.875rem; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-  code { background: var(--background); padding: 2px 6px; border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
-  .qr { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); text-align: center; }
-  .qr img { background: #fff; border-radius: var(--r-md); padding: 6px; }
+  code { background: var(--bg); padding: 2px 6px; border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
+  .qr { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+  .qr img { background: #fff; border-radius: 10px; padding: 6px; }
 </style>
