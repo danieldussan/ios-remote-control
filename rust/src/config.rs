@@ -42,6 +42,8 @@ pub struct Entry {
     pub port: u16,
     /// Unlock it with its PIN, which is in the key store and nowhere else.
     pub auto_unlock: bool,
+    /// Type that PIN in the passcode prompts of apps too. Never without `auto_unlock`.
+    pub complete_prompts: bool,
 }
 
 impl Default for Entry {
@@ -54,6 +56,7 @@ impl Default for Entry {
             host: None,
             port: DEFAULT_PORT,
             auto_unlock: false,
+            complete_prompts: false,
         }
     }
 }

@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     activity::{Actor, Kind},
-    config,
+    config::{self, Entry},
     device::model::{self, Way},
     registry::Registry,
     secret::Secret,
@@ -42,7 +42,7 @@ const SEND_WITHIN: Duration = Duration::from_secs(15);
 
 type Ctx = State<Arc<Api>>;
 
-fn answer(failure: Failure) -> (StatusCode, &'static str, &'static str) {
+pub(super) fn answer(failure: Failure) -> (StatusCode, &'static str, &'static str) {
     use Failure as F;
     use StatusCode as S;
     match failure {
@@ -106,14 +106,31 @@ fn respond(failure: Failure, model: Option<&str>) -> Response {
 
 /// Who asks. The MCP already holds the iPhone's lock; the panel is the person.
 #[derive(Clone, Copy, PartialEq)]
-enum Caller {
+pub(super) enum Caller {
     Ai,
     Person,
     Other,
 }
 
+impl Caller {
+    pub(super) fn from(headers: &HeaderMap) -> Caller {
+        match headers.get(ACTOR) {
+            Some(actor) if actor == "ai" => Caller::Ai,
+            Some(actor) if actor == "person" => Caller::Person,
+            _ => Caller::Other,
+        }
+    }
+
+    pub(super) fn actor(self) -> Actor {
+        match self {
+            Caller::Ai => Actor::Ai,
+            Caller::Person | Caller::Other => Actor::Person,
+        }
+    }
+}
+
 /// The real iPhone behind the sequence.
-struct Iphone<'a> {
+pub(super) struct Iphone<'a> {
     api: &'a Api,
     device: &'a DeviceState,
     caller: Caller,
@@ -121,16 +138,36 @@ struct Iphone<'a> {
     turn: Option<Turn>,
     /// The video, open while this lives.
     screen: Option<mpsc::Receiver<Bytes>>,
+    /// The option that allows typing: turned off midway, it stops only its own sequence.
+    option: fn(&Entry) -> bool,
 }
 
-impl Iphone<'_> {
+impl<'a> Iphone<'a> {
+    pub(super) fn new(
+        api: &'a Api,
+        device: &'a DeviceState,
+        caller: Caller,
+        option: fn(&Entry) -> bool,
+    ) -> Self {
+        Iphone {
+            api,
+            device,
+            caller,
+            // Listening before looking: a `take` in between is not missed.
+            taken: device.kept.person().taking(),
+            turn: None,
+            screen: None,
+            option,
+        }
+    }
+
     fn person(&self) -> &Arc<Person> {
         self.device.kept.person()
     }
 
     fn entry_enabled(&self, id: &str) -> Option<bool> {
         let entries = self.api.registry.list();
-        entries.iter().find(|e| e.id == id).map(|e| e.auto_unlock)
+        entries.iter().find(|e| e.id == id).map(self.option)
     }
 }
 
@@ -207,7 +244,7 @@ impl Steps for Iphone<'_> {
 }
 
 /// The status follows the marker, also when the caller gives up half way.
-struct Synced<'a>(&'a DeviceState);
+pub(super) struct Synced<'a>(pub(super) &'a DeviceState);
 
 impl Drop for Synced<'_> {
     fn drop(&mut self) {
@@ -221,15 +258,7 @@ async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<bool, Fa
     let _synced = Synced(device);
     // No picture of the keypad is taken or kept.
     let _private = api.thumbs.hold(&device.id());
-    let mut iphone = Iphone {
-        api,
-        device,
-        caller,
-        // Listening before looking: a `take` in between is not missed.
-        taken: device.kept.person().taking(),
-        turn: None,
-        screen: None,
-    };
+    let mut iphone = Iphone::new(api, device, caller, |entry| entry.auto_unlock);
     unlock::run(&mut iphone, &marker).await
 }
 
@@ -238,11 +267,7 @@ fn registered(api: &Api, id: &str) -> bool {
 }
 
 pub async fn unlock(State(api): Ctx, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    let caller = match headers.get(ACTOR) {
-        Some(actor) if actor == "ai" => Caller::Ai,
-        Some(actor) if actor == "person" => Caller::Person,
-        _ => Caller::Other,
-    };
+    let caller = Caller::from(&headers);
     if !registered(&api, &id) {
         return respond(Failure::UnknownDevice, None);
     }
@@ -250,10 +275,7 @@ pub async fn unlock(State(api): Ctx, Path(id): Path<String>, headers: HeaderMap)
         let detail = "el iPhone no está conectado";
         return refused(StatusCode::SERVICE_UNAVAILABLE, "not_connected", detail);
     };
-    let by = match caller {
-        Caller::Ai => Actor::Ai,
-        Caller::Person | Caller::Other => Actor::Person,
-    };
+    let by = caller.actor();
     // Whether this call is the one that typed: a refusal for an old attempt is no new one.
     let tried = |device: &DeviceState| device.marker().is_some_and(|m| m.exists());
     let before = tried(&device);
@@ -338,6 +360,13 @@ pub async fn forget_leftover_pins(shared: Arc<Shared>, registry: Arc<Registry>, 
 
 /// On: the PIN, then the flag, then another attempt is allowed. Off: the flag, then the PIN.
 pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {
+    // Its own task: a caller that hangs up must not let an unlock in half way.
+    tokio::spawn(save(api, id, body))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn save(api: Arc<Api>, id: String, body: Bytes) -> Response {
     if !registered(&api, &id) {
         return respond(Failure::UnknownDevice, None);
     }
@@ -384,6 +413,19 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
             return refused(StatusCode::BAD_REQUEST, "bad_pin", detail);
         }
     };
+    // An unlock under way would mark the new PIN as proven with what the old one did.
+    let device = api.shared.device(&id);
+    let _one = match &device {
+        Some(device) => Some(device.unlocking.lock().await),
+        None => None,
+    };
+    // The new PIN has opened nothing yet: gone before it is stored.
+    if let Some(marker) = api.shared.marker(&id)
+        && let Err(error) = std::fs::remove_file(unlock::proven(&marker))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return unwritten();
+    }
     // Before storing: whatever happens next, the PIN can be found again.
     if let Some(mark) = pin_mark(&api.shared, &id)
         && config::write_private(&mark, b"").is_err()

@@ -7,9 +7,9 @@
       "video": true, "busy": "ai",
       "model": "iPhone17,1", "unlock_supported": true,
       "ios": "27.2.1", "battery": 80, "charging": true, "locked": false,
-      "auto_unlock": true, "unlock_failed": false, "last_activity": 1766600000000 },
+      "auto_unlock": true, "complete_prompts": true, "unlock_failed": false, "last_activity": 1766600000000 },
     { "id": "e5f60718", "name": null, "stage": "devmode", "state": "no_device", "detail": "", "video": false,
-      "auto_unlock": false, "unlock_failed": false }
+      "auto_unlock": false, "complete_prompts": false, "unlock_failed": false }
   ],
   "account": { "state": "active" },
   "secrets": { "owner": true, "bypass": false,

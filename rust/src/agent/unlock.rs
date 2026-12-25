@@ -1,7 +1,10 @@
 //! The sequence that unlocks an iPhone or iPad with its PIN. The PIN is typed at most once per
 //! lock, also across restarts, and only when a fresh reading says "locked".
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use tokio::time::{Instant, sleep};
 
@@ -19,6 +22,8 @@ const WAIT_TAP: Duration = Duration::from_secs(2);
 /// How long the iPhone gets to read unlocked after the PIN.
 const WAIT_UNLOCK: Duration = Duration::from_secs(5);
 const READ_EVERY: Duration = Duration::from_millis(500);
+/// Confirmations inside apps that one unlock with the PIN allows (the owner's decision).
+const PROMPTS_PER_UNLOCK: u8 = 3;
 
 /// A swipe up from the bottom edge, as the spike did it.
 const SWIPE_STEPS: u16 = 20;
@@ -76,6 +81,19 @@ pub trait Steps {
 
 fn forget(marker: &Path) {
     let _ = std::fs::remove_file(marker);
+}
+
+/// An unlocked iPhone allows another attempt only after one of the unlock's own, which is
+/// an empty file: a prompt appears on an unlocked iPhone.
+pub fn seen_unlocked(marker: &Path) {
+    if std::fs::read(marker).is_ok_and(|by| by.is_empty()) {
+        forget(marker);
+    }
+}
+
+/// Exists while the saved PIN is known to open this iPhone; holds the confirmations left.
+pub fn proven(marker: &Path) -> PathBuf {
+    marker.with_extension("ok")
 }
 
 async fn send(steps: &mut impl Steps, command: Command) -> Result<(), Failure> {
@@ -157,7 +175,7 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
     match steps.locked().await {
         Some(true) => {}
         Some(false) => {
-            forget(marker);
+            seen_unlocked(marker);
             return Ok(false);
         }
         None => return Err(Failure::LockUnknown),
@@ -190,36 +208,46 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
     while Instant::now() < end {
         sleep(READ_EVERY).await;
         if steps.locked().await == Some(false) {
+            // Without it only the prompts refuse to type.
+            let left = PROMPTS_PER_UNLOCK.to_string();
+            let _ = config::write_private(&proven(marker), left.as_bytes());
             forget(marker);
             return Ok(true);
         }
     }
+    forget(&proven(marker));
     Err(Failure::Failed)
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{collections::VecDeque, path::PathBuf};
+pub(super) mod tests {
+    use std::collections::VecDeque;
 
     use super::*;
 
-    const PIN: &str = "4821";
+    pub const PIN: &str = "4821";
 
     /// An iPhone that opens with `PIN`.
-    struct Fake {
+    pub struct Fake {
         /// What the next readings say; then `locked`.
-        readings: VecDeque<Option<bool>>,
-        locked: bool,
-        pin: &'static str,
-        enabled: bool,
-        typed: usize,
-        touched: usize,
-        way: Result<Way, Failure>,
+        pub readings: VecDeque<Option<bool>>,
+        pub locked: bool,
+        pub pin: &'static str,
+        pub enabled: bool,
+        pub typed: usize,
+        pub touched: usize,
+        pub way: Result<Way, Failure>,
         /// Where a finger landed, and the buttons pressed.
-        sent: Vec<(u16, u16)>,
+        pub sent: Vec<(u16, u16)>,
         /// A person takes control once this much has passed.
-        take_after: Option<Duration>,
-        since: Instant,
+        pub take_after: Option<Duration>,
+        pub since: Instant,
+        /// What happens while the key store is read.
+        pub on_pin: Option<fn(&mut Fake)>,
+        /// What the agent hears after typing.
+        pub answer: Sent,
+        /// From the last check on, nothing can be written next to this marker.
+        pub full_disk: Option<PathBuf>,
     }
 
     impl Default for Fake {
@@ -235,6 +263,9 @@ mod tests {
                 sent: Vec::new(),
                 take_after: None,
                 since: Instant::now(),
+                on_pin: None,
+                answer: Sent::Done,
+                full_disk: None,
             }
         }
     }
@@ -249,6 +280,7 @@ mod tests {
                 Command::Secret(secret) => {
                     self.typed += 1;
                     self.locked = secret.expose() != self.pin;
+                    return self.answer;
                 }
                 Command::Touch { contact, x, y } => {
                     self.touched += 1;
@@ -276,6 +308,13 @@ mod tests {
         }
 
         fn check(&mut self) -> Result<(), Failure> {
+            if !self.enabled {
+                return Err(Failure::Off);
+            }
+            if let Some(marker) = self.full_disk.as_ref().filter(|marker| marker.exists()) {
+                let temporary = marker.with_extension(format!("tmp{}", std::process::id()));
+                std::fs::create_dir_all(temporary).unwrap();
+            }
             match self.take_after {
                 Some(after) if self.since.elapsed() >= after => Err(Failure::PersonControl),
                 _ => Ok(()),
@@ -283,18 +322,21 @@ mod tests {
         }
 
         async fn pin(&mut self) -> Result<Secret, Failure> {
+            if let Some(happens) = self.on_pin {
+                happens(self);
+            }
             Ok(Secret::new(PIN.into()))
         }
     }
 
-    struct Dir(PathBuf);
+    pub struct Dir(pub PathBuf);
 
     impl Dir {
-        fn new() -> Dir {
+        pub fn new() -> Dir {
             Dir(std::env::temp_dir().join(format!("iosrc-unlock-{}", uuid::Uuid::new_v4())))
         }
 
-        fn marker(&self) -> PathBuf {
+        pub fn marker(&self) -> PathBuf {
             self.0.join("unlock/a1b2c3d4.tried")
         }
     }

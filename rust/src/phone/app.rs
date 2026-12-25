@@ -118,6 +118,13 @@ impl Phone {
         self.unlock_within(UNLOCK_WITHIN).await
     }
 
+    /// Asks the app to type the PIN in the prompt on screen. Every refusal is an error.
+    pub async fn complete_passcode(&self) -> anyhow::Result<()> {
+        let route = format!("/api/devices/{}/prompt", self.id);
+        self.ask_app(&route, Some(json!({})), UNLOCK_WITHIN).await?;
+        Ok(())
+    }
+
     async fn unlock_within(&self, within: Duration) -> anyhow::Result<Option<bool>> {
         let route = format!("/api/devices/{}/unlock", self.id);
         match self.ask_app(&route, Some(json!({})), within).await {

@@ -57,6 +57,11 @@ pub enum Kind {
     Unlocked {
         by: Actor,
     },
+    /// The PIN asked for in an app's prompt; `outcome` is `ok` or an error code.
+    Prompt {
+        by: Actor,
+        outcome: Cow<'static, str>,
+    },
     UnlockFailed {
         by: Actor,
     },
@@ -77,6 +82,7 @@ impl Kind {
                 | Kind::AppsMoved { .. }
                 | Kind::Secret { .. }
                 | Kind::Unlocked { .. }
+                | Kind::Prompt { .. }
         )
     }
 }

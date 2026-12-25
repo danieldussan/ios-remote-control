@@ -41,6 +41,10 @@
     if (id && (await action.run(() => api.renameDevice(id, draft.trim())))) toast.show(t(lang, 'saved'));
   }
 
+  async function setPrompts(enabled: boolean) {
+    if (id && (await action.run(() => api.setPrompts(id, enabled)))) toast.show(t(lang, 'saved'));
+  }
+
   async function remove() {
     const done = id && (await action.run(() => api.removeDevice(id)));
     if (!done) return;
@@ -79,6 +83,16 @@
       <Switch label={t(lang, 'auto_unlock', model)} description={t(lang, 'auto_unlock_d', model)} checked={!!device.auto_unlock} onchange={() => (unlocking = true)} />
     {:else}
       <p class="hint">{t(lang, 'auto_unlock', model)}: {t(lang, 'local_only', model)}</p>
+    {/if}
+    <!-- Face ID iPhones only. -->
+    {#if !offered || model?.startsWith('iPad')}
+      <!-- Not offered. -->
+    {:else if !agent.isLocal}
+      <p class="hint">{t(lang, 'complete_prompts', model)}: {t(lang, 'local_only', model)}</p>
+    {:else if !device.auto_unlock}
+      <p class="hint">{t(lang, 'complete_prompts', model)}: {t(lang, 'complete_prompts_needs', model)}</p>
+    {:else}
+      <Switch label={t(lang, 'complete_prompts', model)} description={t(lang, 'complete_prompts_d', model)} checked={!!device.complete_prompts} disabled={action.busy} onchange={(on) => setPrompts(on)} />
     {/if}
     {#if action.error && !removing}<ErrorNote {lang} {model} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
     <button class="danger" onclick={() => ((action.error = null), (removing = true))}>{t(lang, 'remove')}<span class="sr-only"> {label(device)}</span></button>

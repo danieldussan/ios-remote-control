@@ -136,6 +136,7 @@ pub struct Card {
     #[serde(flatten)]
     pub vitals: Vitals,
     pub auto_unlock: bool,
+    pub complete_prompts: bool,
     pub unlock_failed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_activity: Option<u64>,
@@ -276,9 +277,9 @@ impl DeviceState {
         vitals.unlock_supported = vitals.model.as_deref().map(|m| model::way(m).is_some());
         if vitals.locked == Some(false) {
             if let Some(marker) = self.marker() {
-                let _ = std::fs::remove_file(marker);
+                super::unlock::seen_unlocked(&marker);
             }
-            self.set_unlock_failed(false);
+            self.sync_marker();
         }
         self.kept
             .report(|reported| reported.vitals = vitals.clone());
@@ -301,7 +302,14 @@ impl DeviceState {
 
     pub fn set_auto_unlock(&self, on: bool) {
         self.kept.report(|reported| reported.auto_unlock = on);
-        self.change(|card| std::mem::replace(&mut card.auto_unlock, on) != on);
+        self.change(|card| {
+            let cleared = !on && std::mem::take(&mut card.complete_prompts);
+            std::mem::replace(&mut card.auto_unlock, on) != on || cleared
+        });
+    }
+
+    pub fn set_complete_prompts(&self, on: bool) {
+        self.change(|card| std::mem::replace(&mut card.complete_prompts, on) != on);
     }
 
     pub fn set_unlock_failed(&self, failed: bool) {
@@ -439,6 +447,7 @@ impl Shared {
                 busy: None,
                 vitals: Vitals::default(),
                 auto_unlock: false,
+                complete_prompts: false,
                 unlock_failed: false,
                 last_activity: None,
             }),
@@ -684,6 +693,7 @@ mod golden {
             ..Vitals::default()
         });
         first.set_auto_unlock(true);
+        first.set_complete_prompts(true);
         first.set_unlock_failed(false);
         first.set_last_activity(Some(1_766_600_000_000));
         second.publish(Snapshot {
