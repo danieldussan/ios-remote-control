@@ -64,14 +64,14 @@ async fn vitals(device: &mut Device, fixed: &mut Fixed) -> anyhow::Result<Vitals
     if fixed.model.is_none() {
         fixed.model = Box::pin(device.product_type()).await.ok();
     }
-    let (battery, charging) = Box::pin(device.battery()).await?;
+    let power = Box::pin(device.battery_and_lock()).await?;
     Ok(Vitals {
         model: fixed.model.clone(),
         ios: fixed.ios.clone(),
-        battery,
-        charging,
+        battery: power.battery,
+        charging: power.charging,
         // A failed read means unknown, never unlocked.
-        locked: device.password_protected().await.ok(),
+        locked: power.locked,
         ..Vitals::default()
     })
 }

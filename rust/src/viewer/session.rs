@@ -23,7 +23,7 @@ use tokio::{
 use crate::{
     activity::Activity,
     agent::state::Vitals,
-    device::{AccessUnit, Device, Input, Stream},
+    device::{AccessUnit, Device, Input, Stream, broken},
     secret::Secret,
     stats::Stats,
     turn::{Person, now_ms},
@@ -39,6 +39,8 @@ const REBUILD: u8 = 2;
 
 const KEY_RETRY: Duration = Duration::from_secs(1);
 const KEY_DEADLINE: Duration = Duration::from_secs(10);
+/// However slow the link says it is.
+const KEY_CEILING: Duration = Duration::from_secs(40);
 /// A healthy stream keeps sending, so this much silence is worth a key frame request.
 const SILENCE: Duration = Duration::from_secs(3);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,7 +52,12 @@ const CLEAR_ON_EXIT: Duration = Duration::from_millis(500);
 const LINGER: Duration = Duration::from_secs(3);
 /// Keeps an unwatched tunnel honest.
 const PING_EVERY: Duration = Duration::from_secs(15);
-const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// A question takes at least three round trips, and a slow link has seconds of each.
+const PING_TIMEOUT: Duration = Duration::from_secs(20);
+/// Late answers in a row that mean the tunnel is gone.
+const PING_MISSES: u32 = 2;
+/// A session that failed sooner than this would only fail again in a loop.
+const SETTLED: Duration = Duration::from_secs(10);
 /// Taps land with no media stream (spike S1), so commands neither open the video
 /// nor wait for it. Turning this on also needs `inputs` to wait for a picture.
 const INPUT_NEEDS_STREAM: bool = false;
@@ -376,17 +383,21 @@ struct KeyWait {
 }
 
 impl KeyWait {
-    fn poll(&mut self, wanted: bool, now: Instant) -> Step {
+    /// `latency` is the last known one of the link: a slow one is given longer.
+    fn poll(&mut self, wanted: bool, now: Instant, latency: Option<Duration>) -> Step {
         if !wanted {
             *self = KeyWait::default();
             return Step::Idle;
         }
         let since = *self.since.get_or_insert(now);
-        if now - since >= KEY_DEADLINE {
+        let latency = latency.unwrap_or_default();
+        let deadline = (latency * 8).clamp(KEY_DEADLINE, KEY_CEILING);
+        if now - since >= deadline {
             *self = KeyWait::default();
             return Step::Rebuild;
         }
-        if self.requested.is_some_and(|at| now - at < KEY_RETRY) {
+        let retry = (latency * 2).clamp(KEY_RETRY, KEY_CEILING);
+        if self.requested.is_some_and(|at| now - at < retry) {
             return Step::Idle;
         }
         if self.requests == 2 && !self.restarted {
@@ -551,7 +562,8 @@ async fn video(
                             return Ok(Over::Codec);
                         }
                         let wanted = !have_key || last.elapsed() >= SILENCE || hub.wants_key();
-                        let step = wait.poll(wanted, Instant::now());
+                        let latency = hub.kept.stats.latency_ms(now_ms());
+                        let step = wait.poll(wanted, now, latency.map(Duration::from_millis));
                         if step != Step::Idle {
                             break Event::Act(step);
                         }
@@ -579,18 +591,43 @@ async fn video(
                 *slot = Some(start_stream(device).await?);
                 last = Instant::now();
             }
-            Event::Act(Step::Rebuild) => bail!("no key picture in {KEY_DEADLINE:?}"),
+            Event::Act(Step::Rebuild) => bail!("no key picture arrived"),
             Event::Act(Step::Idle) => {}
         }
     }
 }
 
-/// Fails when the tunnel no longer answers.
-async fn ping(device: &mut Device) -> anyhow::Result<()> {
-    timeout(PING_TIMEOUT, Box::pin(device.language()))
-        .await
-        .context("ping: timed out")??;
+/// Fails when the tunnel is broken, or late [`PING_MISSES`] times in a row.
+async fn ping(
+    misses: &mut u32,
+    ask: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    let failed = match timeout(PING_TIMEOUT, ask).await {
+        Ok(Ok(())) => {
+            *misses = 0;
+            return Ok(());
+        }
+        Ok(Err(error)) if broken(&error) => return Err(error.context("ping")),
+        Ok(Err(error)) => error,
+        Err(late) => late.into(),
+    };
+    *misses += 1;
+    if *misses >= PING_MISSES {
+        return Err(failed.context("ping"));
+    }
     Ok(())
+}
+
+/// One ping of the iPhone, whose round trip goes to the statistics.
+async fn alive(device: &mut Device, stats: &Stats, misses: &mut u32) -> anyhow::Result<()> {
+    let ask = async {
+        Box::pin(device.language()).await?;
+        if let Some(latency) = device.latency() {
+            stats.latency(latency, now_ms());
+        }
+        Ok(())
+    };
+    ping(misses, ask).await
 }
 
 /// Opens the video while somebody watches, and only then. Returns when it takes
@@ -603,11 +640,16 @@ async fn viewing(
 ) -> anyhow::Result<()> {
     loop {
         let mut beat = pin!(sleep(PING_EVERY));
+        let mut misses = 0;
         while !should_be_open(false, hub.unwatched(Instant::now()), held.get()) {
             tokio::select! {
                 () = hub.subscribed() => {}
                 () = &mut beat => {
-                    ping(device).await?;
+                    // Somebody who starts watching does not wait for a slow answer.
+                    tokio::select! {
+                        () = hub.subscribed() => {}
+                        pinged = alive(device, hub.kept.stats(), &mut misses) => pinged?,
+                    }
                     beat.as_mut().reset(Instant::now() + PING_EVERY);
                 }
             }
@@ -714,6 +756,11 @@ async fn inputs(
         let _ = done.send(());
     }
     pending().await
+}
+
+/// Whether a failed session is worth connecting again under the same viewer.
+pub fn reconnect_here(lasted: Duration) -> bool {
+    lasted >= SETTLED
 }
 
 /// Why a session ended without failing.
@@ -919,24 +966,80 @@ mod tests {
         let start = Instant::now();
         let mut wait = KeyWait::default();
         let at = |ms| start + Duration::from_millis(ms);
-        assert_eq!(wait.poll(true, at(0)), Step::Request);
-        assert_eq!(wait.poll(true, at(500)), Step::Idle);
-        assert_eq!(wait.poll(true, at(1000)), Step::Request);
-        assert_eq!(wait.poll(true, at(2000)), Step::Restart);
-        assert_eq!(wait.poll(true, at(2100)), Step::Request);
-        assert_eq!(wait.poll(true, at(3100)), Step::Request);
-        assert_eq!(wait.poll(true, at(4100)), Step::Request);
-        assert_eq!(wait.poll(true, at(10_000)), Step::Rebuild);
+        assert_eq!(wait.poll(true, at(0), None), Step::Request);
+        assert_eq!(wait.poll(true, at(500), None), Step::Idle);
+        assert_eq!(wait.poll(true, at(1000), None), Step::Request);
+        assert_eq!(wait.poll(true, at(2000), None), Step::Restart);
+        assert_eq!(wait.poll(true, at(2100), None), Step::Request);
+        assert_eq!(wait.poll(true, at(3100), None), Step::Request);
+        assert_eq!(wait.poll(true, at(4100), None), Step::Request);
+        assert_eq!(wait.poll(true, at(10_000), None), Step::Rebuild);
+    }
+
+    #[test]
+    fn a_slow_link_gets_more_time_for_the_key_picture() {
+        let start = Instant::now();
+        let mut wait = KeyWait::default();
+        let at = |s| start + Duration::from_secs(s);
+        let slow = Some(Duration::from_secs(3));
+        assert_eq!(wait.poll(true, at(0), slow), Step::Request);
+        assert_eq!(wait.poll(true, at(5), slow), Step::Idle);
+        assert_eq!(wait.poll(true, at(6), slow), Step::Request);
+        assert_eq!(wait.poll(true, at(11), slow), Step::Idle);
+        assert_eq!(wait.poll(true, at(12), slow), Step::Restart);
+        assert_eq!(wait.poll(true, at(13), slow), Step::Request);
+        assert_eq!(wait.poll(true, at(23), slow), Step::Request);
+        assert_eq!(wait.poll(true, at(24), slow), Step::Rebuild);
+    }
+
+    #[test]
+    fn the_wait_for_a_key_picture_has_a_ceiling() {
+        let start = Instant::now();
+        let mut wait = KeyWait::default();
+        let awful = Some(Duration::from_secs(60));
+        assert_eq!(wait.poll(true, start, awful), Step::Request);
+        assert_eq!(wait.poll(true, start + KEY_CEILING, awful), Step::Rebuild);
+    }
+
+    async fn answers_after(seconds: u64) -> anyhow::Result<()> {
+        sleep(Duration::from_secs(seconds)).await;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_late_ping_keeps_the_session_and_two_in_a_row_end_it() {
+        let mut misses = 0;
+        // Slow, but within the limit.
+        assert!(ping(&mut misses, answers_after(19)).await.is_ok());
+        assert!(ping(&mut misses, answers_after(21)).await.is_ok());
+        assert!(ping(&mut misses, answers_after(0)).await.is_ok());
+        assert!(ping(&mut misses, answers_after(21)).await.is_ok());
+        assert!(ping(&mut misses, answers_after(21)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_broken_socket_ends_the_session_at_once() {
+        let broken = async { Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe).into()) };
+        assert!(ping(&mut 0, broken).await.is_err());
+        // The tunnel only gave up on this one try.
+        let late = async { Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()) };
+        assert!(ping(&mut 0, late).await.is_ok());
+    }
+
+    #[test]
+    fn a_session_that_fails_at_once_starts_the_whole_flow_over() {
+        assert!(!reconnect_here(Duration::from_secs(9)));
+        assert!(reconnect_here(Duration::from_secs(10)));
     }
 
     #[test]
     fn key_wait_starts_over_once_nothing_is_wanted() {
         let start = Instant::now();
         let mut wait = KeyWait::default();
-        assert_eq!(wait.poll(true, start), Step::Request);
-        assert_eq!(wait.poll(false, start), Step::Idle);
+        assert_eq!(wait.poll(true, start, None), Step::Request);
+        assert_eq!(wait.poll(false, start, None), Step::Idle);
         let later = start + Duration::from_secs(60);
-        assert_eq!(wait.poll(true, later), Step::Request);
+        assert_eq!(wait.poll(true, later, None), Step::Request);
     }
 
     #[test]

@@ -384,14 +384,14 @@ async fn vitals(device: &mut Device, secs: u64, every: u64) -> anyhow::Result<()
         }
         read_lock(device, start).await;
         let asked = Instant::now();
-        let battery = device.battery().await;
+        let battery = device.battery_and_lock().await;
         let ios = device.ios().await;
         println!(
             "t={:.1}s battery and iOS ({} ms): {}, {}",
             start.elapsed().as_secs_f64(),
             asked.elapsed().as_millis(),
             match battery {
-                Ok((percent, charging)) => format!("percent={percent:?}, charging={charging:?}"),
+                Ok(power) => format!("percent={:?}, charging={:?}", power.battery, power.charging),
                 Err(error) => format!("battery FAILED: {error:#}"),
             },
             match ios {

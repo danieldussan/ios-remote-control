@@ -1,12 +1,12 @@
 //! One iPhone's flow from "just plugged in" to "streaming", and its only reconnection loop.
 
-use std::{future::pending, sync::Arc, time::Duration};
+use std::{cell::Cell, future::pending, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use tokio::{
     net::TcpStream,
     sync::watch,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 use super::{
@@ -349,6 +349,15 @@ impl<B: Backend> Supervisor<B> {
         self.state.kept.stats().connected(link, now_ms());
         self.state.publish(announcement);
         let pictures = follow_video(&self.state, viewer.hub.video());
+        // Already said to be disconnected.
+        let down = Cell::new(false);
+        let disconnected = || {
+            if !down.replace(true) {
+                self.state.forget_vitals();
+                self.state.record(Kind::Disconnected);
+                self.state.kept.stats().dropped(now_ms());
+            }
+        };
         let session = async {
             let mut stopped = stop.subscribe();
             let mut device = Some(device);
@@ -362,12 +371,18 @@ impl<B: Backend> Supervisor<B> {
                             Device::connect(target, &meter),
                         );
                         // Told to stop while reconnecting: the viewer must still be closed.
-                        tokio::select! {
+                        let connected = tokio::select! {
                             connected = connect => connected?,
                             _ = stopped.wait_for(|stop| *stop) => return Ok(()),
+                        };
+                        if down.replace(false) {
+                            self.state.record(Kind::Connected { link });
+                            self.state.kept.stats().connected(link, now_ms());
                         }
+                        connected
                     }
                 };
+                let since = Instant::now();
                 let ended = Box::pin(session::live(
                     &mut connected,
                     &viewer.hub,
@@ -375,9 +390,16 @@ impl<B: Backend> Supervisor<B> {
                     held,
                     &mut stopped,
                 ))
-                .await?;
-                if ended == Ended::Stopped {
-                    return anyhow::Ok(());
+                .await;
+                match ended {
+                    Ok(Ended::Stopped) => return anyhow::Ok(()),
+                    Ok(Ended::Restart) => {}
+                    // A dropped link: the viewer and its page stay, paused or not.
+                    Err(error) if session::reconnect_here(since.elapsed()) => {
+                        self.state.log(&format!("{error:#}"));
+                        disconnected();
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         };
@@ -398,9 +420,7 @@ impl<B: Backend> Supervisor<B> {
         self.state.set_asker(None);
         self.state.set_screen(None);
         self.state.set_video(false);
-        self.state.forget_vitals();
-        self.state.record(Kind::Disconnected);
-        self.state.kept.stats().dropped(now_ms());
+        disconnected();
         // The viewer was open: a failure from here on is only a dropped link.
         if let Err(error) = ended {
             self.state.log(&format!("{error:#}"));

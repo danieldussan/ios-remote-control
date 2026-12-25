@@ -12,11 +12,14 @@ pub mod services;
 pub mod stream;
 pub mod tunnel;
 
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, anyhow};
 use idevice::{
-    RsdService,
+    IdeviceError, RsdService,
     core_device::{ImageFormat, PasteboardServiceClient, ScreenCaptureServiceClient},
     lockdown::LockdownClient,
 };
@@ -36,6 +39,22 @@ pub enum Target {
         port: u16,
         udid: String,
     },
+}
+
+/// The tunnel itself failed. A timeout only says that the answer is late.
+pub fn broken(error: &anyhow::Error) -> bool {
+    let socket = match error.downcast_ref::<IdeviceError>() {
+        Some(IdeviceError::Socket(socket)) => Some(socket),
+        _ => error.downcast_ref::<io::Error>(),
+    };
+    socket.is_some_and(|socket| socket.kind() != io::ErrorKind::TimedOut)
+}
+
+/// What a reading of the vitals gets; `None` for what the iPhone does not say.
+pub struct Power {
+    pub battery: Option<u8>,
+    pub charging: Option<bool>,
+    pub locked: Option<bool>,
 }
 
 pub struct Device {
@@ -119,30 +138,31 @@ impl Device {
         Ok(snapshot.text())
     }
 
-    async fn value(
-        &mut self,
-        key: Option<&str>,
-        domain: Option<&str>,
-    ) -> anyhow::Result<plist::Value> {
+    async fn lockdown(&mut self) -> anyhow::Result<LockdownClient> {
         // In two parts: opening the port is one round trip, timed at no extra traffic.
         let name = LockdownClient::rsd_service_name();
         let service = self.tunnel.handshake.services.get(&*name);
         let port = service.context("lockdown service: not offered")?.port;
         let start = Instant::now();
-        let stream = self
-            .tunnel
-            .adapter
-            .connect(port)
-            .await
-            .map_err(|e| anyhow!("lockdown service: {e}"))?;
+        // The errors keep their type: `broken` reads it.
+        let stream = self.tunnel.adapter.connect(port).await;
+        let stream = stream.context("lockdown service")?;
         self.latency = Some(start.elapsed());
-        let mut client = <LockdownClient as RsdService>::from_stream(Box::new(stream))
+        <LockdownClient as RsdService>::from_stream(Box::new(stream))
             .await
-            .map_err(|e| anyhow!("lockdown service: {e}"))?;
+            .context("lockdown service")
+    }
+
+    async fn value(
+        &mut self,
+        key: Option<&str>,
+        domain: Option<&str>,
+    ) -> anyhow::Result<plist::Value> {
+        let mut client = self.lockdown().await?;
         client
             .get_value(key, domain)
             .await
-            .map_err(|e| anyhow!("lockdown value: {e}"))
+            .context("lockdown value")
     }
 
     pub async fn product_type(&mut self) -> anyhow::Result<String> {
@@ -155,9 +175,13 @@ impl Device {
         value.into_string().context("iOS version: not a string")
     }
 
-    /// Percent and whether it charges; `None` for what the iPhone does not say.
-    pub async fn battery(&mut self) -> anyhow::Result<(Option<u8>, Option<bool>)> {
-        let value = self.value(None, Some("com.apple.mobile.battery")).await?;
+    /// Over one connection: each costs round trips of its own.
+    pub async fn battery_and_lock(&mut self) -> anyhow::Result<Power> {
+        let mut client = self.lockdown().await?;
+        let value = client
+            .get_value(None, Some("com.apple.mobile.battery"))
+            .await
+            .context("lockdown value")?;
         let battery = value.as_dictionary().context("battery: not a dictionary")?;
         let percent = battery
             .get("BatteryCurrentCapacity")
@@ -166,7 +190,12 @@ impl Device {
         let charging = battery
             .get("BatteryIsCharging")
             .and_then(plist::Value::as_boolean);
-        Ok((percent, charging))
+        let locked = client.get_value(Some("PasswordProtected"), None).await;
+        Ok(Power {
+            battery: percent,
+            charging,
+            locked: locked.ok().and_then(|value| value.as_boolean()),
+        })
     }
 
     /// Unverified whether this follows the lock screen: the live spike says.
