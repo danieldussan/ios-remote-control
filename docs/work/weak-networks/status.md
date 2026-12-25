@@ -9,12 +9,12 @@
 - [x] 06, 07, 08 data saving: built, **withdrawn by the owner**, removed by 10
 - [x] Blind review of 01 to 08, approved in round 2 (`75dbb98`)
 - [x] **L2** live, partial: see the log
-- [ ] 10 remove data saving and the still picture
-- [ ] 11 lost press (rest of review round 2) and screen size
-- [ ] 12 agent: video levels and the probe
-- [ ] **L3** live, owner present: what each level does and whether lag shows
-- [ ] 13 page and panel: choosing the level
-- [ ] 14 agent: automatic level
+- [x] 10 remove data saving and the still picture
+- [x] 11 lost press (rest of review round 2) and screen size
+- [x] 12 agent: video levels and the probe
+- [x] **L3** live, owner present: what each level does and whether lag shows
+- [x] 13 page and panel: choosing the level
+- [x] 14 agent: automatic level
 - [ ] 15 page and panel: automatic
 - [ ] 16 agent: one fresh key picture (may go before L3)
 - [ ] 17 agent: light captures and the decoder's socket

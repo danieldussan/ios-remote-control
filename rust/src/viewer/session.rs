@@ -32,7 +32,7 @@ use crate::{
         codec,
         decoder::Decoders,
         key_picture::{KeyPicture, Requests},
-        level::Level,
+        level::{Chooser, Level},
         private::Private,
     },
 };
@@ -108,7 +108,7 @@ pub struct Reported {
 #[derive(Clone, Default)]
 pub struct Kept {
     /// How much the video may send.
-    level: Arc<Mutex<Level>>,
+    chooser: Arc<Mutex<Chooser>>,
     /// Outside `Held`: the clipboard route has to see it.
     pasteboard: Arc<PasteboardGuard>,
     /// A person's hold on the iPhone does not end with a viewer.
@@ -147,7 +147,21 @@ impl Kept {
     }
 
     pub fn level(&self) -> Level {
-        *self.level.lock().unwrap_or_else(PoisonError::into_inner)
+        self.chooser().level()
+    }
+
+    /// Whether the agent chooses the level.
+    pub fn auto(&self) -> bool {
+        self.chooser().auto()
+    }
+
+    /// The last round trip behind the video, while it is recent.
+    pub fn lag(&self) -> Option<Duration> {
+        self.chooser().lag(Instant::now())
+    }
+
+    fn chooser(&self) -> MutexGuard<'_, Chooser> {
+        self.chooser.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn stats(&self) -> &Arc<Stats> {
@@ -325,9 +339,21 @@ impl Hub {
     }
 
     /// The open stream is replaced by one of this level as soon as nothing is held.
+    /// Turns automatic off.
     pub fn set_level(&self, level: Level) {
-        let current = self.kept.level.lock();
-        *current.unwrap_or_else(PoisonError::into_inner) = level;
+        self.kept.chooser().choose(Some(level));
+    }
+
+    /// Leaves the level to the lag of the video.
+    pub fn set_auto(&self) {
+        self.kept.chooser().choose(None);
+    }
+
+    fn sampled(&self, taken: Option<Duration>) {
+        let changed = self.kept.chooser().sample(Instant::now(), taken);
+        if let Some((from, to, queue)) = changed {
+            eprintln!("level: {from:?} → {to:?}, queue {} ms", queue.as_millis());
+        }
     }
 
     /// The iPhone sends one stream to every viewer, so one that cannot decode HEVC
@@ -659,6 +685,43 @@ async fn answered(trip: &mut Option<Trip>) -> bool {
     }
 }
 
+/// How often automatic measures the lag.
+const SAMPLE_EVERY: Duration = Duration::from_secs(2);
+
+/// One round trip at a time behind the video, however many pictures arrive meanwhile.
+#[derive(Default)]
+struct Sampler {
+    flying: Option<Pin<Box<dyn Future<Output = Option<Duration>> + Send>>>,
+    asked: Option<Instant>,
+}
+
+impl Sampler {
+    fn due(&self, now: Instant) -> bool {
+        self.flying.is_none() && self.asked.is_none_or(|at| now - at >= SAMPLE_EVERY)
+    }
+
+    fn start(
+        &mut self,
+        now: Instant,
+        ask: impl Future<Output = io::Result<Duration>> + Send + 'static,
+    ) {
+        self.asked = Some(now);
+        self.flying = Some(Box::pin(async {
+            timeout(TRIP_LIMIT, ask).await.ok()?.ok()
+        }));
+    }
+
+    /// Dropping this future keeps the round trip in the air.
+    async fn taken(&mut self) -> Option<Duration> {
+        let Some(flying) = &mut self.flying else {
+            return pending().await;
+        };
+        let taken = flying.await;
+        self.flying = None;
+        taken
+    }
+}
+
 /// A failure to stream that is only the failure of captures: nobody else wanted the video.
 fn only_captures(hub: &Hub, held: &Cell<bool>) -> bool {
     !hub.watched() && !held.get()
@@ -678,6 +741,7 @@ async fn video<'a>(
     let mut round = None;
     let mut asked: Option<Instant> = None;
     let mut have_key = false;
+    let mut sampler = Sampler::default();
     let mut last = Instant::now();
     let mut tick = interval(Duration::from_millis(100));
     loop {
@@ -698,6 +762,7 @@ async fn video<'a>(
                             hub.captures().round_failed();
                         }
                     }
+                    taken = sampler.taken() => hub.sampled(taken),
                     _ = tick.tick() => {
                         let now = Instant::now();
                         if !should_be_open(true, hub.unwatched(now), held.get()) {
@@ -705,6 +770,12 @@ async fn video<'a>(
                         }
                         if hub.needs_h264(now) != device.h264 {
                             return Ok(Over::Codec);
+                        }
+                        if hub.kept.auto()
+                            && sampler.due(now)
+                            && let Ok(ask) = device.round_trip()
+                        {
+                            sampler.start(now, ask);
                         }
                         // The gate is taken only between two sends.
                         if change_level(open, hub.level(), held.get())
@@ -1005,6 +1076,7 @@ pub async fn live(
         input = input => input?,
         _ = stop.wait_for(|stop| *stop) => return Ok(Ended::Stopped),
     };
+    hub.kept.chooser().reconnected();
     let guard = hub.pasteboard();
     let pressed = Cell::new(held.any());
     let mut stream = None;
@@ -1484,15 +1556,45 @@ mod tests {
 
     #[test]
     fn the_stream_is_reopened_only_for_another_level_with_nothing_held() {
-        assert!(change_level(Level::Normal, Level::Ultra, false));
-        assert!(!change_level(Level::Fast, Level::Fast, false));
-        assert!(!change_level(Level::Normal, Level::Ultra, true));
+        assert!(change_level(Level::Normal, Level::Light, false));
+        assert!(!change_level(Level::Light, Level::Light, false));
+        assert!(!change_level(Level::Normal, Level::Light, true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_round_trip_in_the_air_survives_many_pictures() {
+        let mut sampler = Sampler::default();
+        let now = Instant::now();
+        sampler.start(now, async {
+            sleep(Duration::from_millis(500)).await;
+            Ok(Duration::from_millis(500))
+        });
+        let mut pictures = 0;
+        let taken = loop {
+            tokio::select! {
+                biased;
+                () = sleep(Duration::from_millis(16)) => pictures += 1,
+                taken = sampler.taken() => break taken,
+            }
+        };
+        assert!(pictures > 20, "{pictures}");
+        assert_eq!(taken, Some(Duration::from_millis(500)));
+        assert!(!sampler.due(now + Duration::from_secs(1)));
+        assert!(sampler.due(now + SAMPLE_EVERY));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_round_trip_that_never_comes_is_given_up() {
+        let mut sampler = Sampler::default();
+        sampler.start(Instant::now(), pending());
+        assert!(!sampler.due(Instant::now() + SAMPLE_EVERY));
+        assert_eq!(sampler.taken().await, None);
     }
 
     #[test]
     fn the_level_outlives_the_hub() {
         let kept = Kept::default();
-        Hub::with(kept.clone()).set_level(Level::Fast);
-        assert_eq!(Hub::with(kept).level(), Level::Fast);
+        Hub::with(kept.clone()).set_level(Level::Light);
+        assert_eq!(Hub::with(kept).level(), Level::Light);
     }
 }

@@ -39,6 +39,9 @@ async fn live(api: &Api, id: &str, device: &DeviceState, report: &mut Report) {
         _ => None,
     });
     report.video.level = device.kept.level();
+    report.video.auto = device.kept.auto();
+    let lag = device.kept.lag().filter(|_| report.video.state == "live");
+    report.video.lag_ms = lag.map(|lag| lag.as_millis() as u64);
     let entries = api.registry.list();
     let host = entries.into_iter().find(|entry| entry.id == id);
     if report.link.route == Some(Link::Network)

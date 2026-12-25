@@ -48,6 +48,8 @@ pub struct Video {
     pub level: Level,
     /// Whether the agent chooses it.
     pub auto: bool,
+    /// The last round trip behind the video, while it is live; only automatic measures it.
+    pub lag_ms: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -115,6 +117,7 @@ impl Stats {
                 screen: inner.screen,
                 level: Level::default(),
                 auto: false,
+                lag_ms: None,
             },
             captures: Captures {
                 typical_ms: median(inner.good.iter().map(|good| good.0)),

@@ -26,11 +26,12 @@ In the `control` router (key + active account). Other values: 400 `bad_minutes`.
 - `events`: newest first, at most 50. `kind`: `connected` {`link`}, `dropped`, `reconnected` {`seconds`}, `unreachable`, `capture_failed` {`reason`: `stalled` | `link` | `refused`}, `input_lost`. No free text, no names, no addresses.
 
 ## Video levels
-- `level`: `normal`, `light`, `fast`, `ultra`, each lighter than the one before. Ceilings: none, 600, 300, 150 kb/s, **provisional until L3**, which may also remove a level.
-- `POST /d/{id}/quality` (viewer server, viewer token) `{"level": "auto" | one of them}` → 204; anything else 400. Replaces `{"light": bool}`. `auto` from task 14.
+- `level`: `normal` or `light`. Ceilings: none and 600 kb/s. L3 removed `fast` and `ultra`: a moving screen does not go under about 800 kb/s.
+- `POST /d/{id}/quality` (viewer server, viewer token) `{"level": "auto" | one of them}` → 204; anything else 400. Replaces `{"light": bool}`. 
 - The level belongs to the iPhone, which sends one video to everyone. It changes without dropping the connection. The agent keeps it in memory; each page remembers its own choice and sends it when it opens.
-- Viewer's `/info` and `video` in `/stats`: `level`, the one in use now, and `auto`, whether the agent chooses it. They replace `video.light`. Default: `auto` from task 14, `normal` before.
-- `video.lag_ms` (task 14): time to open a port inside the video's own tunnel, behind what is queued. `null` with no live video or no sample in 10 s.
+- Viewer's `/info` and `video` in `/stats`: `level`, the one in use now, and `auto`, whether the agent chooses it. They replace `video.light`. Default: automatic, starting at `normal`.
+- `video.lag_ms`: time to open a port inside the video's own tunnel, behind what is queued. Only automatic measures it: `null` with a level chosen, with no live video or with no sample in 10 s.
+- Automatic: queue = sample − the lowest of 5 min. Down at 450 ms three samples in a row or 2 s two in a row; up after 60 s under 150 ms, doubling up to 10 min when it goes down again at once.
 - `/info` also has `"screen": [w, h]`, absent until one capture has been read.
 
 ## Removed by task 10 (never released)

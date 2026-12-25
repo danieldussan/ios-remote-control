@@ -85,7 +85,16 @@ struct Keys {
 
 #[derive(Deserialize)]
 struct Quality {
-    level: Level,
+    level: Choice,
+}
+
+/// A level, or `auto`: the agent chooses.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Choice {
+    Auto,
+    #[serde(untagged)]
+    Fixed(Level),
 }
 
 #[derive(Deserialize)]
@@ -345,8 +354,7 @@ async fn info(Extension(app): Shared) -> Response {
     info["link"] = app.link.into();
     info["busy"] = json!(busy);
     info["level"] = json!(app.hub.level());
-    // Nothing chooses it by itself yet.
-    info["auto"] = false.into();
+    info["auto"] = app.hub.kept().auto().into();
     if let Some((width, height)) = app.hub.stats().screen_size() {
         info["screen"] = json!([width, height]);
     }
@@ -359,7 +367,10 @@ async fn activity(Extension(app): Shared) -> Response {
 
 /// The JSON body forces a preflight, so another local page cannot trigger it.
 async fn quality(Extension(app): Shared, Input(body): Input<Quality>) -> StatusCode {
-    app.hub.set_level(body.level);
+    match body.level {
+        Choice::Auto => app.hub.set_auto(),
+        Choice::Fixed(level) => app.hub.set_level(level),
+    }
     StatusCode::NO_CONTENT
 }
 
@@ -610,20 +621,23 @@ mod tests {
                 Err(refused) => refused,
             }
         };
-        for level in ["light", "fast", "ultra", "normal", "ultra"] {
+        let (_, body) = text_of(info(app.clone()).await).await;
+        assert!(body.contains(r#""auto":true"#), "{body}");
+        for level in ["light", "auto", "normal", "light"] {
             let body = format!(r#"{{"level":"{level}"}}"#);
             assert_eq!(post(&body).await, StatusCode::NO_CONTENT, "{level}");
         }
         for bad in [
-            r#"{"level":"auto"}"#,
-            r#"{"level":"Ultra"}"#,
+            r#"{"level":"ultra"}"#,
+            r#"{"level":"fast"}"#,
+            r#"{"level":"Light"}"#,
             r#"{"light":true}"#,
             "{}",
         ] {
             assert_eq!(post(bad).await, StatusCode::BAD_REQUEST, "{bad}");
         }
         let (_, body) = text_of(info(app.clone()).await).await;
-        assert!(body.contains(r#""level":"ultra""#), "{body}");
+        assert!(body.contains(r#""level":"light""#), "{body}");
         assert!(body.contains(r#""auto":false"#), "{body}");
     }
 
