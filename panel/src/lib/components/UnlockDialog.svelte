@@ -15,7 +15,7 @@
   let tried = $state(false);
   const action = new Action();
   const problem = $derived(pinProblem(pin, again));
-  const messages: Record<string, Key> = { bad_pin: 'err_bad_pin', key_store: 'secret_key_store', local_only: 'local_only', unsupported_model: 'err_unsupported_model' };
+  const messages: Record<string, Key> = { bad_pin: 'err_bad_pin', key_store: 'secret_key_store', local_only: 'local_only', unsupported_model: 'err_unsupported_model', pin_left: 'err_pin_left' };
   const warnings = ['unlock_warn_ai', 'unlock_warn_attempt', 'unlock_warn_reboot'] as const;
 
   const clear = () => (pin = again = '');

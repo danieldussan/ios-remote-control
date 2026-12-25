@@ -8,10 +8,7 @@ use std::{
 
 use tokio::time::{Duration, Instant};
 
-use super::{
-    gate,
-    state::{DeviceState, Shared},
-};
+use super::state::{DeviceState, Shared};
 use crate::{
     activity::{Entry, Kind},
     config, turn,
@@ -46,11 +43,8 @@ fn write(dir: &Path, id: &str, entries: &[Entry]) -> anyhow::Result<()> {
 }
 
 impl DeviceState {
-    /// Nothing is recorded while the account is closed: it was just erased.
     pub fn record(&self, kind: Kind) {
-        if gate::is_open(&self.shared.account()) {
-            self.kept.activity().add(kind, turn::now_ms());
-        }
+        self.kept.activity().add(kind, turn::now_ms());
     }
 
     /// Puts `last_activity` in the status, at most every 5 s so that a drag does not

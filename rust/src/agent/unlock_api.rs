@@ -1,7 +1,7 @@
 //! The unlock routes. The PIN comes in once, goes to the key store and leaves it
 //! only for the iPhone: it is in no answer, log or file.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     Json,
@@ -21,22 +21,23 @@ use super::{
     device_api::refused,
     gate,
     secret_api::{field, in_vault},
-    state::DeviceState,
+    state::{DeviceState, Shared},
     unlock::{self, Failure, Sent, Steps},
 };
 use crate::{
     activity::{Actor, Kind},
+    config,
     device::model::{self, Way},
+    registry::Registry,
     secret::Secret,
     turn::{Person, Turn},
+    vault::{Unusable, Vault},
     viewer::{
         http::ACTOR,
         session::{Command, Request},
-        side::Ask,
     },
 };
 
-const READ_WITHIN: Duration = Duration::from_secs(10);
 const SEND_WITHIN: Duration = Duration::from_secs(15);
 
 type Ctx = State<Arc<Api>>;
@@ -96,7 +97,10 @@ fn answer(failure: Failure) -> (StatusCode, &'static str, &'static str) {
 }
 
 fn respond(failure: Failure, model: Option<&str>) -> Response {
-    let (status, code, detail) = answer(failure);
+    let (status, code, mut detail) = answer(failure);
+    if failure == Failure::Unsupported && model::kind(model) == "iPhone" {
+        detail = "este iPhone tiene botón de inicio y no admite el desbloqueo automático: pide a la persona que lo desbloquee";
+    }
     refused(status, code, model::wording(detail, model))
 }
 
@@ -132,12 +136,7 @@ impl Iphone<'_> {
 
 impl Steps for Iphone<'_> {
     async fn locked(&mut self) -> Option<bool> {
-        let asker = self.device.asker()?;
-        let (reply, answer) = oneshot::channel();
-        asker.try_send(Ask::Locked(reply)).ok()?;
-        let locked = timeout(READ_WITHIN, answer).await.ok()?.ok()?;
-        self.device.set_locked(locked);
-        Some(locked)
+        self.device.read_locked().await
     }
 
     async fn send(&mut self, command: Command) -> Sent {
@@ -280,6 +279,63 @@ fn valid_pin(pin: &str) -> bool {
     matches!(pin.len(), 4 | 6) && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Exists while the key store may hold the PIN of `id`.
+fn pin_mark(shared: &Shared, id: &str) -> Option<PathBuf> {
+    shared.marker(id).map(|tried| tried.with_extension("pin"))
+}
+
+/// The mark goes only once the PIN is gone: until then the next start tries again.
+fn drop_pin(shared: &Shared, vault: &Vault, id: &str) -> Result<(), Unusable> {
+    let mark = pin_mark(shared, id);
+    if let Some(mark) = &mark {
+        // A full disk must not keep the PIN from being deleted now.
+        let _ = config::write_private(mark, b"");
+    }
+    vault.forget_pin(id)?;
+    if let Some(mark) = &mark {
+        let _ = std::fs::remove_file(mark);
+    }
+    Ok(())
+}
+
+/// Whether `id` may have a stored PIN that could not be deleted. Call it before
+/// removing the entry.
+pub(super) async fn forget_pin_of(api: &Api, id: &str, was_on: bool) -> bool {
+    if !was_on && !pin_mark(&api.shared, id).is_some_and(|mark| mark.exists()) {
+        return false;
+    }
+    let (shared, owned) = (api.shared.clone(), id.to_owned());
+    in_vault(api, move |vault| drop_pin(&shared, vault, &owned))
+        .await
+        .is_err()
+}
+
+fn is_on(registry: &Registry, id: &str) -> bool {
+    registry.list().iter().any(|e| e.id == id && e.auto_unlock)
+}
+
+/// At start: deletes every PIN whose option is off or whose iPhone is gone.
+pub async fn forget_leftover_pins(shared: Arc<Shared>, registry: Arc<Registry>, vault: Arc<Vault>) {
+    // The key store may show a prompt.
+    let swept = tokio::task::spawn_blocking(move || {
+        let folder = pin_mark(&shared, "any").and_then(|mark| mark.parent().map(PathBuf::from));
+        let Some(marks) = folder.and_then(|folder| std::fs::read_dir(folder).ok()) else {
+            return;
+        };
+        for mark in marks.flatten().map(|entry| entry.path()) {
+            let id = mark.file_stem().and_then(|id| id.to_str());
+            let pin = mark.extension().is_some_and(|e| e == "pin");
+            let Some(id) = id.filter(|id| pin && config::valid_id(id)) else {
+                continue;
+            };
+            if !is_on(&registry, id) && drop_pin(&shared, &vault, id).is_err() {
+                shared.log("no se pudo borrar un PIN pendiente");
+            }
+        }
+    });
+    let _ = swept.await;
+}
+
 /// On: the PIN, then the flag, then another attempt is allowed. Off: the flag, then the PIN.
 pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {
     if !registered(&api, &id) {
@@ -294,6 +350,10 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
     let Some(enabled) = enabled else {
         return refused(StatusCode::BAD_REQUEST, "bad_body", "petición no válida");
     };
+    let unwritten = || {
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        refused(status, "write", "no se pudo guardar")
+    };
     let flag = |on| {
         let kept = api.registry.set_auto_unlock(&id, on);
         if kept.is_ok()
@@ -301,23 +361,18 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
         {
             device.set_auto_unlock(on);
         }
-        kept.map_err(|_| {
-            refused(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "write",
-                "no se pudo guardar",
-            )
-        })
+        kept.map_err(|_| unwritten())
     };
     let owned = id.clone();
     if !enabled {
         if let Err(response) = flag(false) {
             return response;
         }
-        return match in_vault(&api, move |vault| vault.forget_pin(&owned)).await {
-            Ok(()) => ok(),
-            Err(_) => failed(Failure::KeyStore),
-        };
+        if forget_pin_of(&api, &id, true).await {
+            let detail = "desactivado, pero el PIN sigue guardado: se borrará al abrir la app";
+            return refused(StatusCode::INTERNAL_SERVER_ERROR, "pin_left", detail);
+        }
+        return ok();
     }
     if model.as_deref().is_some_and(|m| model::way(m).is_none()) {
         return failed(Failure::Unsupported);
@@ -329,6 +384,12 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
             return refused(StatusCode::BAD_REQUEST, "bad_pin", detail);
         }
     };
+    // Before storing: whatever happens next, the PIN can be found again.
+    if let Some(mark) = pin_mark(&api.shared, &id)
+        && config::write_private(&mark, b"").is_err()
+    {
+        return unwritten();
+    }
     if in_vault(&api, move |vault| vault.keep_pin(&owned, &pin))
         .await
         .is_err()
@@ -336,6 +397,10 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
         return failed(Failure::KeyStore);
     }
     if let Err(response) = flag(true) {
+        // Still on when only the PIN was being changed.
+        if !is_on(&api.registry, &id) {
+            forget_pin_of(&api, &id, true).await;
+        }
         return response;
     }
     if let Some(marker) = api.shared.marker(&id) {

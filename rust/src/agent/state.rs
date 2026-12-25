@@ -10,8 +10,8 @@ use std::{
 
 use serde::Serialize;
 use tokio::{
-    sync::{Notify, mpsc, watch},
-    time::{Duration, Instant, sleep},
+    sync::{Notify, mpsc, oneshot, watch},
+    time::{Duration, Instant, sleep, timeout},
 };
 
 use super::{gate, history};
@@ -25,6 +25,7 @@ use crate::{
 };
 
 const LOG_LINES: usize = 200;
+const READ_WITHIN: Duration = Duration::from_secs(10);
 const BUSY_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize)]
@@ -239,6 +240,16 @@ impl DeviceState {
         self.set_unlock_failed(tried);
     }
 
+    /// A fresh reading; `None` when the iPhone cannot say.
+    pub async fn read_locked(&self) -> Option<bool> {
+        let asker = self.asker()?;
+        let (reply, answer) = oneshot::channel();
+        asker.try_send(Ask::Locked(reply)).ok()?;
+        let locked = timeout(READ_WITHIN, answer).await.ok()?.ok()?;
+        self.set_locked(locked);
+        Some(locked)
+    }
+
     /// A reading taken for an unlock: the status must not wait for the next one.
     pub fn set_locked(&self, locked: bool) {
         let mut vitals = self.kept.reported().vitals;
@@ -444,6 +455,10 @@ impl Shared {
                 None => session::Kept::default(),
             },
         });
+        // Nothing is recorded while the account is closed: it was just erased.
+        let account = self.watch_account();
+        let open = move || gate::is_open(&account.borrow());
+        device.kept.activity().record_only_while(open);
         if let Some(dir) = self.history.as_deref().filter(|_| self.keeps_activity()) {
             device.kept.activity().restore(history::read(dir, id));
         }

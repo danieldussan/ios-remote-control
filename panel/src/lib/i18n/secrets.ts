@@ -41,6 +41,7 @@ export const secrets = {
   unlock_on: { es: 'Activado', en: 'On', pt: 'Ativado' },
   unlock_off: { es: 'Desactivado', en: 'Off', pt: 'Desativado' },
   change: { es: 'Cambiar', en: 'Change', pt: 'Mudar' },
+  err_pin_left: { es: 'El PIN sigue en el almacén de contraseñas. Se borrará cuando vuelvas a abrir la app.', en: 'The PIN is still in the password store. It will be deleted the next time you open the app.', pt: 'O PIN continua no cofre de senhas. Será apagado quando você abrir o app de novo.' },
   unlock_of: { es: 'Desbloqueo automático de {name}', en: 'Automatic unlock of {name}', pt: 'Desbloqueio automático de {name}' },
   pin: { es: 'PIN del iPhone (4 o 6 dígitos)', en: 'iPhone passcode (4 or 6 digits)', pt: 'Código do iPhone (4 ou 6 dígitos)' },
   pin_again: { es: 'Repite el PIN', en: 'Type it again', pt: 'Repita o PIN' },

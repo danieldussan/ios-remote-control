@@ -77,7 +77,7 @@ Con el PIN de un iPhone guardado, la app lo desbloquea cuando haga falta. Viene 
 - Solo códigos de 4 o 6 dígitos.
 - Un solo intento por cada bloqueo: si falla, desbloquéalo a mano o cambia el PIN.
 - Tras reiniciar el iPhone, el primer desbloqueo es a mano.
-- No se ha probado en iPhone con botón de inicio.
+- No está disponible en iPhone con botón de inicio (SE, 8 y anteriores).
 
 ## Qué se guarda
 

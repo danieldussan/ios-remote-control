@@ -14,12 +14,14 @@ pub mod owner;
 mod panel;
 pub mod remote;
 mod secret_api;
+pub(crate) use secret_api::VAULT_TIMEOUT;
 pub mod state;
 pub mod supervisor;
 pub mod thumbs;
 mod tile_api;
 mod unlock;
 mod unlock_api;
+pub use unlock_api::forget_leftover_pins;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -121,22 +123,25 @@ async fn forget_when_closed(
 ) {
     let mut account = shared.watch_account();
     let mut was_open = gate::is_open(&account.borrow());
-    while account
-        .wait_for(|status| !gate::is_open(status))
-        .await
-        .is_ok()
-    {
-        approvals.reset();
-        thumbs.reset();
-        // Not merely unchecked at start: what was kept survives a restart.
-        let signed_out = account.borrow().state == State::SignedOut;
-        if was_open || signed_out {
-            shared.forget_activity();
+    loop {
+        let status = account.borrow_and_update().clone();
+        let open = gate::is_open(&status);
+        if !open {
+            approvals.reset();
+            thumbs.reset();
+            // At start, an account still being checked keeps what survived the restart.
+            let gone = matches!(
+                status.state,
+                State::SignedOut | State::Inactive | State::Suspended
+            );
+            if was_open || gone {
+                shared.forget_activity();
+            }
         }
-        if account.wait_for(gate::is_open).await.is_err() {
+        was_open = open;
+        if account.changed().await.is_err() {
             return;
         }
-        was_open = true;
     }
 }
 
@@ -181,6 +186,10 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     // Fake iPhones must not touch what was kept of the real ones.
     if options.devices.is_none() {
         shared.set_keep_activity(registry.config().keep_activity);
+    }
+    if options.devices.is_none() {
+        let (shared, registry) = (shared.clone(), registry.clone());
+        tokio::spawn(forget_leftover_pins(shared, registry, vault.clone()));
     }
     let front = Arc::new(Front::bind(registry.config().viewer_port).await?);
     let router = api::router(Arc::new(api::Api {
@@ -253,5 +262,37 @@ mod tests {
         shared.set_account(status(State::SignedOut));
         sleep(Duration::from_millis(50)).await;
         assert!(device.kept.activity().list().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_after_starting_closed_erases_what_was_kept() {
+        let root = std::env::temp_dir().join(format!("iosrc-closed-{}", uuid::Uuid::new_v4()));
+        let file = root.join("activity/a1b2c3d4.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"[{"at":1,"count":1,"kind":"disconnected"}]"#).unwrap();
+        let shared = Arc::new(state::Shared::locked_in(root.join("locks")));
+        shared.set_keep_activity(true);
+        let device = shared.add("a1b2c3d4", None);
+        let approvals = Arc::new(Approvals::new(shared.clone(), true));
+        tokio::spawn(forget_when_closed(
+            shared.clone(),
+            approvals,
+            Arc::default(),
+        ));
+        sleep(Duration::from_millis(50)).await;
+        assert!(file.exists(), "kept while the account is being checked");
+        shared.set_account(Status {
+            state: State::SignedOut,
+            contact_url: None,
+        });
+        sleep(Duration::from_millis(50)).await;
+        assert!(!file.exists() && device.kept.activity().list().is_empty());
+        // An input that ends after the erase adds to the log directly.
+        device
+            .kept
+            .activity()
+            .add(Kind::Used { by: Actor::Person }, 2);
+        assert!(device.kept.activity().list().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

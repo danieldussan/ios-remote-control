@@ -20,10 +20,28 @@ const HOME_BUTTON_IPADS: [&str; 16] = [
     "iPad7,1", "iPad7,2", "iPad7,3", "iPad7,4",
 ];
 
+/// 8, 8 Plus and SE (2020, 2022); every model before the 10 has one too.
+const HOME_BUTTON_IPHONES: [&str; 6] = [
+    "iPhone10,1",
+    "iPhone10,2",
+    "iPhone10,4",
+    "iPhone10,5",
+    "iPhone12,8",
+    "iPhone14,6",
+];
+
+/// A swipe from the bottom edge opens Control Center on these.
+fn has_home_button(iphone: &str) -> bool {
+    let generation = iphone
+        .strip_prefix("iPhone")
+        .and_then(|rest| rest.split(',').next()?.parse::<u32>().ok());
+    !generation.is_some_and(|n| n >= 10) || HOME_BUTTON_IPHONES.contains(&iphone)
+}
+
 /// `None`: automatic unlock is not offered. Nothing is tapped blind on an unlisted model.
 pub fn way(model: &str) -> Option<Way> {
     if model.starts_with("iPhone") {
-        return Some(Way::Swipe);
+        return (!has_home_button(model)).then_some(Way::Swipe);
     }
     HOME_BUTTON_IPADS
         .contains(&model)
@@ -53,6 +71,34 @@ mod tests {
         assert_eq!(ipad, "el iPad está bloqueado");
         for other in [Some("iPhone17,1"), None] {
             assert_eq!(wording("el iPhone", other), "el iPhone");
+        }
+    }
+
+    #[test]
+    fn an_iphone_with_a_home_button_is_not_offered_unlock() {
+        // 6s, 7, 8, 8 Plus, SE of 2020 and of 2022.
+        for home in [
+            "iPhone8,1",
+            "iPhone9,3",
+            "iPhone10,1",
+            "iPhone10,5",
+            "iPhone12,8",
+            "iPhone14,6",
+            "iPhone",
+        ] {
+            assert_eq!(way(home), None, "{home}");
+        }
+        // X, XR, 11, 12, 13 mini, 16e.
+        for other in [
+            "iPhone10,3",
+            "iPhone10,6",
+            "iPhone11,8",
+            "iPhone12,1",
+            "iPhone13,2",
+            "iPhone14,4",
+            "iPhone17,5",
+        ] {
+            assert_eq!(way(other), Some(Way::Swipe), "{other}");
         }
     }
 

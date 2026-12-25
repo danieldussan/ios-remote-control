@@ -14,6 +14,7 @@ use serde_json::json;
 use super::{
     api::{Api, ok},
     state::DeviceState,
+    unlock_api::forget_pin_of,
 };
 use crate::{
     config::{DEFAULT_PORT, Entry, MAX_DEVICES, Mode},
@@ -154,22 +155,25 @@ pub async fn rename(State(api): Ctx, Path(id): Path<String>, Json(body): Json<Re
 }
 
 pub async fn remove(State(api): Ctx, Path(id): Path<String>) -> Response {
+    let was_on = entry(&api, &id).is_ok_and(|entry| entry.auto_unlock);
     if let Err(e) = api.registry.remove(&id) {
         return registry_error(e);
     }
     if let Some(marker) = api.shared.marker(&id) {
         let _ = std::fs::remove_file(marker);
     }
-    let (vault, gone) = (api.vault.clone(), id.clone());
-    let forgotten = tokio::task::spawn_blocking(move || vault.forget_pin(&gone)).await;
-    if !matches!(forgotten, Ok(Ok(()))) {
+    let pin_left = forget_pin_of(&api, &id, was_on).await;
+    if pin_left {
         api.shared
             .log("no se pudo borrar el PIN del iPhone quitado");
     }
     api.approvals.drop_device(&id);
     api.thumbs.erase(&id);
     api.shared.forget_activity_of(&id);
-    ok()
+    match pin_left {
+        true => Json(json!({ "ok": true, "pin_left": true })).into_response(),
+        false => ok(),
+    }
 }
 
 #[derive(Deserialize)]

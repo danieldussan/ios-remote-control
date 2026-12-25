@@ -4,7 +4,7 @@
   import { chosen } from '$lib/chosen.svelte';
   import { deviceErrors } from '$lib/device-errors';
   import { deviceName, hasList, modelOf } from '$lib/devices';
-  import { t, type Lang } from '$lib/i18n';
+  import { t, unsupportedKey, type Lang } from '$lib/i18n';
   import { toast } from '$lib/toast.svelte';
   import { tick } from 'svelte';
   import ConnectionForm from './ConnectionForm.svelte';
@@ -42,7 +42,9 @@
   }
 
   async function remove() {
-    if (!id || !(await action.run(() => api.removeDevice(id).then(() => true)))) return;
+    const done = id && (await action.run(() => api.removeDevice(id)));
+    if (!done) return;
+    if (done.pin_left) toast.show(t(lang, 'err_pin_left', model));
     removing = false;
     await tick();
     // The button that opened the question left with its iPhone.
@@ -68,7 +70,7 @@
     </form>
     {#key id}<ConnectionForm {lang} {id} {model} name={label(device)} />{/key}
     {#if !offered}
-      <p class="hint">{t(lang, 'auto_unlock', model)}: {t(lang, 'unlock_unsupported', model)}</p>
+      <p class="hint">{t(lang, 'auto_unlock', model)}: {t(lang, unsupportedKey(model), model)}</p>
     {/if}
     <!-- One turned on before the model was known can still be turned off. -->
     {#if !offered && !device.auto_unlock}

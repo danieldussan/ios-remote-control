@@ -24,4 +24,7 @@ export const forDevice = (text: string, model?: string): string =>
 
 export const t = (lang: Lang, k: Key, model?: string): string => forDevice(T[k][lang], model);
 
+/** Why automatic unlock is not offered on that model. */
+export const unsupportedKey = (model?: string): Key => (model?.startsWith('iPad') ? 'unlock_unsupported' : 'unlock_unsupported_iphone');
+
 export const isKey = (k: string): k is Key => Object.hasOwn(T, k);

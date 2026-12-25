@@ -4,7 +4,7 @@
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
@@ -99,16 +99,29 @@ struct Inner {
 }
 
 #[derive(Default)]
-pub struct Activity(Mutex<Inner>);
+pub struct Activity {
+    inner: Mutex<Inner>,
+    /// Whether it may record. Unset: always.
+    open: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+}
 
 impl Activity {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every entry is refused while `open` says no, whoever adds it.
+    pub fn record_only_while(&self, open: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.open.set(Box::new(open));
     }
 
     /// The same thing again within 5 minutes only counts it.
     pub fn add(&self, kind: Kind, now: u64) {
         let mut inner = self.lock();
+        // Asked under the lock: an erase that follows a closure cannot be overtaken.
+        if self.open.get().is_some_and(|open| !open()) {
+            return;
+        }
         let same = inner
             .entries
             .iter()

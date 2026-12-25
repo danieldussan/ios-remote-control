@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// The key store may be showing a prompt.
-const VAULT_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const VAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const TYPE_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Ctx = State<Arc<Api>>;
@@ -66,6 +66,11 @@ const PERSON_CONTROL: Failure = (
     StatusCode::CONFLICT,
     "person_control",
     "una persona está usando el iPhone",
+);
+const LOCKED: Failure = (
+    StatusCode::CONFLICT,
+    "locked",
+    "el iPhone se bloqueó, así que no se escribió la clave: mira la pantalla de nuevo",
 );
 const DEVICE_REQUIRED: Failure = (
     StatusCode::BAD_REQUEST,
@@ -236,6 +241,15 @@ async fn typed(
     }
     let key = name.to_string();
     let value = in_vault(api, move |vault| vault.get(&key)).await?;
+    // It may have locked while we waited, and keys on a lock screen count as a passcode try.
+    let unlocks = api
+        .registry
+        .list()
+        .iter()
+        .any(|e| e.id == id && e.auto_unlock);
+    if !panel && unlocks && device.read_locked().await == Some(true) {
+        return Err(LOCKED);
+    }
     // The account, the iPhone or who holds it may have changed while we waited.
     if gate::refusal(&api.shared.account()).is_some() {
         return Err((

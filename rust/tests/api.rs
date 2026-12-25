@@ -14,6 +14,7 @@ use std::{
 use ios_viewer::{
     account::{Account, Settings, State, Status},
     agent::{
+        self,
         api::{self, Api},
         approvals::Approvals,
         state::{DeviceState, Shared, Snapshot, Vitals},
@@ -1292,7 +1293,7 @@ async fn an_unlock_pin_is_set_only_from_this_computer_and_only_digits() {
     let off = json!({"enabled": false}).to_string();
     app.store.broken.store(true, Relaxed);
     let (status, text) = app.send("PUT", UNLOCK, &[], true, off.clone()).await;
-    assert!(status == 500 && text.contains("key_store"), "{text}");
+    assert!(status == 500 && text.contains("pin_left"), "{text}");
     assert!(!app.registry.list()[0].auto_unlock, "stays off");
     app.store.broken.store(false, Relaxed);
     assert_eq!(app.send("PUT", UNLOCK, &[], true, off).await.0, 200);
@@ -1372,4 +1373,77 @@ async fn the_panel_and_the_ai_unlock_and_the_pin_is_typed_once() {
     for text in [bodies, activity, logs, status, files(&app.dir)] {
         assert!(!text.contains(PIN) && !text.contains("000000"), "{text}");
     }
+}
+
+impl App {
+    fn stored_pin(&self) -> bool {
+        let values = self.store.values.lock().unwrap();
+        values.values().any(|value| value == PIN)
+    }
+
+    /// What the next start does.
+    async fn restart_sweep(&self) {
+        let vault = Vault::new(
+            Box::new(self.store.clone()),
+            self.dir.join("secret-names.json"),
+        );
+        let (shared, registry) = (self.shared.clone(), self.registry.clone());
+        agent::forget_leftover_pins(shared, registry, Arc::new(vault)).await;
+    }
+}
+
+#[tokio::test]
+async fn no_pin_outlives_the_option_or_the_iphone() {
+    let app = app().await;
+    active(&app);
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    let disable = json!({"enabled": false}).to_string();
+
+    // The settings cannot be written: a folder where the temporary file goes.
+    let blocked = app.dir.join(format!("agent.tmp{}", std::process::id()));
+    std::fs::create_dir(&blocked).unwrap();
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, enable.clone()).await;
+    assert!(status == 500 && text.contains("write"), "{text}");
+    assert!(!app.stored_pin(), "stored with the option off");
+    std::fs::remove_dir(&blocked).unwrap();
+
+    // Turned off with the key store locked: said, and done at the next start.
+    assert_eq!(
+        app.send("PUT", UNLOCK, &[], true, enable.clone()).await.0,
+        200
+    );
+    app.restart_sweep().await;
+    assert!(app.stored_pin(), "the option is on");
+    app.store.broken.store(true, Relaxed);
+    let (status, text) = app.send("PUT", UNLOCK, &[], true, disable).await;
+    assert!(status == 500 && text.contains("pin_left"), "{text}");
+    app.store.broken.store(false, Relaxed);
+    app.restart_sweep().await;
+    assert!(!app.stored_pin(), "not retried");
+
+    // The same when its iPhone is removed.
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable).await.0, 200);
+    app.store.broken.store(true, Relaxed);
+    let answer = app.call("DELETE", "/api/devices/a1b2c3d4", &[], true).await;
+    assert_eq!(answer, (200, json!({"ok": true, "pin_left": true})));
+    app.store.broken.store(false, Relaxed);
+    app.restart_sweep().await;
+    assert!(!app.stored_pin(), "nobody else knows its id");
+}
+
+#[tokio::test]
+async fn a_secret_approved_after_the_iphone_locked_is_not_typed() {
+    let app = app().await;
+    active(&app);
+    let phone = lockable(&app);
+    phone.locked.store(false, Relaxed);
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable).await.0, 200);
+    save(&app, "OTHER", "5678").await;
+    let asked = typing_as_ai(&app, "OTHER");
+    let id = until_pending(&app, true).await.unwrap();
+    phone.locked.store(true, Relaxed);
+    app.approvals.decide(&id, true);
+    assert_eq!(code(&asked.await.unwrap()), said(409, "locked"));
+    assert!(phone.typed.lock().unwrap().is_empty());
 }
