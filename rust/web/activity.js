@@ -15,6 +15,7 @@ export function sentence(entry, text) {
   if (SIMPLE.includes(kind)) return text(`log_${kind}`);
   if (kind === "secret") return fill(outcome === "ok" ? "log_secret_ok" : "log_secret_failed", name);
   if (kind === "prompt") {
+    if (outcome === "prompt_unsure") return text("log_prompt_unsure");
     return text(outcome === "ok" ? `log_prompt_ok_${by === "ai" ? "ai" : "person"}` : "log_prompt_failed");
   }
   if (kind === "connected") {

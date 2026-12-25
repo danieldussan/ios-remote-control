@@ -360,6 +360,13 @@ pub async fn forget_leftover_pins(shared: Arc<Shared>, registry: Arc<Registry>, 
 
 /// On: the PIN, then the flag, then another attempt is allowed. Off: the flag, then the PIN.
 pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {
+    // Its own task: a caller that hangs up must not let an unlock in half way.
+    tokio::spawn(save(api, id, body))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn save(api: Arc<Api>, id: String, body: Bytes) -> Response {
     if !registered(&api, &id) {
         return respond(Failure::UnknownDevice, None);
     }
@@ -405,6 +412,12 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
             let detail = "el PIN debe tener 4 o 6 dígitos";
             return refused(StatusCode::BAD_REQUEST, "bad_pin", detail);
         }
+    };
+    // An unlock under way would mark the new PIN as proven with what the old one did.
+    let device = api.shared.device(&id);
+    let _one = match &device {
+        Some(device) => Some(device.unlocking.lock().await),
+        None => None,
     };
     // The new PIN has opened nothing yet: gone before it is stored.
     if let Some(marker) = api.shared.marker(&id)

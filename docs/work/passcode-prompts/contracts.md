@@ -21,9 +21,11 @@ Valid only with spike verdict A. Landed first inside 02, in their own commit.
 | Code | Status | Meaning |
 |---|---|---|
 | `prompts_off` | 409 | the option is off |
-| `no_prompt` | 409 | no system passcode prompt is showing, or the PIN never left |
-| `prompt_unknown` | 503 | it cannot be read |
-| `prompt_failed` | 409 | typed once and the prompt did not close, or an earlier attempt failed |
+| `no_prompt` | 409 | the PIN never left (the attempt is spent) |
+| `pin_unproven` | 409 | the saved PIN has not opened this iPhone yet |
+| `prompt_limit` | 409 | 3 confirmations used since the last automatic unlock with the PIN |
+| `prompt_unsure` | 502 | the PIN left and no answer came: it may or may not have been typed; the attempt is spent |
+| `prompt_failed` | 409 | an earlier attempt never ended (marker) |
 | `locked` | 409 | the iPhone is locked: this is for the unlock |
 | `lock_unknown`, `person_control`, `ai_busy`, `key_store`, `write`, `account_required`, `unknown_device`, `not_connected`, `unsupported_model` | as in `unlock` | same |
 
@@ -37,4 +39,7 @@ Tool `complete_passcode`, argument `device` (optional, like the others). Answers
 The same file as the unlock, `unlock/<id>.tried`. Empty: written by the unlock. Containing `prompt`: written by this.
 - It exists, whatever it holds: neither the unlock nor this types.
 - Reading "unlocked" removes the empty one, never the `prompt` one.
-- The `prompt` one goes when the prompt is seen to close after typing, when the PIN never left, or when the owner saves the PIN again.
+- The `prompt` one goes once the request ends; it stays only after a crash, until the owner saves the PIN again.
+
+## Attempts left
+`unlock/<id>.ok`: exists while the saved PIN is known to open the iPhone; holds how many confirmations are left. An automatic unlock that typed the PIN and opened it writes `3`. Each request rewrites it with one less before typing; if that fails, nothing is typed. Saving a PIN deletes it.

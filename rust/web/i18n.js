@@ -132,6 +132,7 @@ export const TEXTS = {
   log_unlock_failed: { es: "No se pudo desbloquear", en: "Could not unlock", pt: "Não foi possível desbloquear" },
   log_prompt_ok_ai: { es: "La IA confirmó con el PIN", en: "The AI confirmed with the PIN", pt: "A IA confirmou com o PIN" },
   log_prompt_ok_person: { es: "Confirmaste con el PIN", en: "You confirmed with the PIN", pt: "Você confirmou com o PIN" },
+  log_prompt_unsure: { es: "El PIN de una confirmación puede haberse escrito o no", en: "The PIN for a confirmation may or may not have been typed", pt: "O PIN de uma confirmação pode ou não ter sido digitado" },
   log_prompt_failed: { es: "No se escribió el PIN o no funcionó en una confirmación", en: "The PIN was not typed or did not work in a confirmation", pt: "O PIN não foi digitado ou não funcionou em uma confirmação" },
   log_connected: { es: "Conectado por {}", en: "Connected over {}", pt: "Conectado por {}" },
   log_disconnected: { es: "Se perdió la conexión", en: "The connection was lost", pt: "A conexão foi perdida" },

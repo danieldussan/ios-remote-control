@@ -41,6 +41,16 @@ fn explain(refusal: Refusal) -> (StatusCode, &'static str, &'static str) {
             "pin_unproven",
             "el PIN guardado todavía no ha abierto este iPhone: bloquéalo y deja que Ares Connect lo desbloquee una vez",
         ),
+        Refusal::Spent => (
+            S::CONFLICT,
+            "prompt_limit",
+            "ya se usaron las confirmaciones de este desbloqueo: bloquea el iPhone y deja que Ares Connect lo desbloquee otra vez",
+        ),
+        Refusal::Unsure => (
+            S::BAD_GATEWAY,
+            "prompt_unsure",
+            "el PIN puede haberse escrito o no: no repitas, compruébalo con una captura",
+        ),
         Refusal::Stopped(F::Off) => (
             S::CONFLICT,
             "prompts_off",
@@ -94,17 +104,22 @@ pub async fn complete(State(api): Ctx, Path(id): Path<String>, headers: HeaderMa
         return refused(StatusCode::SERVICE_UNAVAILABLE, "not_connected", detail);
     };
     let caller = Caller::from(&headers);
-    let result = run(&api, &device, caller).await;
-    let outcome = result.err().map_or("ok", |refusal| explain(refusal).1);
-    device.log(&format!("confirmación con PIN: {outcome}"));
-    device.record(Kind::Prompt {
-        by: caller.actor(),
-        outcome: outcome.into(),
+    // Its own task: a caller that hangs up must not leave the PIN typed and not written down.
+    let task = tokio::spawn(async move {
+        let result = run(&api, &device, caller).await;
+        let outcome = result.err().map_or("ok", |refusal| explain(refusal).1);
+        device.log(&format!("confirmación con PIN: {outcome}"));
+        device.record(Kind::Prompt {
+            by: caller.actor(),
+            outcome: outcome.into(),
+        });
+        match result {
+            Ok(()) => Json(json!({ "completed": true })).into_response(),
+            Err(refusal) => respond(refusal, device.model().as_deref()),
+        }
     });
-    match result {
-        Ok(()) => Json(json!({ "completed": true })).into_response(),
-        Err(refusal) => respond(refusal, device.model().as_deref()),
-    }
+    task.await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {

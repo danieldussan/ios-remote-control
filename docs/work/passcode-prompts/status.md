@@ -3,9 +3,10 @@
 - [ ] 01 spike, code (no iPhone)
 - [ ] 01 spike, live (owner present and OK) → `spike.md`
 - [ ] Gate: verdict A / B / C, owner's answers to the questions in `plan.md`
-- [ ] 02 agent
-- [ ] 03 panel and docs
-- [ ] Blind review
+- [x] 02 agent
+- [x] 03 panel and docs
+- [x] Blind review, round 1: CHANGES_REQUESTED (`review.md`)
+- [x] 04 review fixes (doubt 2 left open: a queued PIN is still typed after a takeover)
 - [ ] Live check below
 - [ ] Merge
 

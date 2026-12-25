@@ -22,6 +22,8 @@ const WAIT_TAP: Duration = Duration::from_secs(2);
 /// How long the iPhone gets to read unlocked after the PIN.
 const WAIT_UNLOCK: Duration = Duration::from_secs(5);
 const READ_EVERY: Duration = Duration::from_millis(500);
+/// Confirmations inside apps that one unlock with the PIN allows (the owner's decision).
+const PROMPTS_PER_UNLOCK: u8 = 3;
 
 /// A swipe up from the bottom edge, as the spike did it.
 const SWIPE_STEPS: u16 = 20;
@@ -89,7 +91,7 @@ pub fn seen_unlocked(marker: &Path) {
     }
 }
 
-/// Exists while the saved PIN is known to open this iPhone.
+/// Exists while the saved PIN is known to open this iPhone; holds the confirmations left.
 pub fn proven(marker: &Path) -> PathBuf {
     marker.with_extension("ok")
 }
@@ -207,7 +209,8 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
         sleep(READ_EVERY).await;
         if steps.locked().await == Some(false) {
             // Without it only the prompts refuse to type.
-            let _ = config::write_private(&proven(marker), b"");
+            let left = PROMPTS_PER_UNLOCK.to_string();
+            let _ = config::write_private(&proven(marker), left.as_bytes());
             forget(marker);
             return Ok(true);
         }
@@ -239,6 +242,12 @@ pub(super) mod tests {
         /// A person takes control once this much has passed.
         pub take_after: Option<Duration>,
         pub since: Instant,
+        /// What happens while the key store is read.
+        pub on_pin: Option<fn(&mut Fake)>,
+        /// What the agent hears after typing.
+        pub answer: Sent,
+        /// From the last check on, nothing can be written next to this marker.
+        pub full_disk: Option<PathBuf>,
     }
 
     impl Default for Fake {
@@ -254,6 +263,9 @@ pub(super) mod tests {
                 sent: Vec::new(),
                 take_after: None,
                 since: Instant::now(),
+                on_pin: None,
+                answer: Sent::Done,
+                full_disk: None,
             }
         }
     }
@@ -268,6 +280,7 @@ pub(super) mod tests {
                 Command::Secret(secret) => {
                     self.typed += 1;
                     self.locked = secret.expose() != self.pin;
+                    return self.answer;
                 }
                 Command::Touch { contact, x, y } => {
                     self.touched += 1;
@@ -295,6 +308,13 @@ pub(super) mod tests {
         }
 
         fn check(&mut self) -> Result<(), Failure> {
+            if !self.enabled {
+                return Err(Failure::Off);
+            }
+            if let Some(marker) = self.full_disk.as_ref().filter(|marker| marker.exists()) {
+                let temporary = marker.with_extension(format!("tmp{}", std::process::id()));
+                std::fs::create_dir_all(temporary).unwrap();
+            }
             match self.take_after {
                 Some(after) if self.since.elapsed() >= after => Err(Failure::PersonControl),
                 _ => Ok(()),
@@ -302,6 +322,9 @@ pub(super) mod tests {
         }
 
         async fn pin(&mut self) -> Result<Secret, Failure> {
+            if let Some(happens) = self.on_pin {
+                happens(self);
+            }
             Ok(Secret::new(PIN.into()))
         }
     }

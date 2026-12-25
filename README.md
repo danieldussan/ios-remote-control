@@ -77,7 +77,7 @@ Con el PIN de un iPhone guardado, la app lo desbloquea cuando haga falta. Viene 
 - Solo códigos de 4 o 6 dígitos.
 - Un solo intento por cada bloqueo: si falla, desbloquéalo a mano o cambia el PIN.
 - Tras reiniciar el iPhone, el primer desbloqueo es a mano.
-- Opcional y desactivado: que la IA [confirme con el PIN dentro de las apps](docs/mcp.md#confirmar-con-el-pin-dentro-de-las-apps). No se comprueba que el diálogo sea de iOS: una app que lo imite recibiría el PIN.
+- Opcional y desactivado: que la IA [confirme con el PIN dentro de las apps](docs/mcp.md#confirmar-con-el-pin-dentro-de-las-apps). No se comprueba que el diálogo sea de iOS: una app que lo imite recibiría el PIN. Si no hay diálogo pero sí un campo de texto activo, el PIN se escribe ahí y la IA puede verlo en una captura. Máximo 3 confirmaciones por cada desbloqueo automático.
 - No está disponible en iPhone con botón de inicio (SE, 8 y anteriores).
 
 ## Qué se guarda

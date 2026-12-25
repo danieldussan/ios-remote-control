@@ -506,7 +506,7 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     }
 
     #[tool(
-        description = "Escribe el código guardado de este iPhone en la confirmación de iOS que está en pantalla (\"Ingresa el código del iPhone\"), sin mostrártelo. Úsala solo cuando la captura ya pida el código, no mientras intenta Face ID; el teclado numérico no sale en la captura. No se comprueba que haya una confirmación: nunca la uses con un campo de texto o el teclado a la vista, porque el código quedaría escrito ahí. Antes confirma con el usuario la acción que se autoriza. Es un solo intento: si falla, no insistas y avisa al usuario."
+        description = "Escribe el código guardado de este iPhone en la confirmación de iOS que está en pantalla (\"Ingresa el código del iPhone\"), sin mostrártelo. Úsala solo cuando la captura ya pida el código, no mientras intenta Face ID; el teclado numérico no sale en la captura. No se comprueba que haya una confirmación: nunca la uses con un campo de texto o el teclado a la vista, porque el código quedaría escrito ahí. Antes confirma con el usuario la acción que se autoriza. Cada petición escribe el código una vez y cada desbloqueo automático permite 3 como máximo: si falla o no se sabe si se escribió, no repitas, compruébalo con una captura y avisa al usuario."
     )]
     async fn complete_passcode(&self, Parameters(on): Parameters<On>) -> Reply {
         let result = async {

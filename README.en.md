@@ -77,7 +77,7 @@ With an iPhone's passcode saved, the app unlocks it when needed. It is off by de
 - 4 or 6 digit passcodes only.
 - One attempt per lock: if it fails, unlock it by hand or change the PIN.
 - After the iPhone restarts, the first unlock is by hand.
-- Optional and off: let the AI [confirm with the PIN inside apps](docs/mcp.md#confirmar-con-el-pin-dentro-de-las-apps) (in Spanish). The dialog is not checked to be from iOS: an app that imitates it would receive the PIN.
+- Optional and off: let the AI [confirm with the PIN inside apps](docs/mcp.md#confirmar-con-el-pin-dentro-de-las-apps) (in Spanish). The dialog is not checked to be from iOS: an app that imitates it would receive the PIN. With no dialog on screen but a text field active, the PIN is written there and the AI can see it in a screenshot. At most 3 confirmations per automatic unlock.
 - Not tested on iPhones with a home button.
 
 ## What is kept

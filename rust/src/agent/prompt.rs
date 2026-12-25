@@ -1,6 +1,7 @@
 //! Types the saved PIN in the passcode prompt of an app. Nothing here can tell that prompt
 //! from anything else on screen (the owner's decision), nor whether it took the PIN: so only
-//! a PIN that has opened this iPhone is typed, once per request.
+//! a PIN that has opened this iPhone is typed, once per request and a few times per unlock:
+//! a passcode changed since then must not lock the owner out.
 
 use std::path::Path;
 
@@ -13,6 +14,10 @@ pub enum Refusal {
     Locked,
     /// The saved PIN has not opened it yet.
     Unproven,
+    /// All the confirmations of the last unlock are used.
+    Spent,
+    /// The PIN left and no answer came.
+    Unsure,
     Stopped(Failure),
 }
 
@@ -30,6 +35,24 @@ async fn unlocked(steps: &mut impl Steps) -> Result<(), Refusal> {
     }
 }
 
+/// Confirmations left since the PIN last opened the iPhone.
+fn left(proof: &Path) -> Result<u8, Refusal> {
+    match std::fs::read_to_string(proof) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Refusal::Unproven),
+        read => read
+            .ok()
+            .and_then(|left| left.parse().ok())
+            .filter(|left| *left > 0)
+            .ok_or(Refusal::Spent),
+    }
+}
+
+/// Written down before typing: whatever happens to the PIN, it counts.
+fn spend(proof: &Path) -> Result<(), Refusal> {
+    let rest = (left(proof)? - 1).to_string();
+    config::write_private(proof, rest.as_bytes()).map_err(|_| Failure::Marker.into())
+}
+
 /// Nothing but the PIN is sent: home, a swipe or a tap would close the prompt.
 pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<(), Refusal> {
     if !steps.enabled() {
@@ -42,9 +65,8 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<(), Refusal> {
         return Err(Failure::Failed.into());
     }
     unlocked(steps).await?;
-    if !unlock::proven(marker).exists() {
-        return Err(Refusal::Unproven);
-    }
+    let proof = unlock::proven(marker);
+    left(&proof)?;
     steps.take_turn()?;
     steps.check()?;
     let pin = steps.pin().await?;
@@ -52,17 +74,21 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<(), Refusal> {
     // The key store may have taken a minute: it may have locked, where this is a passcode try.
     unlocked(steps).await?;
     config::write_private(marker, b"prompt").map_err(|_| Failure::Marker)?;
-    let sent = match steps.check() {
+    let sent = match steps
+        .check()
+        .map_err(Refusal::from)
+        .and_then(|()| spend(&proof))
+    {
         Ok(()) => match steps.send(Command::Secret(pin)).await {
-            Sent::No => Err(Failure::NoKeypad),
-            // A lost answer may have typed it: the PIN is a good one, and it is not sent again.
-            Sent::Done | Sent::Lost => Ok(()),
+            Sent::Done => Ok(()),
+            Sent::No => Err(Failure::NoKeypad.into()),
+            Sent::Lost => Err(Refusal::Unsure),
         },
         Err(stop) => Err(stop),
     };
     // Only a crash in between leaves it, and then nothing types until the PIN is saved again.
     let _ = std::fs::remove_file(marker);
-    Ok(sent?)
+    sent
 }
 
 #[cfg(test)]
@@ -74,7 +100,7 @@ mod tests {
     /// Unlocked, with a PIN that opened it before.
     fn ready(dir: &Dir) -> Fake {
         std::fs::create_dir_all(dir.marker().parent().unwrap()).unwrap();
-        std::fs::write(unlock::proven(&dir.marker()), "").unwrap();
+        std::fs::write(unlock::proven(&dir.marker()), "3").unwrap();
         Fake {
             locked: false,
             ..Fake::default()
@@ -172,5 +198,80 @@ mod tests {
             Err(Failure::Failed)
         );
         assert_eq!(phone.typed, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn three_per_unlock_and_only_an_unlock_with_the_pin_gives_more() {
+        let dir = Dir::new();
+        let mut phone = ready(&dir);
+        for _ in 0..3 {
+            assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        }
+        assert_eq!(run(&mut phone, &dir.marker()).await, Err(Refusal::Spent));
+        // Also after a restart, and seen unlocked in between.
+        unlock::seen_unlocked(&dir.marker());
+        let mut again = Fake {
+            locked: false,
+            ..Fake::default()
+        };
+        assert_eq!(run(&mut again, &dir.marker()).await, Err(Refusal::Spent));
+        assert_eq!((phone.typed, again.typed), (3, 0));
+        // Face ID opening it is no unlock with the PIN.
+        let mut face = Fake {
+            readings: [Some(true), Some(false)].into(),
+            ..Fake::default()
+        };
+        assert_eq!(unlock::run(&mut face, &dir.marker()).await, Ok(true));
+        assert_eq!(run(&mut again, &dir.marker()).await, Err(Refusal::Spent));
+        let mut fresh = Fake::default();
+        assert_eq!(unlock::run(&mut fresh, &dir.marker()).await, Ok(true));
+        for _ in 0..3 {
+            assert_eq!(run(&mut fresh, &dir.marker()).await, Ok(()));
+        }
+        assert_eq!(run(&mut fresh, &dir.marker()).await, Err(Refusal::Spent));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_answer_is_not_ok_and_counts() {
+        let dir = Dir::new();
+        let mut phone = ready(&dir);
+        phone.answer = Sent::Lost;
+        for _ in 0..3 {
+            assert_eq!(run(&mut phone, &dir.marker()).await, Err(Refusal::Unsure));
+        }
+        assert_eq!(run(&mut phone, &dir.marker()).await, Err(Refusal::Spent));
+        assert_eq!(phone.typed, 3);
+        assert!(!dir.marker().exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_typed_if_the_attempt_cannot_be_written_down() {
+        let dir = Dir::new();
+        let mut phone = ready(&dir);
+        phone.full_disk = Some(dir.marker());
+        let stopped = Err(Refusal::Stopped(Failure::Marker));
+        assert_eq!(run(&mut phone, &dir.marker()).await, stopped);
+        assert_eq!(phone.typed, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_takeover_or_the_option_turned_off_while_the_pin_is_read_stops_it() {
+        let dir = Dir::new();
+        type Happens = (fn(&mut Fake), Failure);
+        let cases: [Happens; 2] = [
+            (
+                |p| p.take_after = Some(Duration::ZERO),
+                Failure::PersonControl,
+            ),
+            (|p| p.enabled = false, Failure::Off),
+        ];
+        for (happens, failure) in cases {
+            let mut phone = ready(&dir);
+            phone.on_pin = Some(happens);
+            let done = run(&mut phone, &dir.marker()).await;
+            assert_eq!(done, Err(Refusal::Stopped(failure)));
+            assert_eq!(phone.typed, 0);
+            assert!(!dir.marker().exists());
+        }
     }
 }

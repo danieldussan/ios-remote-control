@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -1168,6 +1168,10 @@ const PIN: &str = "482913";
 struct Lockable {
     locked: Arc<AtomicBool>,
     typed: Arc<Mutex<Vec<bool>>>,
+    /// The answer to the next typed PIN is lost.
+    lose: Arc<AtomicBool>,
+    /// The next typed PIN takes this many milliseconds to be answered.
+    slow: Arc<AtomicU64>,
 }
 
 /// As the first reading after connecting says it.
@@ -1183,6 +1187,8 @@ fn lockable(app: &App) -> Lockable {
     let phone = Lockable {
         locked: Arc::new(AtomicBool::new(true)),
         typed: Arc::default(),
+        lose: Arc::default(),
+        slow: Arc::default(),
     };
     let (typist, mut commands) = mpsc::channel::<Request>(64);
     let (asker, mut asks) = mpsc::channel::<Ask>(8);
@@ -1195,6 +1201,10 @@ fn lockable(app: &App) -> Lockable {
                 let right = secret.expose() == PIN;
                 on.typed.lock().unwrap().push(right);
                 on.locked.store(!right, Relaxed);
+                sleep(Duration::from_millis(on.slow.swap(0, Relaxed))).await;
+                if on.lose.swap(false, Relaxed) {
+                    continue;
+                }
             }
             let _ = done.send(());
         }
@@ -1452,6 +1462,81 @@ async fn a_prompt_gets_the_pin_only_once_the_owner_allows_it_and_it_has_opened_t
     for text in [bodies, activity, logs, status, files(&app.dir)] {
         assert!(!text.contains(PIN), "{text}");
     }
+}
+
+/// Unlocked once with the PIN, with confirmations inside apps turned on.
+async fn confirming() -> (App, Lockable) {
+    let app = app().await;
+    app.set(State::Active { grace_until: None });
+    let phone = lockable(&app);
+    let enable = json!({"enabled": true, "pin": PIN}).to_string();
+    assert_eq!(app.send("PUT", UNLOCK, &[], true, enable).await.0, 200);
+    let on = json!({"enabled": true}).to_string();
+    assert_eq!(app.send("PUT", PROMPTS, &[], true, on).await.0, 200);
+    let (status, _) = app.send("POST", UNLOCK, &[], true, "{}".into()).await;
+    assert_eq!(status, 200);
+    (app, phone)
+}
+
+fn logged(app: &App) -> String {
+    serde_json::to_string(&app.device.kept.activity().list()).unwrap()
+}
+
+#[tokio::test]
+async fn a_fourth_confirmation_and_a_lost_answer_are_told_apart_from_ok() {
+    let (app, phone) = confirming().await;
+    let ai = [("x-ares-actor", "ai")];
+    let ask = || app.send("POST", PROMPT, &ai, true, "{}".into());
+    phone.lose.store(true, Relaxed);
+    let (status, text) = ask().await;
+    assert!(status == 502 && text.contains("prompt_unsure"), "{text}");
+    assert!(text.contains("no repitas"), "{text}");
+    assert_eq!(ask().await.0, 200);
+    assert_eq!(ask().await.0, 200);
+    let (status, text) = ask().await;
+    assert!(status == 409 && text.contains("prompt_limit"), "{text}");
+    assert!(text.contains("bloquea el iPhone"), "{text}");
+    assert_eq!(phone.typed.lock().unwrap().len(), 4);
+    let log = logged(&app);
+    assert!(log.contains(r#""outcome":"prompt_unsure""#), "{log}");
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_leaves_no_marker_and_no_silence() {
+    let (app, phone) = confirming().await;
+    phone.slow.store(500, Relaxed);
+    let address = app.base.trim_start_matches("http://");
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    let request = format!(
+        "POST {PROMPT} HTTP/1.1\r\nHost: {address}\r\nCookie: iosrc_auth={KEY}\r\n\
+         x-ares-actor: ai\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    std::io::Write::write_all(&mut client, request.as_bytes()).unwrap();
+    while phone.typed.lock().unwrap().len() < 2 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    drop(client);
+    sleep(Duration::from_secs(1)).await;
+    let log = logged(&app);
+    assert!(
+        log.contains(r#""kind":"prompt","by":"ai","outcome":"ok""#),
+        "{log}"
+    );
+    assert!(!app.device.marker().unwrap().exists());
+}
+
+#[tokio::test]
+async fn a_pin_saved_while_an_unlock_runs_is_not_taken_as_proven() {
+    let (app, phone) = confirming().await;
+    phone.locked.store(true, Relaxed);
+    let other = json!({"enabled": true, "pin": "000000"}).to_string();
+    let (opened, saved) = tokio::join!(app.send("POST", UNLOCK, &[], true, "{}".into()), async {
+        sleep(Duration::from_millis(500)).await;
+        app.send("PUT", UNLOCK, &[], true, other).await
+    });
+    assert_eq!((opened.0, saved.0), (200, 200), "{} {}", opened.1, saved.1);
+    let (status, text) = app.send("POST", PROMPT, &[], true, "{}".into()).await;
+    assert!(status == 409 && text.contains("pin_unproven"), "{text}");
 }
 
 impl App {
