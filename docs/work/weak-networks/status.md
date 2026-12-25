@@ -40,3 +40,7 @@ One iPhone over Tailscale by relay, on mobile data. Write numbers, not impressio
 
 ## Log
 - 2026-12-25: plan written from the code. No iPhone touched, no code changed.
+- 2026-12-25: partial L1 (owner, hotspot, DERP mia, ping 150-990 ms, service port 0.6-3.2 s). Diagnosis at ~14:52, period 30 min, 27.7 MB, video paused and existing light mode on: latency 483 ms, 3 drops between 14:47 and 14:50, 3 of 4 screenshots failed, typical 1.9 s, **5.7 MB per screenshot**, 1 tap not sent. Also "Connected over USB" at 14:47 (cable or not: ask).
+  - Task 05: 5.7 MB means PNG. Find out whether the JPEG request fails (fallback) or iOS returns PNG anyway, and make captures small.
+  - The copied diagnosis lacks the video / captures / rest split and the paused traffic: add it (panel).
+  - Owner: the existing light mode made the video clearly better on this link. Tasks 06-08 must not collide with it in name or behavior.
