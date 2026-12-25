@@ -51,15 +51,15 @@ header {
   background: var(--warn);
 }
 
-:is(#fps, #age):not(:empty)::before {
+#fps:not(:empty)::before {
   content: "· ";
 }
 
-body:is([data-state="live"], [data-state="still"]) #status::before {
+body[data-state="live"] #status::before {
   background: var(--ok);
 }
 
-body:is([data-locked], [data-old], [data-state="paused"]) #status::before {
+body:is([data-locked], [data-state="paused"]) #status::before {
   background: var(--warn);
 }
 
@@ -67,7 +67,7 @@ body:is([data-state="unsupported"], [data-state="expired"]) #status::before {
   background: var(--err);
 }
 
-body:is([data-busy], [data-state="connecting"], [data-state="reconnecting"]) #status::before {
+body:is([data-state="connecting"], [data-state="reconnecting"]) #status::before {
   animation: pulse 900ms ease-in-out infinite alternate;
 }
 
@@ -92,38 +92,6 @@ main {
   gap: 10px;
   min-width: 0;
   min-height: 0;
-}
-
-/* ---- still picture ---- */
-
-#still-bar {
-  display: none;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
-body[data-state="still"] #still-bar {
-  display: flex;
-}
-
-/* Nothing here to pause, and light mode only changes the video. */
-body[data-state="still"] :is(#pause, #light-line) {
-  display: none;
-}
-
-body[data-old] #age {
-  color: var(--warn);
-  font-weight: 600;
-}
-
-/* Still usable: only a hint that the iPhone may look different by now. */
-body[data-old] canvas {
-  opacity: 0.7;
-}
-
-canvas {
-  transition: opacity 180ms var(--out);
 }
 
 #ai-card {

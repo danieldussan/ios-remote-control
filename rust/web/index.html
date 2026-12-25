@@ -20,8 +20,6 @@
       <p class="chip">
         <span id="status" role="status" data-i18n="state_connecting">Conectando…</span>
         <span id="fps"></span>
-        <!-- Not live: an age that ticks would be read out every second. -->
-        <span id="age"></span>
       </p>
       <button type="button" id="search" class="in-app" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4 4" /></svg>
@@ -38,16 +36,6 @@
             <span data-i18n="ai_busy">La IA está usando este iPhone</span>
             <button type="button" id="take" class="primary" data-i18n="take">Tomar el control</button>
           </div>
-        </div>
-        <div id="still-bar" role="group" aria-label="Imagen fija" data-i18n-label="state_still">
-          <button type="button" id="still-refresh" class="primary" data-live>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M17 3v4h-4" /></svg>
-            <span data-i18n="still_refresh">Actualizar imagen</span>
-          </button>
-          <button type="button" id="still-video">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.500v13l11-6.500z" /></svg>
-            <span data-i18n="still_video">Ver video</span>
-          </button>
         </div>
         <div class="scroll">
           <div class="phone">
@@ -68,7 +56,6 @@
               </button>
               <button type="button" id="resume" class="primary" data-i18n="resume" hidden>Reanudar video</button>
               <button type="button" id="unlock" class="primary" data-i18n="unlock" hidden>Desbloquear</button>
-              <button type="button" id="still-retry" class="primary" data-i18n="retry" hidden>Reintentar</button>
               <button type="button" id="see-screen" data-i18n="see_screen" hidden>Ver pantalla</button>
             </div>
           </div>
@@ -140,7 +127,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M17 3v4h-4" /></svg>
               <span data-i18n="restart">Reiniciar la conexión</span>
             </button>
-            <div class="line" id="light-line">
+            <div class="line">
               <p>
                 <b id="light-label" data-i18n="light">Modo ligero</b>
                 <small id="light-hint" data-i18n="light_hint">Menos nitidez, menos datos</small>

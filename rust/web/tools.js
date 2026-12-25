@@ -126,21 +126,19 @@ function setupRestart() {
 
 // ---- an AI using the iPhone ----
 
-async function askInfo(modes) {
+async function askInfo() {
   if (document.hidden || state() === "expired") return;
   const response = await request("info");
   if (!response) return;
   const info = await response.json();
-  modes.info(info);
   showInfo(info);
   showAiBusy(info.busy === "ai");
 }
 
-function setupAiNotice(modes) {
-  const ask = () => askInfo(modes);
-  ask();
-  setInterval(ask, 3000);
-  document.addEventListener("visibilitychange", ask);
+function setupAiNotice() {
+  askInfo();
+  setInterval(askInfo, 3000);
+  document.addEventListener("visibilitychange", askInfo);
   const button = $("#take");
   button.addEventListener("click", () =>
     busy(button, async () => {
@@ -153,9 +151,8 @@ function setupAiNotice(modes) {
 
 // ---- pause and lock ----
 
-function setupVeil(modes) {
+function setupVeil() {
   $("#pause").addEventListener("click", () => {
-    if (modes.back()) return;
     if (state() === "paused") return resume();
     releaseKeys();
     pause();
@@ -193,9 +190,9 @@ function setupLight() {
   );
 }
 
-export function setupTools(modes) {
-  setupAiNotice(modes);
-  setupVeil(modes);
+export function setupTools() {
+  setupAiNotice();
+  setupVeil();
   setupActivity(() => request("activity"));
   setupLight();
   screenshot("#shot-save", save, t("shot_failed"));
@@ -210,6 +207,6 @@ export function setupTools(modes) {
   $("#language-retry").addEventListener("click", askLanguage);
   document.addEventListener("viewerstate", ({ detail }) => {
     // Without HEVC the page never goes live, but the rest still works.
-    if (["live", "still", "unsupported"].includes(detail) && !language) askLanguage();
+    if ((detail === "live" || detail === "unsupported") && !language) askLanguage();
   });
 }

@@ -23,27 +23,19 @@ export function setState(next) {
 
 let info = {};
 let seen = false;
-let picture = null;
 const inApp = window.parent !== window;
 
 /** Whether the picture is covered and takes neither taps nor keys. */
-export const covered = () => blocks(veil({ state: state(), info, seen, picture }));
+export const covered = () => blocks(veil({ state: state(), info, seen }));
 
 function text(node, value) {
   // Both are live regions: writing the same text again would announce it again.
   if (node.textContent !== value) node.textContent = value;
 }
 
-/** Still mode without a picture yet: "loading", "failed" or null. */
-export function setPicture(next) {
-  if (picture === next) return;
-  picture = next;
-  render();
-}
-
-export function render() {
-  const kind = veil({ state: state(), info, seen, picture });
-  const locked = ["live", "still"].includes(state()) && info.locked === true;
+function render() {
+  const kind = veil({ state: state(), info, seen });
+  const locked = state() === "live" && info.locked === true;
   text($("#status"), t(locked ? "locked_chip" : `state_${state()}`));
   document.body.toggleAttribute("data-locked", locked);
   if (state() !== "live") $("#fps").textContent = "";
@@ -54,9 +46,7 @@ export function render() {
   $("#resume").hidden = kind !== "paused";
   $("#unlock").hidden = kind !== "locked" || !inApp;
   $("#see-screen").hidden = kind !== "locked" && kind !== "unlock_failed";
-  $("#still-retry").hidden = kind !== "still_failed";
-  const pause = state() === "paused" ? "resume" : "pause";
-  $("#pause-label").textContent = t(visiting() ? "back_to_still" : pause);
+  $("#pause-label").textContent = t(state() === "paused" ? "resume" : "pause");
 }
 
 /** "See the screen": the veil stays away until the next lock. */
@@ -65,16 +55,12 @@ export function seeScreen() {
   render();
 }
 
-const visiting = () => document.body.hasAttribute("data-visit");
-
 export function syncControls() {
   for (const control of document.querySelectorAll("[data-live]")) {
     control.disabled = OFFLINE.includes(state()) || control.getAttribute("aria-busy") === "true";
   }
   $("#restart").disabled = state() === "expired";
-  // On a visit to the video it is the way back, even where the video cannot be shown.
-  const stuck = state() === "unsupported" && !visiting();
-  $("#pause").disabled = state() === "expired" || stuck;
+  $("#pause").disabled = ["expired", "unsupported"].includes(state());
 }
 
 /** Disables `button` while `work` runs, so it cannot be fired twice. */
@@ -168,8 +154,7 @@ export function setupView() {
     full.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement))),
   );
   // Buttons never take the focus from the iPhone keyboard. Keyboard users still reach them.
-  const controls = 
-    "header button, .dock button, .tools button, #still-bar button, #ai-card button, #overlay button";
+  const controls = "header button, .dock button, .tools button, #ai-card button, #overlay button";
   for (const button of document.querySelectorAll(controls)) {
     button.addEventListener("mousedown", (event) => event.preventDefault());
   }

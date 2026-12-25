@@ -20,7 +20,6 @@ let measuring = null; // the signal of the stream already measured
 
 let paused = false;
 let current = null; // the AbortController of the stream being played
-let watching = null; // the call to `watch` still wanted
 let wake = () => {};
 
 /** Drops the stream: the agent closes the video a few seconds after nobody watches. */
@@ -31,14 +30,6 @@ export function pause() {
   if (!current) return;
   current.paused = true;
   current.abort();
-}
-
-/** Ends the video for good: the still mode takes the canvas. */
-export function stop() {
-  watching = null;
-  paused = false;
-  current?.abort();
-  wake();
 }
 
 export function resume() {
@@ -68,7 +59,7 @@ async function codec(signal) {
 
 function draw(frame) {
   // Frames already in the decoder come out after a pause.
-  if (paused || !watching) return frame.close();
+  if (paused) return frame.close();
   frames++;
   const size = [frame.displayWidth, frame.displayHeight];
   const { source, target } = fit(size, screen, canvas.clientWidth, devicePixelRatio);
@@ -154,20 +145,15 @@ async function play(abort) {
 
 export async function watch() {
   if (!("VideoDecoder" in window)) return setState("unsupported");
-  const run = Symbol();
-  watching = run;
-  setState("connecting");
-  while (watching === run) {
+  for (;;) {
     if (paused) await new Promise((resolve) => (wake = resolve));
-    if (watching !== run) return;
     current = new AbortController();
     const stream = current;
     try {
       await play(stream);
     } catch (error) {
-      if (error instanceof Stop && watching === run) return setState(error.state);
+      if (error instanceof Stop) return setState(error.state);
     }
-    if (watching !== run) return;
     // Ended by a pause, even one already resumed: nothing was lost.
     if (paused || stream.paused) continue;
     // An iPhone nobody was viewing takes a moment to send its first picture.
