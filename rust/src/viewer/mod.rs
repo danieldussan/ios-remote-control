@@ -2,6 +2,7 @@
 //! One `Viewer` is one stream session: its listener and token live as long as it.
 
 pub mod codec;
+pub mod decoder;
 pub mod http;
 pub mod key_picture;
 pub mod level;

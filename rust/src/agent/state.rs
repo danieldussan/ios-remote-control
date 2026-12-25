@@ -21,6 +21,7 @@ use crate::{
     stats::{SAMPLE_SECS, report::Path},
     turn::now_ms,
     viewer::{
+        decoder::Decoders,
         session::{self, Hub},
         side::Ask,
     },
@@ -401,6 +402,8 @@ pub struct Shared {
     /// Where the lock files are; `None`: nothing is locked.
     locks: Option<PathBuf>,
     logs: Mutex<VecDeque<String>>,
+    /// The open apps that can decode a picture.
+    pub decoders: Decoders,
     /// Where the activity files are; `None`: never written.
     pub(super) history: Option<PathBuf>,
     pub(super) keep: AtomicBool,
@@ -433,6 +436,7 @@ impl Shared {
             devices: Mutex::default(),
             locks: None,
             logs: Mutex::default(),
+            decoders: Decoders::default(),
             history: None,
             keep: AtomicBool::new(false),
             saved: Mutex::default(),
@@ -511,7 +515,8 @@ impl Shared {
             kept: match &self.locks {
                 Some(dir) => session::Kept::locked(dir.clone(), id),
                 None => session::Kept::default(),
-            },
+            }
+            .decoding(self.decoders.clone()),
         });
         // Nothing is recorded while the account is closed: it was just erased.
         let account = self.watch_account();

@@ -30,6 +30,7 @@ use crate::{
     turn::{Person, now_ms},
     viewer::{
         codec,
+        decoder::Decoders,
         key_picture::{KeyPicture, Requests},
         level::Level,
         private::Private,
@@ -116,6 +117,8 @@ pub struct Kept {
     activity: Arc<Activity>,
     stats: Arc<Stats>,
     private: Private,
+    /// The agent's, the same for every iPhone.
+    decoders: Decoders,
 }
 
 impl Kept {
@@ -125,6 +128,14 @@ impl Kept {
             person: Arc::new(Person::new(dir, id)),
             ..Kept::default()
         }
+    }
+
+    pub fn decoding(self, decoders: Decoders) -> Kept {
+        Kept { decoders, ..self }
+    }
+
+    pub fn decoders(&self) -> &Decoders {
+        &self.decoders
     }
 
     pub fn person(&self) -> &Arc<Person> {

@@ -5,6 +5,7 @@ mod activity_api;
 pub mod api;
 pub mod approvals;
 pub mod auth;
+mod decoder_api;
 mod device_api;
 pub mod devmode;
 pub mod fleet;
