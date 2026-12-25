@@ -35,6 +35,15 @@ function panelNotices(root: string): string {
   return [...seen.keys()].sort().map((id) => seen.get(id)).join("\n\n");
 }
 
+/** Every `name-*.woff2` needs an `OFL-name.txt` beside it. */
+export function fontNotices(dir: string): string {
+  const files = readdirSync(dir);
+  const families = files.flatMap((file) => /^OFL-(.+)\.txt$/.exec(file)?.[1] ?? []).sort();
+  const bare = files.filter((file) => file.endsWith(".woff2") && !families.some((name) => file.startsWith(`${name}-`)));
+  if (bare.length) throw new Error(`fonts without a licence:\n${bare.join("\n")}`);
+  return families.map((name) => `## ${name} (OFL-1.1)\n\n${readFileSync(join(dir, `OFL-${name}.txt`), "utf8").trim()}`).join("\n\n");
+}
+
 function rustNotices(root: string, manifest: string): string {
   const about = Bun.spawnSync(
     ["cargo", "about", "generate", "--fail", "--locked", "-c", "scripts/about.toml", "-m", manifest, "scripts/about.hbs"],
@@ -56,6 +65,8 @@ if (import.meta.main) {
     rustNotices(root, "desktop/src-tauri/Cargo.toml"),
     "# Panel (JavaScript)",
     panelNotices(root),
+    "# Fonts",
+    fontNotices(join(root, "panel/static/fonts")),
   ];
   writeFileSync(out, `${parts.join("\n\n")}\n`);
 }

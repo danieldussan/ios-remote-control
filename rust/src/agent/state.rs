@@ -99,6 +99,19 @@ impl Snapshot {
     }
 }
 
+/// What an iPhone reports about itself.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct Vitals {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ios: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charging: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+}
+
 /// One iPhone in the message.
 #[derive(Debug, Clone, Serialize)]
 pub struct Card {
@@ -110,6 +123,12 @@ pub struct Card {
     pub video: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub busy: Option<&'static str>,
+    #[serde(flatten)]
+    pub vitals: Vitals,
+    pub auto_unlock: bool,
+    pub unlock_failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<u64>,
 }
 
 /// `/api/status` and every `/ws` message: `rust/tests/golden/status.json`.
@@ -190,6 +209,26 @@ impl DeviceState {
 
     pub fn set_busy(&self, busy: Option<&'static str>) {
         self.change(|card| std::mem::replace(&mut card.busy, busy) != busy);
+    }
+
+    pub fn set_vitals(&self, vitals: Vitals) {
+        self.change(|card| {
+            let changed = card.vitals != vitals;
+            card.vitals = vitals;
+            changed
+        });
+    }
+
+    pub fn set_auto_unlock(&self, on: bool) {
+        self.change(|card| std::mem::replace(&mut card.auto_unlock, on) != on);
+    }
+
+    pub fn set_unlock_failed(&self, failed: bool) {
+        self.change(|card| std::mem::replace(&mut card.unlock_failed, failed) != failed);
+    }
+
+    pub fn set_last_activity(&self, at: Option<u64>) {
+        self.change(|card| std::mem::replace(&mut card.last_activity, at) != at);
     }
 
     pub fn set_typist(&self, typist: Option<mpsc::Sender<session::Request>>) {
@@ -278,6 +317,10 @@ impl Shared {
                 snapshot: Snapshot::stage("starting"),
                 video: false,
                 busy: None,
+                vitals: Vitals::default(),
+                auto_unlock: false,
+                unlock_failed: false,
+                last_activity: None,
             }),
             typist: Mutex::default(),
             activate: Notify::new(),
@@ -499,6 +542,15 @@ mod golden {
         });
         first.set_video(true);
         first.set_busy(Some("ai"));
+        first.set_vitals(Vitals {
+            ios: Some("27.2.1".into()),
+            battery: Some(80),
+            charging: Some(true),
+            locked: Some(false),
+        });
+        first.set_auto_unlock(true);
+        first.set_unlock_failed(false);
+        first.set_last_activity(Some(1_766_600_000_000));
         second.publish(Snapshot {
             state: Some("no_device"),
             detail: Some(String::new()),

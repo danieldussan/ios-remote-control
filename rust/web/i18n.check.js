@@ -26,6 +26,7 @@ console.log("i18n ok");
 
 // An undefined color renders as nothing, so every `var()` must exist.
 const css = ["viewer.css", "layout.css"].map((name) => readFileSync(new URL(name, here), "utf8"));
-const defined = new Set(css.join().match(/--[\w-]+(?=:)/g));
+const tokens = readFileSync(new URL("../../panel/src/lib/tokens.css", here), "utf8");
+const defined = new Set([tokens, ...css].join().match(/--[\w-]+(?=:)/g));
 for (const [, name] of css.join().matchAll(/var\((--[\w-]+)/g)) assert.ok(defined.has(name), name);
 console.log("css ok");

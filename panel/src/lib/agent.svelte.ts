@@ -22,6 +22,15 @@ export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
   name: string | null;
   video: boolean;
   busy?: 'ai' | 'person';
+  /** The fields below are absent on an older agent. */
+  ios?: string;
+  battery?: number;
+  charging?: boolean;
+  locked?: boolean;
+  auto_unlock?: boolean;
+  unlock_failed?: boolean;
+  /** Milliseconds since the epoch. */
+  last_activity?: number;
 };
 export type Secrets = { owner: boolean; bypass: boolean; unsaved?: number; pending?: { id: string; name: string; device?: string; device_name?: string | null } };
 export type Account = { state: string; grace_until?: number; contact_url?: string; local?: boolean };

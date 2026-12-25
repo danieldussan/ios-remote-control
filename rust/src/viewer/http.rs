@@ -315,27 +315,39 @@ const JS: &str = "text/javascript; charset=utf-8";
 /// The page, built into the binary.
 macro_rules! assets {
     ($($path:literal $name:literal $kind:ident),+) => {
-        &[$(($path, $kind, include_str!(concat!("../../web/", $name)))),+]
+        &[$(($path, $kind, include_bytes!(concat!("../../", $name)).as_slice())),+]
     };
 }
 
-const PAGES: &[(&str, &str, &str)] = assets![
-    "/" "index.html" HTML,
-    "/viewer.css" "viewer.css" CSS,
-    "/viewer.js" "viewer.js" JS,
-    "/video.js" "video.js" JS,
-    "/fit.js" "fit.js" JS,
-    "/remote.js" "remote.js" JS,
-    "/input.js" "input.js" JS,
-    "/keys.js" "keys.js" JS,
-    "/typing.js" "typing.js" JS,
-    "/tools.js" "tools.js" JS,
-    "/ui.js" "ui.js" JS,
-    "/i18n.js" "i18n.js" JS,
-    "/layout.css" "layout.css" CSS
+const WOFF2: &str = "font/woff2";
+
+const PAGES: &[(&str, &str, &[u8])] = assets![
+    "/" "web/index.html" HTML,
+    "/viewer.css" "web/viewer.css" CSS,
+    "/viewer.js" "web/viewer.js" JS,
+    "/video.js" "web/video.js" JS,
+    "/fit.js" "web/fit.js" JS,
+    "/remote.js" "web/remote.js" JS,
+    "/input.js" "web/input.js" JS,
+    "/keys.js" "web/keys.js" JS,
+    "/typing.js" "web/typing.js" JS,
+    "/tools.js" "web/tools.js" JS,
+    "/ui.js" "web/ui.js" JS,
+    "/i18n.js" "web/i18n.js" JS,
+    "/layout.css" "web/layout.css" CSS,
+    "/tabs.js" "web/tabs.js" JS,
+    "/states.js" "web/states.js" JS,
+    "/activity.js" "web/activity.js" JS,
+    "/tokens.css" "../panel/src/lib/tokens.css" CSS,
+    "/fonts/schibsted-grotesk-latin-wght-normal.woff2" "../panel/static/fonts/schibsted-grotesk-latin-wght-normal.woff2" WOFF2,
+    "/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2" "../panel/static/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2" WOFF2,
+    "/fonts/ibm-plex-mono-latin-400-normal.woff2" "../panel/static/fonts/ibm-plex-mono-latin-400-normal.woff2" WOFF2,
+    "/fonts/ibm-plex-mono-latin-500-normal.woff2" "../panel/static/fonts/ibm-plex-mono-latin-500-normal.woff2" WOFF2,
+    "/fonts/ibm-plex-mono-latin-ext-400-normal.woff2" "../panel/static/fonts/ibm-plex-mono-latin-ext-400-normal.woff2" WOFF2,
+    "/fonts/ibm-plex-mono-latin-ext-500-normal.woff2" "../panel/static/fonts/ibm-plex-mono-latin-ext-500-normal.woff2" WOFF2
 ];
 
-fn file(kind: &'static str, content: &'static str) -> impl IntoResponse {
+fn file(kind: &'static str, content: &'static [u8]) -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, kind),
@@ -431,8 +443,10 @@ mod tests {
             let marks: &[&str] = match path {
                 "/" => &["src=\"", "href=\""],
                 _ if path.ends_with(".js") => &["from \"./", "import \"./"],
-                _ => &[],
+                _ if path.ends_with(".css") => &["url(\""],
+                _ => continue,
             };
+            let content = std::str::from_utf8(content).unwrap();
             for mark in marks {
                 let names = content.split(mark).skip(1);
                 asked.extend(names.filter_map(|rest| rest.split('"').next()));
@@ -440,10 +454,30 @@ mod tests {
         }
         assert!(!asked.is_empty());
         for name in asked {
-            let path = format!("/{name}");
+            let path = format!("/{}", name.trim_start_matches("./").trim_start_matches('/'));
             assert!(
                 PAGES.iter().any(|page| page.0 == path),
                 "not served: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_shared_tokens_and_fonts_are_served() {
+        let fonts = [
+            "schibsted-grotesk-latin-wght-normal",
+            "schibsted-grotesk-latin-ext-wght-normal",
+            "ibm-plex-mono-latin-400-normal",
+            "ibm-plex-mono-latin-500-normal",
+            "ibm-plex-mono-latin-ext-400-normal",
+            "ibm-plex-mono-latin-ext-500-normal",
+        ]
+        .map(|name| format!("/fonts/{name}.woff2"));
+        let shared = ["/tokens.css", "/tabs.js", "/states.js", "/activity.js"];
+        for path in shared.into_iter().chain(fonts.iter().map(String::as_str)) {
+            assert!(
+                PAGES.iter().any(|page| page.0 == path),
+                "not served: {path}"
             );
         }
     }
