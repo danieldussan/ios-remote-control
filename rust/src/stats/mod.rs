@@ -232,6 +232,11 @@ impl Stats {
         self.lock().screen
     }
 
+    /// The size the iPhone says it has, until a capture says it.
+    pub fn screen_hint(&self, size: (u32, u32)) {
+        self.lock().screen.get_or_insert(size);
+    }
+
     /// Takes the screen size from the header of a capture.
     pub fn screen(&self, image: &[u8]) {
         let size = image::ImageReader::new(Cursor::new(image))

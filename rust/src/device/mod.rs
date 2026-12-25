@@ -193,6 +193,21 @@ impl Device {
         value.into_string().context("iOS version: not a string")
     }
 
+    /// Pixels of the screen as lockdown says them. Not yet checked on a real iPhone.
+    pub async fn screen_size(&mut self) -> anyhow::Result<(u32, u32)> {
+        let mut client = self.lockdown().await?;
+        let mut side = async |key| {
+            let value = client.get_value(Some(key), Some("com.apple.mobile.iTunes"));
+            let value = value.await.context("lockdown value")?;
+            let pixels = value.as_unsigned_integer();
+            let pixels = pixels.and_then(|pixels| u32::try_from(pixels).ok());
+            pixels
+                .filter(|pixels| *pixels > 0)
+                .context("screen size: not a number")
+        };
+        Ok((side("ScreenWidth").await?, side("ScreenHeight").await?))
+    }
+
     /// Over one connection: each costs round trips of its own.
     pub async fn battery_and_lock(&mut self) -> anyhow::Result<Power> {
         let mut client = self.lockdown().await?;

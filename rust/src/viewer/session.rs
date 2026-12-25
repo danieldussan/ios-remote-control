@@ -241,6 +241,10 @@ impl Hub {
         }
     }
 
+    pub fn kept(&self) -> &Kept {
+        &self.kept
+    }
+
     pub fn person(&self) -> &Arc<Person> {
         self.kept.person()
     }

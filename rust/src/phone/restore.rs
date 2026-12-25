@@ -42,7 +42,8 @@ fn same_page(a: &GrayImage, b: &GrayImage) -> bool {
 
 impl Phone {
     async fn picture(&self) -> anyhow::Result<GrayImage> {
-        let capture = self.screenshot().await?;
+        // Whole: pages are told apart by their pixels.
+        let capture = self.screenshot(true).await?;
         Ok(image::load_from_memory(&capture)
             .context("unreadable screenshot")?
             .to_luma8())

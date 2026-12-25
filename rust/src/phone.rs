@@ -152,9 +152,9 @@ impl Phone {
         Ok(&mut link.device)
     }
 
-    /// JPEG or PNG bytes at native size.
-    pub async fn screenshot(&self) -> anyhow::Result<Vec<u8>> {
-        let taken = match self.app_still().await {
+    /// JPEG or PNG bytes at native size. `full`: never one the app makes from the video.
+    pub async fn screenshot(&self, full: bool) -> anyhow::Result<Vec<u8>> {
+        let taken = match self.app_still(full).await {
             Ok(Some(image)) => return Ok(image),
             // The one retry, over a connection of its own.
             Ok(None) => self.own_capture().await,
@@ -167,11 +167,11 @@ impl Phone {
     }
 
     /// Through the app's connection when it is streaming: one tunnel less on the link.
-    async fn app_still(&self) -> anyhow::Result<Option<Vec<u8>>> {
+    async fn app_still(&self, full: bool) -> anyhow::Result<Option<Vec<u8>>> {
         let key_path = self.config_path.with_file_name("access.key");
         let alone = Config::load(&self.config_path).devices.len() == 1;
         match Viewer::find(&self.agent_url, &key_path, &self.id, alone).await {
-            Some(viewer) => viewer.still().await,
+            Some(viewer) => viewer.still(full).await,
             None => Ok(None),
         }
     }

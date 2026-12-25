@@ -12,8 +12,13 @@ const SILENCE: Duration = Duration::from_secs(20);
 /// However steady the trickle.
 const CEILING: Duration = Duration::from_secs(150);
 
-/// What whoever asked for a capture waits: one ahead of it in the queue, then its own.
-pub const QUEUED_WITHIN: Duration = Duration::from_secs(2 * CEILING.as_secs() + 10);
+/// All the light way has, before a whole capture is taken instead.
+pub const LIGHT_WITHIN: Duration = Duration::from_secs(20);
+
+/// What whoever asked for a capture waits: one ahead of it in the queue, then its own,
+/// each after trying the light way.
+pub const QUEUED_WITHIN: Duration =
+    Duration::from_secs(2 * (CEILING.as_secs() + LIGHT_WITHIN.as_secs()) + 10);
 
 /// Runs `work` while `received`, the bytes of its connection, keeps growing.
 pub async fn arriving<T>(

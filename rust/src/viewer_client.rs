@@ -120,11 +120,13 @@ impl Viewer {
 
     /// The screen as the app takes it. `None` when this app cannot give it, an error
     /// when the iPhone stopped sending: that one must not be tried again.
-    pub async fn still(&self) -> anyhow::Result<Option<Vec<u8>>> {
+    /// `full`: as the iPhone encodes it, never from its video.
+    pub async fn still(&self, full: bool) -> anyhow::Result<Option<Vec<u8>>> {
         let viewer = self.clone();
+        let query = if full { "?full=1" } else { "" };
         let answer = tokio::task::spawn_blocking(move || {
             http(QUEUED_WITHIN)
-                .get(format!("{}/still", viewer.base))
+                .get(format!("{}/still{query}", viewer.base))
                 .header("Cookie", &viewer.cookie)
                 .call()?
                 .body_mut()

@@ -1,26 +1,20 @@
 //! Connections of their own for request/answer work (screenshot, clipboard, language),
 //! opened on first use, so a slow answer cannot block input or drop the video.
 
-use std::{
-    future::pending,
-    time::{Duration, Instant},
-};
+use std::{future::pending, time::Duration};
 
 use anyhow::Context;
 use tokio::{
     sync::{mpsc, oneshot},
-    time::{MissedTickBehavior, interval, timeout},
+    time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
 use crate::{
     agent::state::Vitals,
-    device::{
-        Device, Target,
-        arrival::{arriving, reason},
-    },
+    device::{Device, Target, arrival::arriving},
     stats::{Reason, Stats},
     turn::now_ms,
-    viewer::session::Kept,
+    viewer::{light, session::Hub},
 };
 
 const ASK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -33,8 +27,11 @@ pub type Picture = Result<Vec<u8>, Reason>;
 pub enum Ask {
     /// The PNG a person saves.
     Screenshot(oneshot::Sender<Picture>),
-    /// The screen as the iPhone encodes it, for the page and the MCP.
+    /// The screen now, for the page and the MCP: from the video if the open app can
+    /// decode it, as the iPhone encodes it otherwise.
     Still(oneshot::Sender<Picture>),
+    /// Like `Still`, always as the iPhone encodes it.
+    Full(oneshot::Sender<Picture>),
     /// Text on the iPhone pasteboard, if it holds any.
     Copied(oneshot::Sender<Option<String>>),
     /// System language of the iPhone, such as `es-CO`.
@@ -42,18 +39,21 @@ pub enum Ask {
     Vitals(oneshot::Sender<Vitals>),
     /// A fresh reading of the lock; dropped when it cannot be read.
     Locked(oneshot::Sender<bool>),
-    /// The screen as fast as the iPhone gives it, to be shrunk.
+    /// The screen as fast as there is one, to be shrunk.
     Thumb(oneshot::Sender<Vec<u8>>),
 }
 
 impl Ask {
     fn picture(&self) -> bool {
-        matches!(self, Ask::Screenshot(_) | Ask::Still(_) | Ask::Thumb(_))
+        matches!(
+            self,
+            Ask::Screenshot(_) | Ask::Still(_) | Ask::Full(_) | Ask::Thumb(_)
+        )
     }
 
     fn abandoned(&self) -> bool {
         match self {
-            Ask::Screenshot(reply) | Ask::Still(reply) => reply.is_closed(),
+            Ask::Screenshot(reply) | Ask::Still(reply) | Ask::Full(reply) => reply.is_closed(),
             Ask::Copied(reply) => reply.is_closed(),
             Ask::Language(reply) => reply.is_closed(),
             Ask::Vitals(reply) => reply.is_closed(),
@@ -65,7 +65,7 @@ impl Ask {
 
 /// Pictures wait in a queue of their own and everything else in another: a capture may
 /// take minutes, and a lock reading is only waited for 10 s.
-async fn lanes(
+pub(crate) async fn lanes(
     asks: &mut mpsc::Receiver<Ask>,
     mut picture: impl AsyncFnMut(Ask),
     others: impl AsyncFnOnce(mpsc::Receiver<Ask>),
@@ -98,6 +98,7 @@ async fn lanes(
 struct Fixed {
     model: Option<String>,
     ios: Option<String>,
+    screen_asked: bool,
 }
 
 async fn vitals(device: &mut Device, fixed: &mut Fixed) -> anyhow::Result<Vitals> {
@@ -127,8 +128,8 @@ async fn answer(device: &mut Device, ask: Ask, fixed: &mut Fixed) -> anyhow::Res
         Ask::Language(reply) => drop(reply.send(Box::pin(device.language()).await?)),
         Ask::Vitals(reply) => drop(reply.send(vitals(device, fixed).await?)),
         Ask::Locked(reply) => drop(reply.send(Box::pin(device.password_protected()).await?)),
-        // Handled by `capture`.
-        Ask::Screenshot(_) | Ask::Still(_) | Ask::Thumb(_) => {}
+        // Handled by `light`.
+        Ask::Screenshot(_) | Ask::Still(_) | Ask::Full(_) | Ask::Thumb(_) => {}
     }
     Ok(())
 }
@@ -145,45 +146,26 @@ async fn connection(
     }
 }
 
-/// Takes one picture; `gone` resolves once nobody waits for it, and then it stops
-/// arriving. One that a hold of `kept.private` crosses is taken again afterwards.
-async fn capture(
+/// A capture the way the iPhone gives it, over the connection for pictures.
+async fn whole(
     target: &Target,
     slot: &mut Option<Device>,
-    kept: &Kept,
+    stats: &Stats,
     png: bool,
-    gone: impl Future<Output = ()>,
-) -> Option<anyhow::Result<Vec<u8>>> {
-    let stats = kept.stats();
-    let attempt = async || {
-        let started = Instant::now();
-        let taken = async {
-            let mut device = connection(target, slot, stats).await?;
-            let meter = device.meter().clone();
-            let _capturing = meter.capture();
-            let work = async {
-                if png {
-                    Box::pin(device.screenshot()).await
-                } else {
-                    Box::pin(device.capture()).await
-                }
-            };
-            let image = arriving(|| meter.received(), work).await?;
-            *slot = Some(device);
-            anyhow::Ok(image)
-        };
-        (taken.await, started)
+) -> anyhow::Result<Vec<u8>> {
+    let mut device = connection(target, slot, stats).await?;
+    let meter = device.meter().clone();
+    let _capturing = meter.capture();
+    let work = async {
+        if png {
+            Box::pin(device.screenshot()).await
+        } else {
+            Box::pin(device.capture()).await
+        }
     };
-    let (taken, started) = tokio::select! {
-        taken = kept.private().unseen(attempt) => taken,
-        () = gone => return None,
-    };
-    if let Ok(image) = &taken {
-        stats.screen(image);
-    }
-    let result = taken.as_ref().map(Vec::len).map_err(reason);
-    stats.capture(started.elapsed(), result, now_ms());
-    Some(taken)
+    let image = arriving(|| meter.received(), work).await?;
+    *slot = Some(device);
+    Ok(image)
 }
 
 async fn serve(
@@ -191,44 +173,31 @@ async fn serve(
     slot: &mut Option<Device>,
     ask: Ask,
     fixed: &mut Fixed,
-    kept: &Kept,
+    hub: &Hub,
+    paused: &mut Option<Instant>,
 ) -> anyhow::Result<()> {
-    let stats = kept.stats();
-    match ask {
-        Ask::Screenshot(reply) => deliver(target, slot, kept, true, reply).await,
-        Ask::Still(reply) => deliver(target, slot, kept, false, reply).await,
-        Ask::Thumb(mut reply) => match capture(target, slot, kept, false, reply.closed()).await {
-            Some(taken) => taken.map(|image| drop(reply.send(image))),
-            None => Ok(()),
-        },
-        ask => {
-            let vitals = matches!(ask, Ask::Vitals(_));
-            let mut device = connection(target, slot, stats).await?;
-            timeout(ASK_TIMEOUT, answer(&mut device, ask, fixed))
-                .await
-                .context("timed out")??;
-            if let Some(latency) = device.latency().filter(|_| vitals) {
-                stats.latency(latency, now_ms());
-            }
-            *slot = Some(device);
-            Ok(())
-        }
+    let stats = hub.kept().stats();
+    if ask.picture() {
+        let whole = async |png| whole(target, slot, stats, png).await;
+        return light::answer(hub, ask, paused, whole).await;
     }
-}
-
-/// A capture whose failure is told to whoever asked, with its reason.
-async fn deliver(
-    target: &Target,
-    slot: &mut Option<Device>,
-    kept: &Kept,
-    png: bool,
-    mut reply: oneshot::Sender<Picture>,
-) -> anyhow::Result<()> {
-    let Some(taken) = capture(target, slot, kept, png, reply.closed()).await else {
-        return Ok(());
-    };
-    let _ = reply.send(taken.as_ref().cloned().map_err(reason));
-    taken.map(drop)
+    let vitals = matches!(ask, Ask::Vitals(_));
+    let mut device = connection(target, slot, stats).await?;
+    timeout(ASK_TIMEOUT, answer(&mut device, ask, fixed))
+        .await
+        .context("timed out")??;
+    if let Some(latency) = device.latency().filter(|_| vitals) {
+        stats.latency(latency, now_ms());
+    }
+    // For the crop of a light capture; a capture says it too, so a failure is no matter.
+    if vitals
+        && !std::mem::replace(&mut fixed.screen_asked, true)
+        && let Ok(Ok(size)) = timeout(ASK_TIMEOUT, Box::pin(device.screen_size())).await
+    {
+        stats.screen_hint(size);
+    }
+    *slot = Some(device);
+    Ok(())
 }
 
 /// Answers what is asked and, when nothing is, reads the vitals into `report`. Pictures
@@ -236,13 +205,14 @@ async fn deliver(
 pub async fn run(
     target: &Target,
     asks: &mut mpsc::Receiver<Ask>,
-    kept: &Kept,
+    hub: &Hub,
     report: impl Fn(Vitals),
 ) {
     let mut camera = None;
     let mut unused = Fixed::default();
+    let mut paused = None;
     let picture = async |ask| {
-        if let Err(error) = serve(target, &mut camera, ask, &mut unused, kept).await {
+        if let Err(error) = serve(target, &mut camera, ask, &mut unused, hub, &mut paused).await {
             eprintln!("request failed: {error:#}");
         }
     };
@@ -268,7 +238,7 @@ pub async fn run(
             if ask.abandoned() {
                 continue;
             }
-            if let Err(error) = serve(target, &mut device, ask, &mut fixed, kept).await {
+            if let Err(error) = serve(target, &mut device, ask, &mut fixed, hub, &mut None).await {
                 eprintln!("request failed: {error:#}");
             }
             if let Some(vitals) = own.and_then(|mut answer| answer.try_recv().ok()) {

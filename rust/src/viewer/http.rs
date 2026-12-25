@@ -314,9 +314,12 @@ async fn screenshot(Extension(app): Shared) -> Response {
     pictured(ask(&app, Ask::Screenshot).await)
 }
 
-/// The screen now, small: what control without video shows.
-async fn still(Extension(app): Shared) -> Response {
-    pictured(ask(&app, Ask::Still).await)
+/// The screen now, small: what control without video shows. `?full=1`: as the iPhone
+/// encodes it.
+async fn still(Extension(app): Shared, RawQuery(query): RawQuery) -> Response {
+    let full = query.is_some_and(|query| query.split('&').any(|pair| pair == "full=1"));
+    let wanted = if full { Ask::Full } else { Ask::Still };
+    pictured(ask(&app, wanted).await)
 }
 
 async fn copied(Extension(app): Shared) -> Response {
@@ -696,7 +699,7 @@ mod tests {
             }
         });
         let ask = async || {
-            let response = still(app(asks.clone())).await;
+            let response = still(app(asks.clone()), RawQuery(None)).await;
             let kind = response.headers().get(header::CONTENT_TYPE);
             let kind = kind.and_then(|kind| kind.to_str().ok()).map(str::to_owned);
             (response.status().as_u16(), kind.unwrap_or_default())

@@ -15,7 +15,11 @@ use crate::{
     device::{AccessUnit, lockdown::DeviceInfo},
     stats::Stats,
     turn::now_ms,
-    viewer::{session, side::Ask},
+    viewer::{
+        light,
+        session::{self, Hub},
+        side::{self, Ask},
+    },
 };
 
 /// By position, so that several fake iPhones look apart.
@@ -34,14 +38,6 @@ fn picture(position: usize) -> Vec<u8> {
     png.into_inner()
 }
 
-/// A capture, counted like one of an iPhone.
-fn taken(position: usize, stats: &Stats) -> Vec<u8> {
-    let png = picture(position);
-    stats.screen(&png);
-    stats.capture(LATENCY, Ok(png.len()), now_ms());
-    png
-}
-
 /// What the fake link takes to answer.
 const LATENCY: Duration = Duration::from_millis(18);
 
@@ -57,21 +53,27 @@ async fn pings(stats: &Stats) {
 async fn answer(
     asks: &mut mpsc::Receiver<Ask>,
     position: usize,
-    stats: &Stats,
+    hub: &Hub,
     vitals: impl Fn() -> Vitals,
 ) {
-    while let Some(ask) = asks.recv().await {
-        match ask {
-            Ask::Screenshot(reply) | Ask::Still(reply) => {
-                drop(reply.send(Ok(taken(position, stats))));
-            }
-            Ask::Thumb(reply) => drop(reply.send(taken(position, stats))),
-            Ask::Vitals(reply) => drop(reply.send(vitals())),
-            Ask::Locked(reply) => drop(reply.send(vitals().locked == Some(true))),
-            // Dropped: there is no iPhone to ask.
-            Ask::Copied(_) | Ask::Language(_) => {}
+    let mut paused = None;
+    let pictures = async |ask| {
+        let fake = async |_png| Ok(picture(position));
+        if let Err(error) = light::answer(hub, ask, &mut paused, fake).await {
+            eprintln!("request failed: {error:#}");
         }
-    }
+    };
+    let others = async |mut asks: mpsc::Receiver<Ask>| {
+        while let Some(ask) = asks.recv().await {
+            match ask {
+                Ask::Vitals(reply) => drop(reply.send(vitals())),
+                Ask::Locked(reply) => drop(reply.send(vitals().locked == Some(true))),
+                // Dropped: there is no iPhone to ask.
+                _ => {}
+            }
+        }
+    };
+    side::lanes(asks, pictures, others).await;
     std::future::pending().await
 }
 
@@ -139,7 +141,7 @@ impl<B: Backend> Supervisor<B> {
             tokio::select! {
                 _ = until(source, interrupt, &stop) => {}
                 () = pictures => {}
-                () = answer(&mut viewer.asks, position, stats, vitals) => {}
+                () = answer(&mut viewer.asks, position, &viewer.hub, vitals) => {}
                 () = pings(stats) => {}
             }
             viewer.close();

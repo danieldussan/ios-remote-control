@@ -50,7 +50,7 @@ fn serve(name: &str, devices: Option<Value>, still: u16) -> (PathBuf, String, Po
             let (method, path) = (request.next().unwrap(), request.next().unwrap());
             let mut body = vec![0; header("content-length").map_or(0, |v| v.parse().unwrap())];
             reader.read_exact(&mut body).unwrap();
-            if path.ends_with("/still") {
+            if path.ends_with("/still") || path.ends_with("/still?full=1") {
                 assert_eq!(header("cookie").unwrap(), "iosrc=tok");
                 seen.lock().unwrap().push((path.to_owned(), Value::Null));
                 write!(
@@ -188,9 +188,19 @@ fn without_a_tunnel(name: &str, still: u16) -> (Phone, Posts) {
 #[test]
 fn a_screenshot_comes_from_the_app_when_it_is_streaming() {
     let (phone, asked) = without_a_tunnel("still", 200);
-    let image = runtime().block_on(phone.screenshot()).unwrap();
+    let image = runtime().block_on(phone.screenshot(false)).unwrap();
     assert_eq!(image, b"jpeg");
     assert_eq!(*asked.lock().unwrap(), [("/still".into(), Value::Null)]);
+}
+
+#[test]
+fn full_screenshots_ask_the_app_for_a_whole_capture() {
+    let (phone, asked) = without_a_tunnel("still-full", 200);
+    runtime().block_on(phone.screenshot(true)).unwrap();
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [("/still?full=1".into(), Value::Null)]
+    );
 }
 
 #[test]
@@ -198,7 +208,7 @@ fn an_app_that_cannot_give_one_leaves_it_to_the_own_tunnel() {
     // 404: a 1.x app. 503: not connected, or its link failed.
     for status in [404, 503] {
         let (phone, asked) = without_a_tunnel(&format!("still-{status}"), status);
-        let error = runtime().block_on(phone.screenshot()).unwrap_err();
+        let error = runtime().block_on(phone.screenshot(false)).unwrap_err();
         assert!(error.to_string().contains("network mode"), "{error}");
         assert_eq!(asked.lock().unwrap().len(), 1);
     }
@@ -207,7 +217,7 @@ fn an_app_that_cannot_give_one_leaves_it_to_the_own_tunnel() {
 #[test]
 fn a_stalled_capture_is_not_tried_again() {
     let (phone, asked) = without_a_tunnel("still-504", 504);
-    let error = runtime().block_on(phone.screenshot()).unwrap_err();
+    let error = runtime().block_on(phone.screenshot(false)).unwrap_err();
     assert!(error.to_string().contains("dejó de enviar"), "{error}");
     assert_eq!(asked.lock().unwrap().len(), 1);
 }

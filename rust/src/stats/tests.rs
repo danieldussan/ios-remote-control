@@ -247,3 +247,17 @@ fn what_is_old_is_shown_where_it_happened_and_never_as_now() {
     assert_eq!(later[29], Some(7));
     assert_eq!(later.iter().flatten().count(), 1);
 }
+
+#[test]
+fn a_capture_replaces_the_screen_the_iphone_said_not_the_other_way_round() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(3, 7)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let stats = Stats::default();
+    stats.screen_hint((10, 20));
+    assert_eq!(stats.screen_size(), Some((10, 20)));
+    stats.screen(png.get_ref());
+    stats.screen_hint((10, 20));
+    assert_eq!(stats.screen_size(), Some((3, 7)));
+}

@@ -6,6 +6,7 @@ pub mod decoder;
 pub mod http;
 pub mod key_picture;
 pub mod level;
+pub mod light;
 pub mod private;
 pub mod session;
 pub mod side;

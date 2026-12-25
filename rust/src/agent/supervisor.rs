@@ -417,7 +417,7 @@ impl<B: Backend> Supervisor<B> {
         let ended = tokio::select! {
             ended = until(session, interrupt, stop) => ended.unwrap_or(Ok(())),
             () = pictures => Err(anyhow!("unreachable")),
-            () = side::run(target, asks, &self.state.kept, |vitals| self.state.set_vitals(vitals)) => Err(anyhow!("unreachable")),
+            () = side::run(target, asks, &viewer.hub, |vitals| self.state.set_vitals(vitals)) => Err(anyhow!("unreachable")),
         };
         // A link that drops too soon ends the viewer with its queue: that is lost too.
         if ended.is_err() {
