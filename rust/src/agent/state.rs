@@ -332,7 +332,8 @@ impl DeviceState {
 
     /// Never give this a key, a UDID or typed text.
     pub fn log(&self, line: &str) {
-        let name = self.name().unwrap_or_else(|| "iPhone".into());
+        let kind = model::kind(self.model().as_deref());
+        let name = self.name().unwrap_or_else(|| kind.into());
         self.shared.log(&format!("{name}: {line}"));
     }
 }

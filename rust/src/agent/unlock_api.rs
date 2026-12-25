@@ -95,9 +95,9 @@ fn answer(failure: Failure) -> (StatusCode, &'static str, &'static str) {
     }
 }
 
-fn respond(failure: Failure) -> Response {
+fn respond(failure: Failure, model: Option<&str>) -> Response {
     let (status, code, detail) = answer(failure);
-    refused(status, code, detail)
+    refused(status, code, model::wording(detail, model))
 }
 
 /// Who asks. The MCP already holds the iPhone's lock; the panel is the person.
@@ -245,7 +245,7 @@ pub async fn unlock(State(api): Ctx, Path(id): Path<String>, headers: HeaderMap)
         _ => Caller::Other,
     };
     if !registered(&api, &id) {
-        return respond(Failure::UnknownDevice);
+        return respond(Failure::UnknownDevice, None);
     }
     let Some(device) = api.shared.device(&id) else {
         let detail = "el iPhone no está conectado";
@@ -271,7 +271,7 @@ pub async fn unlock(State(api): Ctx, Path(id): Path<String>, headers: HeaderMap)
             if failure == Failure::Failed && !before {
                 device.record(Kind::UnlockFailed { by });
             }
-            respond(failure)
+            respond(failure, device.model().as_deref())
         }
     }
 }
@@ -283,8 +283,10 @@ fn valid_pin(pin: &str) -> bool {
 /// On: the PIN, then the flag, then another attempt is allowed. Off: the flag, then the PIN.
 pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Response {
     if !registered(&api, &id) {
-        return respond(Failure::UnknownDevice);
+        return respond(Failure::UnknownDevice, None);
     }
+    let model = api.shared.device(&id).and_then(|device| device.model());
+    let failed = |failure| respond(failure, model.as_deref());
     // Parsed by hand: the errors of the `Json` extractor quote what was sent.
     let enabled = serde_json::from_slice::<Value>(&body)
         .ok()
@@ -314,16 +316,11 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
         }
         return match in_vault(&api, move |vault| vault.forget_pin(&owned)).await {
             Ok(()) => ok(),
-            Err(_) => respond(Failure::KeyStore),
+            Err(_) => failed(Failure::KeyStore),
         };
     }
-    let offered = api
-        .shared
-        .device(&id)
-        .and_then(|device| device.model())
-        .is_none_or(|model| model::way(&model).is_some());
-    if !offered {
-        return respond(Failure::Unsupported);
+    if model.as_deref().is_some_and(|m| model::way(m).is_none()) {
+        return failed(Failure::Unsupported);
     }
     let pin = match field(&body, "pin") {
         Ok(pin) if valid_pin(&pin) => Secret::new(pin),
@@ -336,7 +333,7 @@ pub async fn set(State(api): Ctx, Path(id): Path<String>, body: Bytes) -> Respon
         .await
         .is_err()
     {
-        return respond(Failure::KeyStore);
+        return failed(Failure::KeyStore);
     }
     if let Err(response) = flag(true) {
         return response;

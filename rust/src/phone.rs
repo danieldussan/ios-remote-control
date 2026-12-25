@@ -205,7 +205,7 @@ impl Phone {
             };
             tokio::time::timeout(LAYOUT_TIMEOUT, confirmed)
                 .await
-                .map_err(|_| anyhow!("the iPhone did not report the new layout"))?
+                .map_err(|_| anyhow!("the device did not report the new layout"))?
         })
         .await;
         forget_on_error(&mut link, result)
@@ -244,7 +244,7 @@ impl Phone {
             report.push(format!("huecos no restaurados: {error:#}"));
         }
         if !gaps {
-            report.push("huecos no restaurados: deteccion sin validar en este iPhone".into());
+            report.push("huecos no restaurados: deteccion sin validar en este dispositivo".into());
         }
         if !skipped.is_empty() {
             report.push(format!(
@@ -261,7 +261,7 @@ impl Phone {
 async fn bounded<T>(action: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     tokio::time::timeout(ACTION_TIMEOUT, action)
         .await
-        .map_err(|_| anyhow!("the iPhone did not answer in {ACTION_TIMEOUT:?}"))?
+        .map_err(|_| anyhow!("the device did not answer in {ACTION_TIMEOUT:?}"))?
 }
 
 /// Never retried: repeating a touch or a write could run it twice.

@@ -21,7 +21,7 @@ export function tileActions(device: DeviceState, state: TileState): TileAction[]
       return ['retry'];
     case 'locked':
       // A second try after a failure would cost the iPhone another attempt.
-      return device.auto_unlock && !device.unlock_failed ? ['unlock'] : [];
+      return device.auto_unlock && !device.unlock_failed && device.unlock_supported !== false ? ['unlock'] : [];
     case 'connecting':
       return [];
     default:

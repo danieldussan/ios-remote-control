@@ -4,6 +4,9 @@ import type { DeviceState } from './agent.svelte';
 export const pickDevice = (devices: DeviceState[] | undefined, id: string | null): DeviceState | undefined =>
   devices?.find((d) => d.id === id) ?? devices?.[0];
 
+/** `ProductType`; over the network only the vitals say it. */
+export const modelOf = (device: DeviceState | undefined): string | undefined => device?.model ?? device?.device?.model;
+
 /** With one iPhone the screen has no list. */
 export const hasList = (devices: DeviceState[] | undefined): boolean => (devices?.length ?? 0) > 1;
 

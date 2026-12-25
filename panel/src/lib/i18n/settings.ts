@@ -54,6 +54,7 @@ export const settings = {
   which_iphone: { es: 'Qué iPhone', en: 'Which iPhone', pt: 'Qual iPhone' },
   connection: { es: 'Conexión', en: 'Connection', pt: 'Conexão' },
   auto_unlock: { es: 'Desbloqueo automático', en: 'Automatic unlock', pt: 'Desbloqueio automático' },
+  unlock_unsupported: { es: 'No disponible en este modelo de iPad: solo en los que tienen botón de inicio y Touch ID.', en: 'Not available on this iPad model: only on those with a home button and Touch ID.', pt: 'Indisponível neste modelo de iPad: apenas nos que têm botão de início e Touch ID.' },
   auto_unlock_d: { es: 'Usa el PIN guardado. Quien controle tu IA podrá entrar.', en: 'Uses the saved PIN. Whoever controls your AI can get in.', pt: 'Usa o PIN salvo. Quem controlar sua IA poderá entrar.' },
   saved: { es: 'Guardado', en: 'Saved', pt: 'Salvo' },
   remove_t: { es: '¿Quitar {name}?', en: 'Remove {name}?', pt: 'Remover {name}?' },

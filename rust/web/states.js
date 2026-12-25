@@ -8,7 +8,7 @@ export function veil({ state, info, seen }) {
   if (state !== "live") return state;
   if (info.locked !== true || seen) return null;
   if (info.unlock_failed) return "unlock_failed";
-  return info.auto_unlock ? "locked" : null;
+  return info.auto_unlock && info.unlock_supported !== false ? "locked" : null;
 }
 
 /** Whether taps and typed keys must stay out of the iPhone. */

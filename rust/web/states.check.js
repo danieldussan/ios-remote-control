@@ -13,6 +13,7 @@ assert.equal(on("live"), null);
 // Unknown is not locked, and without auto unlock the owner unlocks by hand.
 assert.equal(on("live", { auto_unlock: true }), null);
 assert.equal(on("live", { locked: true, auto_unlock: false }), null);
+assert.equal(on("live", { locked: true, auto_unlock: true, unlock_supported: false }), null);
 assert.equal(on("live", { locked: false, auto_unlock: true, unlock_failed: true }), null);
 assert.equal(on("live", { ...locked, unlock_failed: true }), "unlock_failed");
 // "Ver pantalla".

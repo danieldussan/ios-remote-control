@@ -30,9 +30,31 @@ pub fn way(model: &str) -> Option<Way> {
         .then_some(Way::TapPasscode)
 }
 
+/// "iPad" or "iPhone"; the latter while the model is unknown.
+pub fn kind(model: Option<&str>) -> &'static str {
+    match model {
+        Some(model) if model.starts_with("iPad") => "iPad",
+        _ => "iPhone",
+    }
+}
+
+/// A message about one device, naming it for what it is. The texts say "iPhone".
+pub fn wording(text: &str, model: Option<&str>) -> String {
+    text.replace("iPhone", kind(model))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ipad_is_called_an_ipad() {
+        let ipad = wording("el iPhone está bloqueado", Some("iPad12,1"));
+        assert_eq!(ipad, "el iPad está bloqueado");
+        for other in [Some("iPhone17,1"), None] {
+            assert_eq!(wording("el iPhone", other), "el iPhone");
+        }
+    }
 
     #[test]
     fn only_listed_ipads_are_tapped() {

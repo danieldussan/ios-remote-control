@@ -208,6 +208,12 @@ mod tests {
             assert_eq!(shared.snapshot().stage, "multiple");
             assert!(shared.snapshot().devices.iter().all(|d| !d.video));
 
+            // The third recording stands for an iPad with a home button.
+            let third = shared.device(&registry.list()[2].id).unwrap();
+            let pad = third.kept.reported().vitals;
+            assert_eq!(pad.model.as_deref(), Some("iPad12,1"));
+            assert_eq!(pad.unlock_supported, Some(true));
+
             let first = registry.list()[0].id.clone();
             let second = shared.device(&registry.list()[1].id).unwrap();
             registry.remove(&first).unwrap();

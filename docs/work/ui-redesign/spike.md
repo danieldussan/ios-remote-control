@@ -133,3 +133,4 @@ Not verified:
 - The tap position on any other iPad model of the list, in landscape, or with a 6-digit passcode.
 - That every model of the list asks for Touch ID this way (the list is every iPad with a home button, from Apple's "Identify your iPad model").
 - `ProductType` read over the network.
+- The iPad wording and the hidden unlock in the panel and viewer: checked by unit tests and the build, not seen on screen.

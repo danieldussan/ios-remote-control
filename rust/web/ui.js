@@ -1,5 +1,5 @@
 // Status, messages and everything about how the page looks.
-import { t } from "./i18n.js";
+import { forDevice, setModel, t } from "./i18n.js";
 import { blocks, veil } from "./states.js";
 import { setupTabs } from "./tabs.js";
 
@@ -107,13 +107,16 @@ function charge({ battery, charging }) {
 /** The header line, the "this iPhone" card and the lock. What is unknown is left out. */
 export function showInfo(next) {
   info = next;
+  setModel(info.model);
   if (info.locked === false) seen = false;
   const { ios, link, auto_unlock: auto } = info;
   const via = LINKS.includes(link) ? t(`link_${link}`) : "";
-  const parts = [ios && `iOS ${ios}`, via, charge(info)].filter(Boolean);
+  const parts = [ios && forDevice(`iOS ${ios}`), via, charge(info)].filter(Boolean);
   $("#meta").replaceChildren(...parts.flatMap((part, i) => (i ? [" · ", part] : [part])));
   $("#connection").textContent = via || "—";
-  $("#auto-unlock").textContent = typeof auto === "boolean" ? t(auto ? "on" : "off") : "—";
+  const offered = info.unlock_supported !== false;
+  const chosen = typeof auto === "boolean" ? t(auto ? "on" : "off") : "—";
+  $("#auto-unlock").textContent = offered ? chosen : t("unlock_unsupported");
   render();
 }
 

@@ -3,7 +3,7 @@
   import { agent, api, type DeviceState } from '$lib/agent.svelte';
   import { chosen } from '$lib/chosen.svelte';
   import { deviceErrors } from '$lib/device-errors';
-  import { deviceName, hasList } from '$lib/devices';
+  import { deviceName, hasList, modelOf } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import { toast } from '$lib/toast.svelte';
   import { tick } from 'svelte';
@@ -18,6 +18,8 @@
 
   const device = $derived(chosen.device);
   const id = $derived(device?.id);
+  const model = $derived(modelOf(device));
+  const offered = $derived(device?.unlock_supported !== false);
   const label = (d: DeviceState) => deviceName(d, devices, t(lang, 'iphone_new'));
 
   let draft = $state('');
@@ -49,7 +51,7 @@
 </script>
 
 <section class="card">
-  <h3 bind:this={title} tabindex="-1">{t(lang, 'this_iphone')}</h3>
+  <h3 bind:this={title} tabindex="-1">{t(lang, 'this_iphone', model)}</h3>
   {#if !device || !id}
     <p class="hint" role="status">{t(lang, 'loading')}</p>
   {:else}
@@ -64,25 +66,31 @@
         </span>
       </label>
     </form>
-    {#key id}<ConnectionForm {lang} {id} name={label(device)} />{/key}
-    {#if agent.isLocal}
-      <Switch label={t(lang, 'auto_unlock')} description={t(lang, 'auto_unlock_d')} checked={!!device.auto_unlock} onchange={() => (unlocking = true)} />
-    {:else}
-      <p class="hint">{t(lang, 'auto_unlock')}: {t(lang, 'local_only')}</p>
+    {#key id}<ConnectionForm {lang} {id} {model} name={label(device)} />{/key}
+    {#if !offered}
+      <p class="hint">{t(lang, 'auto_unlock', model)}: {t(lang, 'unlock_unsupported', model)}</p>
     {/if}
-    {#if action.error && !removing}<ErrorNote {lang} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
+    <!-- One turned on before the model was known can still be turned off. -->
+    {#if !offered && !device.auto_unlock}
+      <!-- Not offered. -->
+    {:else if agent.isLocal}
+      <Switch label={t(lang, 'auto_unlock', model)} description={t(lang, 'auto_unlock_d', model)} checked={!!device.auto_unlock} onchange={() => (unlocking = true)} />
+    {:else}
+      <p class="hint">{t(lang, 'auto_unlock', model)}: {t(lang, 'local_only', model)}</p>
+    {/if}
+    {#if action.error && !removing}<ErrorNote {lang} {model} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
     <button class="danger" onclick={() => ((action.error = null), (removing = true))}>{t(lang, 'remove')}<span class="sr-only"> {label(device)}</span></button>
   {/if}
 </section>
 
 {#if unlocking && device}
-  <UnlockDialog {lang} id={device.id} name={label(device)} enabled={!!device.auto_unlock} onclose={() => (unlocking = false)} />
+  <UnlockDialog {lang} {model} id={device.id} name={label(device)} enabled={!!device.auto_unlock} onclose={() => (unlocking = false)} />
 {/if}
 
 {#if removing && device}
   <Dialog title={t(lang, 'remove_t').replace('{name}', () => label(device))} onclose={() => (removing = false)}>
     <p>{t(lang, 'remove_confirm').replace('{name}', () => label(device))}</p>
-    {#if action.error}<ErrorNote {lang} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
+    {#if action.error}<ErrorNote {lang} {model} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
     <div class="end">
       <!-- svelte-ignore a11y_autofocus -->
       <button autofocus onclick={() => (removing = false)}>{t(lang, 'cancel')}</button>

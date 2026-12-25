@@ -15,6 +15,7 @@ use tokio::{sync::oneshot, time::timeout};
 use super::{api::Api, approvals::Refusal, gate, state::DeviceState};
 use crate::{
     activity::Kind,
+    device::model,
     secret::Secret,
     vault::{Unusable, VALUE_LIMIT, Vault, valid_name},
     viewer::{
@@ -284,12 +285,14 @@ pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Re
         Some(actor) if actor == "person" => Caller::Person,
         _ => Caller::Other,
     };
+    let mut model = None;
     let result = async {
         let name = field(&body, "name")?;
         if !valid_name(&name) {
             return Err(BAD_NAME);
         }
         let device = resolve(&api, asked_device(&body)?.as_deref());
+        model = device.as_ref().ok().and_then(|device| device.model());
         let result = match &device {
             Ok(device) => typed(&api, &name, device, caller).await,
             Err(failure) => Err(*failure),
@@ -312,6 +315,12 @@ pub async fn type_secret(State(api): Ctx, headers: HeaderMap, body: Bytes) -> Re
     match result.await {
         // The caller must not take a paste for done: iOS may have refused it.
         Ok(true) => Json(json!({ "ok": true, "pasted": true })).into_response(),
-        result => respond(result.map(drop)),
+        Ok(false) => respond(Ok(())),
+        Err((status, code, detail)) => refused_typing(status, code, detail, model.as_deref()),
     }
+}
+
+fn refused_typing(status: StatusCode, code: &str, detail: &str, model: Option<&str>) -> Response {
+    let detail = model::wording(detail, model);
+    (status, Json(json!({ "detail": detail, "code": code }))).into_response()
 }

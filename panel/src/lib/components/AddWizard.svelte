@@ -4,6 +4,7 @@
   import { agent, api, type DeviceList, type DeviceState } from '$lib/agent.svelte';
   import { chosen } from '$lib/chosen.svelte';
   import { deviceErrors } from '$lib/device-errors';
+  import { modelOf } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import { toast } from '$lib/toast.svelte';
   import { toView } from '$lib/view';
@@ -40,6 +41,7 @@
   const control = new Action();
 
   const device = $derived(devices.find((d) => d.id === target));
+  const model = $derived(modelOf(device));
   const step = $derived(wizardStep(device, { paired, skipped }));
   const full = $derived(!target && devices.length >= (list?.limit ?? LIMIT));
   const number = $derived(steps.findIndex((s) => s === step) + 1);
@@ -96,7 +98,7 @@
       // Nothing was stored either.
     }
     chosen.select(target);
-    toast.show(t(lang, 'added'));
+    toast.show(t(lang, 'added', model));
     onclose();
   }
 </script>
@@ -125,28 +127,28 @@
       {/if}
       {#if loading.error}<ErrorNote {lang} raw={loading.error} />{/if}
     {:else if step === 'pairing'}
-      <h3>{t(lang, 'wizard_pair_t')}</h3>
-      <p>{t(lang, 'wizard_pair_d')}</p>
+      <h3>{t(lang, 'wizard_pair_t', model)}</h3>
+      <p>{t(lang, 'wizard_pair_d', model)}</p>
       <div class="end">
         <button onclick={() => (skipped = true)}>{t(lang, 'wizard_skip')}</button>
         <button class="primary" disabled={action.busy} onclick={pair}>{t(lang, 'wizard_pair')}</button>
       </div>
     {:else if step === 'name'}
-      <h3>{t(lang, 'wizard_name_t')}</h3>
-      <p id="wizard-name-d">{t(lang, 'wizard_name_d')}</p>
+      <h3>{t(lang, 'wizard_name_t', model)}</h3>
+      <p id="wizard-name-d">{t(lang, 'wizard_name_d', model)}</p>
       <form onsubmit={finish}>
         <input aria-label={t(lang, 'secret_name')} aria-describedby="wizard-name-d" value={draft ?? device?.name ?? ''} oninput={(e) => (draft = e.currentTarget.value)} maxlength="64" autocomplete="off" />
         <div class="end"><button class="primary" disabled={action.busy}>{t(lang, 'wizard_done')}</button></div>
       </form>
     {:else if view.kind === 'status'}
-      <StatusCard {lang} {view} id={target} phase={device?.phase} tip={false} {control} bare />
+      <StatusCard {lang} {view} {model} id={target} phase={device?.phase} tip={false} {control} bare />
     {/if}
 
     {#if action.error}
       {#if action.code === 'limit'}
         <p class="hint" role="alert">{t(lang, 'limit_reached').replace('{limit}', String(list?.limit ?? LIMIT))}</p>
       {:else}
-        <ErrorNote {lang} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />
+        <ErrorNote {lang} {model} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />
       {/if}
     {/if}
   {/if}

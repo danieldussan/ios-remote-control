@@ -91,6 +91,7 @@ export const TEXTS = {
   system_language: { es: "Idioma del sistema del iPhone:", en: "iPhone system language:", pt: "Idioma do sistema do iPhone:" },
   this_iphone: { es: "Este iPhone", en: "This iPhone", pt: "Este iPhone" },
   connection: { es: "Conexión", en: "Connection", pt: "Conexão" },
+  unlock_unsupported: { es: "No disponible en este modelo", en: "Not available on this model", pt: "Indisponível neste modelo" },
   auto_unlock: { es: "Desbloqueo automático", en: "Automatic unlock", pt: "Desbloqueio automático" },
   last_activity: { es: "Última actividad", en: "Last activity", pt: "Última atividade" },
   on: { es: "Activado", en: "On", pt: "Ativado" },
@@ -141,7 +142,26 @@ export function detectLang(language) {
 
 export const lang = detectLang(globalThis.navigator?.language);
 
-export const t = (key) => TEXTS[key][lang];
+// The texts say iPhone and iOS; an iPad has its own names.
+let model;
+export const forDevice = (text) =>
+  model?.startsWith("iPad") ? text.replaceAll("iPhone", "iPad").replace(/\biOS\b/g, "iPadOS") : text;
+
+export const t = (key) => forDevice(TEXTS[key][lang]);
+
+/** The page's iPhone turned out to be `next`. Only texts still as written are renamed. */
+export function setModel(next) {
+  if (next === model) return;
+  const keyed = [...(globalThis.document?.querySelectorAll("[data-i18n], [data-i18n-label]") ?? [])];
+  const before = keyed.map(({ dataset }) => [dataset.i18n && t(dataset.i18n), dataset.i18nLabel && t(dataset.i18nLabel)]);
+  model = next;
+  keyed.forEach((node, at) => {
+    const { i18n, i18nLabel } = node.dataset;
+    const [text, label] = before[at];
+    if (i18n && node.textContent === text) node.textContent = t(i18n);
+    if (i18nLabel && node.getAttribute("aria-label") === label) node.setAttribute("aria-label", t(i18nLabel));
+  });
+}
 
 if (globalThis.document) {
   document.documentElement.lang = lang;

@@ -20,6 +20,7 @@ use crate::{
     account::Account,
     agent::gate,
     config::Config,
+    device::model,
     layout,
     phone::{Phone, Point},
     phones::Phones,
@@ -300,10 +301,13 @@ impl Server {
             return Ok(());
         };
         if let Some(mut seen) = seen() {
-            seen.insert(id, Instant::now());
+            seen.insert(id.clone(), Instant::now());
         }
         if was_locked {
-            anyhow::ensure!(!matches!(if_locked, IfLocked::Stop), UNLOCKED_INSTEAD);
+            if matches!(if_locked, IfLocked::Stop) {
+                let model = self.phones.model(&id).await;
+                anyhow::bail!(model::wording(UNLOCKED_INSTEAD, model.as_deref()));
+            }
             tokio::time::sleep(UNLOCK_SETTLES).await;
         }
         Ok(())

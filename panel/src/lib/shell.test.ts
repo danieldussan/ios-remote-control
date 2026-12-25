@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { DeviceState } from './agent.svelte';
 import { actionError } from './device-errors';
 import { noIphones, tileActions, tileState } from './fleet';
-import { isKey, parts, T } from './i18n';
+import { isKey, parts, T, t } from './i18n';
 import { startView, VIEWS, viewFromHash } from './nav';
 import { filterByLabel } from './palette';
 import { pinProblem } from './pin';
@@ -110,4 +110,14 @@ test('asking for approval is the bypass inverted', () => {
 test('a typed port is a number in range or nothing', () => {
   equal(parsePort('49152'), 49152);
   for (const bad of ['', '0', '65536', '1e3', '-1', '80.5', 'abc']) equal(parsePort(bad), null, bad);
+});
+
+test('a text about one device says iPad for an iPad', () => {
+  equal(t('es', 'locked_t', 'iPad12,1'), 'Desbloquea el iPad');
+  equal(t('en', 'unsupported_d', 'iPad12,1'), 'Update iPadOS on the iPad and connect it again.');
+  for (const model of [undefined, 'iPhone17,1']) equal(t('es', 'locked_t', model), 'Desbloquea el iPhone');
+});
+
+test('an iPad whose lock screen is not handled offers no unlock', () => {
+  deepEqual(tileActions(iphone({ auto_unlock: true, unlock_supported: false }), 'locked'), []);
 });

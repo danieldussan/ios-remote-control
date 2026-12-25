@@ -221,7 +221,16 @@ impl<B: Backend> Supervisor<B> {
                 (State::Success, Some(device)) if device.ios_major() >= MIN_IOS => return device,
                 (State::Success, Some(device)) => {
                     self.state.publish(Snapshot {
-                        detail: Some(format!("iOS {}: se requiere iOS {MIN_IOS}+", device.ios)),
+                        // No words: the panel shows it under a text in the person's language.
+                        detail: Some(format!(
+                            "{} {} → {MIN_IOS}+",
+                            if device.model.starts_with("iPad") {
+                                "iPadOS"
+                            } else {
+                                "iOS"
+                            },
+                            device.ios
+                        )),
                         device: Some((&device).into()),
                         ..Snapshot::stage("unsupported")
                     });

@@ -8,14 +8,14 @@
   import ErrorNote from './ErrorNote.svelte';
   import Dialog from './ui/Dialog.svelte';
 
-  let { lang, id, name, enabled, onclose }: { lang: Lang; id: string; name: string; enabled: boolean; onclose: () => void } = $props();
+  let { lang, id, name, model, enabled, onclose }: { lang: Lang; id: string; name: string; model?: string; enabled: boolean; onclose: () => void } = $props();
 
   let pin = $state('');
   let again = $state('');
   let tried = $state(false);
   const action = new Action();
   const problem = $derived(pinProblem(pin, again));
-  const messages: Record<string, Key> = { bad_pin: 'err_bad_pin', key_store: 'secret_key_store', local_only: 'local_only' };
+  const messages: Record<string, Key> = { bad_pin: 'err_bad_pin', key_store: 'secret_key_store', local_only: 'local_only', unsupported_model: 'err_unsupported_model' };
   const warnings = ['unlock_warn_ai', 'unlock_warn_attempt', 'unlock_warn_reboot'] as const;
 
   const clear = () => (pin = again = '');
@@ -26,7 +26,7 @@
     clear();
     tried = false;
     if (!ok) return;
-    toast.show(t(lang, unlock.enabled ? 'unlock_saved' : 'unlock_deleted'));
+    toast.show(t(lang, unlock.enabled ? 'unlock_saved' : 'unlock_deleted', model));
     onclose();
   }
 
@@ -39,17 +39,17 @@
 
 <Dialog title={t(lang, 'unlock_of').replace('{name}', () => name)} {onclose}>
   <ul>
-    {#each warnings as warning (warning)}<li>{t(lang, warning)}</li>{/each}
+    {#each warnings as warning (warning)}<li>{t(lang, warning, model)}</li>{/each}
   </ul>
   <form onsubmit={save} novalidate>
-    <label>{t(lang, 'pin')}
+    <label>{t(lang, 'pin', model)}
       <input type="password" inputmode="numeric" autocomplete="off" maxlength="6" bind:value={pin} aria-invalid={tried && problem === 'format'} aria-describedby={tried && problem ? 'pin-problem' : undefined} />
     </label>
-    <label>{t(lang, 'pin_again')}
+    <label>{t(lang, 'pin_again', model)}
       <input type="password" inputmode="numeric" autocomplete="off" maxlength="6" bind:value={again} aria-invalid={tried && problem === 'mismatch'} aria-describedby={tried && problem ? 'pin-problem' : undefined} />
     </label>
-    {#if tried && problem}<p class="bad" id="pin-problem" role="alert">{t(lang, `pin_${problem}`)}</p>{/if}
-    {#if action.error}<ErrorNote {lang} raw={action.error} message={messages[action.code ?? ''] ?? 'action_failed'} />{/if}
+    {#if tried && problem}<p class="bad" id="pin-problem" role="alert">{t(lang, `pin_${problem}`, model)}</p>{/if}
+    {#if action.error}<ErrorNote {lang} {model} raw={action.error} message={messages[action.code ?? ''] ?? 'action_failed'} />{/if}
     <div class="end">
       <button type="button" onclick={onclose}>{t(lang, 'cancel')}</button>
       <button class="primary" disabled={action.busy || !pin || !again}>{t(lang, 'unlock_save')}</button>
@@ -57,7 +57,7 @@
   </form>
   {#if enabled}
     <div class="line">
-      <p class="hint">{t(lang, 'unlock_disable_d')}</p>
+      <p class="hint">{t(lang, 'unlock_disable_d', model)}</p>
       <button class="danger" disabled={action.busy} onclick={() => send({ enabled: false })}>{t(lang, 'unlock_disable')}</button>
     </div>
   {/if}

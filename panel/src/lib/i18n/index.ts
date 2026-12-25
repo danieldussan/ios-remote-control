@@ -18,6 +18,10 @@ export function detectLang(): Lang {
   return l === 'en' || l === 'pt' ? l : 'es';
 }
 
-export const t = (lang: Lang, k: Key): string => T[k][lang];
+/** A text about one device: the texts say iPhone and iOS, an iPad has its own names. */
+export const forDevice = (text: string, model?: string): string =>
+  model?.startsWith('iPad') ? text.replaceAll('iPhone', 'iPad').replace(/\biOS\b/g, 'iPadOS') : text;
+
+export const t = (lang: Lang, k: Key, model?: string): string => forDevice(T[k][lang], model);
 
 export const isKey = (k: string): k is Key => Object.hasOwn(T, k);

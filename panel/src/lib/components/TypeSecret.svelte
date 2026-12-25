@@ -2,6 +2,7 @@
 <script lang="ts">
   import { Action } from '$lib/action.svelte';
   import { agent, api } from '$lib/agent.svelte';
+  import { modelOf } from '$lib/devices';
   import { t, type Key, type Lang } from '$lib/i18n';
   import { toast } from '$lib/toast.svelte';
   import { onMount } from 'svelte';
@@ -10,6 +11,7 @@
 
   let { lang, id, onclose }: { lang: Lang; id: string; onclose: () => void } = $props();
 
+  const model = $derived(modelOf(agent.snap.devices?.find((d) => d.id === id)));
   let names = $state<string[] | null>(null);
   let pasted = $state(false);
   const loading = new Action();
@@ -35,7 +37,7 @@
   {#if !agent.isLocal}
     <p>{t(lang, 'local_only')}</p>
   {:else if pasted}
-    <p role="alert">{t(lang, 'type_pasted')}</p>
+    <p role="alert">{t(lang, 'type_pasted', model)}</p>
   {:else if loading.error}
     <ErrorNote {lang} raw={loading.error} message={loading.code === 'key_store' ? 'secret_key_store_read' : 'action_failed'} />
   {:else if !names}
@@ -43,7 +45,7 @@
   {:else if !names.length}
     <p>{t(lang, 'secrets_empty')}</p>
   {:else}
-    <p>{t(lang, 'type_d')}</p>
+    <p>{t(lang, 'type_d', model)}</p>
     <ul>
       {#each names as name (name)}
         <li><button disabled={action.busy} onclick={() => type(name)}>{name}</button></li>
@@ -51,7 +53,7 @@
     </ul>
     {#if action.busy}<p class="hint" role="status">{t(lang, 'type_wait')}</p>{/if}
   {/if}
-  {#if action.error}<ErrorNote {lang} raw={action.error} message={messages[action.code ?? ''] ?? 'action_failed'} />{/if}
+  {#if action.error}<ErrorNote {lang} {model} raw={action.error} message={messages[action.code ?? ''] ?? 'action_failed'} />{/if}
   <div class="end"><button onclick={onclose}>{t(lang, 'close')}</button></div>
 </Dialog>
 

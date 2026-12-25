@@ -9,7 +9,7 @@
   import ErrorNote from './ErrorNote.svelte';
   import Segmented from './ui/Segmented.svelte';
 
-  let { lang, id, name }: { lang: Lang; id: string; name: string } = $props();
+  let { lang, id, name, model }: { lang: Lang; id: string; name: string; model?: string } = $props();
 
   let conn = $state<DeviceConfig | null>(null);
   let peers = $state<Peer[]>([]);
@@ -51,7 +51,7 @@
 </script>
 
 {#if loading.error}
-  <ErrorNote {lang} raw={loading.error} />
+  <ErrorNote {lang} {model} raw={loading.error} />
   <button onclick={load}>{t(lang, 'retry')}</button>
 {:else if !conn}
   <p class="hint" role="status">{t(lang, 'loading')}</p>
@@ -67,14 +67,14 @@
       ]}
       bind:value={mode}
     />
-    <p class="hint">{t(lang, `mode_${mode}_d`)}</p>
+    <p class="hint">{t(lang, `mode_${mode}_d`, model)}</p>
 
     {#if mode !== 'usb'}
       <p class="status">
         <span class="led {conn.paired ? '' : 'disconnected'}" aria-hidden="true"></span>
         {conn.paired ? `${t(lang, 'paired')}: ${conn.name ?? conn.udid}` : t(lang, 'not_paired')}
       </p>
-      <p class="hint">{t(lang, 'pair_hint_named').replace('{name}', () => name)}</p>
+      <p class="hint">{t(lang, 'pair_hint_named', model).replace('{name}', () => name)}</p>
       <button type="button" disabled={action.busy || !valid} onclick={pair}>{t(lang, 'pair')}</button>
 
       {#if peers.length}
@@ -88,14 +88,14 @@
           {/each}
         </fieldset>
       {/if}
-      <label class="field">{t(lang, 'host')}<input bind:value={host} placeholder="100.x.y.z" autocapitalize="off" spellcheck="false" /></label>
+      <label class="field">{t(lang, 'host', model)}<input bind:value={host} placeholder="100.x.y.z" autocapitalize="off" spellcheck="false" /></label>
       <details>
         <summary>{t(lang, 'advanced')}</summary>
         <label class="field">{t(lang, 'port')}<input inputmode="numeric" maxlength="5" autocomplete="off" bind:value={port} aria-invalid={!valid} /></label>
       </details>
     {/if}
 
-    {#if action.error}<ErrorNote {lang} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
+    {#if action.error}<ErrorNote {lang} {model} raw={action.error} message={deviceErrors[action.code ?? ''] ?? 'action_failed'} />{/if}
     <button class="primary" disabled={action.busy || !valid}>{t(lang, 'save')}</button>
   </form>
 {/if}

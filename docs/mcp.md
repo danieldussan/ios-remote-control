@@ -73,7 +73,7 @@ Funciona mejor si dices la app, el objetivo y dónde detenerse ("no envíes nada
 
 | Herramienta | Qué hace |
 |---|---|
-| `list_devices` | Tus iPhone: `id`, nombre, si está conectado, si lo está usando la IA o una persona y `locked`: `true`, `false` o `null` si no se sabe |
+| `list_devices` | Tus iPhone y iPad: `id`, nombre, `kind` (`iPhone`, `iPad` o `null`), si está conectado, si lo está usando la IA o una persona y `locked`: `true`, `false` o `null` si no se sabe |
 | `screenshot` | Captura la pantalla |
 | `tap` | Toca un punto de la última captura |
 | `swipe` | Desliza (desplazar, cambiar de página); con `hold` y `hold_end` arrastra iconos |
@@ -135,6 +135,8 @@ Se activa por iPhone en la app (**Ajustes → Este iPhone** o **Secretos**) guar
 - `lock` y los botones de volumen nunca desbloquean.
 
 El PIN se escribe una sola vez por bloqueo. Si no abre, hay que desbloquear a mano o cambiar el PIN. Tras reiniciar el iPhone, el primer desbloqueo es a mano. No se ha probado en iPhone con botón de inicio.
+
+En iPad solo se ofrece en los que tienen botón de inicio y Touch ID: en vez de deslizar, toca "Usar código". La secuencia completa todavía no se ha probado en un iPad real.
 
 La última imagen de cada iPhone y el registro de actividad quedan en memoria; el registro solo se guarda en disco si activas **Ajustes → Aplicación → Guardar el registro en este equipo**.
 

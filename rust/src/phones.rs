@@ -13,6 +13,7 @@ use anyhow::bail;
 
 use crate::{
     config::{self, Config, Entry},
+    device::model,
     phone::Phone,
     viewer_client,
 };
@@ -24,6 +25,8 @@ const DEFAULT_AGENT_URL: &str = "http://127.0.0.1:8765";
 pub struct Listed {
     id: String,
     name: Option<String>,
+    /// "iPhone" or "iPad"; `null` while no app can tell.
+    kind: Option<&'static str>,
     connected: Option<bool>,
     busy: Option<String>,
     locked: Option<bool>,
@@ -147,12 +150,23 @@ impl Phones {
                     connected: seen.map(|s| s.stage == "streaming"),
                     busy: seen.and_then(|s| s.busy.clone()),
                     locked: seen.and_then(|s| s.locked),
+                    kind: seen
+                        .and_then(|s| s.model.as_deref())
+                        .map(|m| model::kind(Some(m))),
                     id: entry.id,
                     name: entry.name,
                 }
             })
             .collect();
         Ok(listed)
+    }
+
+    /// The `ProductType` of the iPhone or iPad `id`, as the app says it.
+    pub async fn model(&self, id: &str) -> Option<String> {
+        let key_path = self.config_path.with_file_name("access.key");
+        let status = viewer_client::status(&self.agent_url, &key_path).await?;
+        let alone = self.config().ok()?.devices.len() == 1;
+        status.of(id, alone)?.model.clone()
     }
 
     /// Drops every tunnel, after whatever is using it has finished.

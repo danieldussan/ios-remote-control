@@ -1,6 +1,6 @@
 <script lang="ts">
   import { agent } from '$lib/agent.svelte';
-  import { deviceName, hasList } from '$lib/devices';
+  import { deviceName, hasList, modelOf } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import { Order } from '$lib/order.svelte';
   import { orderUrl, ownerNonce } from '$lib/secrets';
@@ -12,6 +12,7 @@
   const order = new Order();
   const pending = $derived(agent.online ? agent.snap.secrets?.pending : undefined);
   const id = $derived(pending?.id);
+  const model = $derived(modelOf(agent.snap.devices?.find((d) => d.id === pending?.device)));
   // With several iPhones the question says which one, whatever is on screen.
   const target = $derived.by(() => {
     const devices = agent.snap.devices;
@@ -22,7 +23,7 @@
   // Replacer functions: a `$` in a name is only text.
   const title = $derived(
     pending &&
-      t(lang, target ? 'request_t_on' : 'request_t')
+      t(lang, target ? 'request_t_on' : 'request_t', model)
         .replace('{name}', () => pending.name)
         .replace('{device}', () => target ?? '')
   );
@@ -72,7 +73,7 @@
 >
   {#if pending}
     <h2 id="request-title">{title}</h2>
-    <p id="request-text">{t(lang, 'request_d')}</p>
+    <p id="request-text">{t(lang, 'request_d', model)}</p>
     {#if nonce}
       <div class="row">
         <button bind:this={deny} onclick={() => decide('deny')}>{t(lang, 'deny')}</button>

@@ -3,7 +3,7 @@
   import Approvals from '$lib/components/Approvals.svelte';
   import SavedSecrets from '$lib/components/SavedSecrets.svelte';
   import UnlockDialog from '$lib/components/UnlockDialog.svelte';
-  import { deviceName } from '$lib/devices';
+  import { deviceName, modelOf } from '$lib/devices';
   import { t, type Lang } from '$lib/i18n';
   import PageHead from './PageHead.svelte';
 
@@ -25,8 +25,12 @@
         <h3>{t(lang, 'unlock_pin_t')}</h3>
         {#each devices as d (d.id)}
           <div class="line">
-            <div><b>{label(d)}</b><small>{t(lang, d.auto_unlock ? 'unlock_on' : 'unlock_off')}{d.unlock_failed ? ` · ${t(lang, 'unlock_failed_note')}` : ''}</small></div>
-            <button onclick={() => (unlocking = d.id)}>{t(lang, 'change')}<span class="sr-only"> {label(d)}</span></button>
+            {#if d.unlock_supported === false && !d.auto_unlock}
+              <div><b>{label(d)}</b><small>{t(lang, 'unlock_unsupported', modelOf(d))}</small></div>
+            {:else}
+              <div><b>{label(d)}</b><small>{t(lang, d.auto_unlock ? 'unlock_on' : 'unlock_off', modelOf(d))}{d.unlock_supported === false ? ` · ${t(lang, 'unlock_unsupported', modelOf(d))}` : ''}{d.unlock_failed ? ` · ${t(lang, 'unlock_failed_note', modelOf(d))}` : ''}</small></div>
+              <button onclick={() => (unlocking = d.id)}>{t(lang, 'change')}<span class="sr-only"> {label(d)}</span></button>
+            {/if}
           </div>
         {/each}
       </section>
@@ -36,5 +40,5 @@
 </div>
 
 {#if target}
-  <UnlockDialog {lang} id={target.id} name={label(target)} enabled={!!target.auto_unlock} onclose={() => (unlocking = '')} />
+  <UnlockDialog {lang} model={modelOf(target)} id={target.id} name={label(target)} enabled={!!target.auto_unlock} onclose={() => (unlocking = '')} />
 {/if}

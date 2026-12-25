@@ -21,6 +21,7 @@ pub(crate) struct Seen {
     pub(crate) stage: String,
     pub(crate) busy: Option<String>,
     pub(crate) locked: Option<bool>,
+    pub(crate) model: Option<String>,
     viewer_port: Option<u16>,
     viewer_token: Option<String>,
 }

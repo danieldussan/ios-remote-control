@@ -30,6 +30,7 @@ export const shell = {
   err_locked: { es: 'El iPhone está bloqueado.', en: 'The iPhone is locked.', pt: 'O iPhone está bloqueado.' },
   err_unlock_failed: { es: 'No se pudo desbloquear. Desbloquéalo a mano o cambia el PIN.', en: "Couldn't unlock. Unlock it by hand or change the PIN.", pt: 'Não foi possível desbloquear. Desbloqueie manualmente ou mude o PIN.' },
   err_no_keypad: { es: 'No apareció el teclado del código. Desbloquéalo a mano.', en: 'The passcode keypad did not show. Unlock it by hand.', pt: 'O teclado do código não apareceu. Desbloqueie manualmente.' },
+  err_unsupported_model: { es: 'Este modelo de iPad no admite el desbloqueo automático.', en: 'This iPad model does not support automatic unlock.', pt: 'Este modelo de iPad não permite o desbloqueio automático.' },
   err_lock_unknown: { es: 'No se sabe si está bloqueado. Míralo en el iPhone.', en: "Can't tell whether it is locked. Check the iPhone.", pt: 'Não dá para saber se está bloqueado. Confira no iPhone.' },
   err_person_control: { es: 'Una persona tiene el control de este iPhone.', en: 'A person is in control of this iPhone.', pt: 'Uma pessoa está no controle deste iPhone.' },
   err_ai_busy: { es: 'La IA está usando este iPhone. Espera a que termine.', en: 'The AI is using this iPhone. Wait until it finishes.', pt: 'A IA está usando este iPhone. Aguarde terminar.' },

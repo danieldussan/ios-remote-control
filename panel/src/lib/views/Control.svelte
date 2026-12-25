@@ -4,7 +4,8 @@
   import FoundPrompt from '$lib/components/FoundPrompt.svelte';
   import StatusCard from '$lib/components/StatusCard.svelte';
   import { actionError } from '$lib/device-errors';
-  import { t, type Lang } from '$lib/i18n';
+  import { modelOf } from '$lib/devices';
+  import { forDevice, t, type Lang } from '$lib/i18n';
   import { nav } from '$lib/nav.svelte';
   import { toast } from '$lib/toast.svelte';
   import { ui } from '$lib/ui.svelte';
@@ -18,6 +19,7 @@
   const control = new Action();
 
   const id = $derived(device?.id);
+  const model = $derived(modelOf(device));
   const src = $derived(agent.viewerSrc(device));
   const stage = $derived(`${id} ${device?.stage ?? agent.snap.stage}`);
 
@@ -40,7 +42,7 @@
   async function unlock() {
     if (!id) return;
     const done = await control.run(() => api.unlock(id).then(() => true));
-    toast.show(t(lang, done ? 'unlocked_done' : actionError(control.code)), !done);
+    toast.show(t(lang, done ? 'unlocked_done' : actionError(control.code), model), !done);
     control.error = null;
   }
 
@@ -71,11 +73,11 @@
 {#if view.kind === 'stream'}
   <!-- A new frame per iPhone: switching drops the old page and its video. -->
   {#key id}
-    <iframe bind:this={frame} title={name ?? 'iPhone'} {src} allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
+    <iframe bind:this={frame} title={name ?? forDevice('iPhone', model)} {src} allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
   {/key}
 {:else if view.kind === 'status'}
   <div class="waiting">
-    <StatusCard {lang} {view} {id} phase={device?.phase} tip={!!view.steps || device?.stage === 'devmode'} {control} />
+    <StatusCard {lang} {view} {id} {model} phase={device?.phase} tip={!!view.steps || device?.stage === 'devmode'} {control} />
     <!-- An unassigned entry takes the cabled iPhone by itself. -->
     {#if agent.online && device?.name}<FoundPrompt {lang} />{/if}
   </div>

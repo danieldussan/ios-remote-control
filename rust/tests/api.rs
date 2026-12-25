@@ -1241,6 +1241,8 @@ async fn an_ipad_unlocks_only_if_it_is_on_the_list() {
     );
     let (status, body) = app.call("POST", UNLOCK, &person, true).await;
     assert_eq!((status, &body["code"]), (409, &json!("unsupported_model")));
+    let detail = body["detail"].as_str().unwrap();
+    assert!(!detail.contains("iPhone"), "{detail}");
     let (status, text) = app.send("PUT", UNLOCK, &[], true, enable).await;
     assert!(
         status == 409 && text.contains("unsupported_model"),

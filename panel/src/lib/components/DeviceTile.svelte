@@ -3,8 +3,9 @@
   import { api, type DeviceState } from '$lib/agent.svelte';
   import { chosen } from '$lib/chosen.svelte';
   import { actionError } from '$lib/device-errors';
+  import { modelOf } from '$lib/devices';
   import { tileActions, type TileAction, type TileState } from '$lib/fleet';
-  import { t, type Key, type Lang } from '$lib/i18n';
+  import { forDevice, t, type Key, type Lang } from '$lib/i18n';
   import { nav } from '$lib/nav.svelte';
   import { watchThumb } from '$lib/thumbs';
   import { toast } from '$lib/toast.svelte';
@@ -14,11 +15,12 @@
   const action = new Action();
   let picture = $state('');
   const id = $derived(device.id);
+  const model = $derived(modelOf(device));
   $effect(() => watchThumb(id, (url) => (picture = url)));
 
-  const word = $derived(t(lang, `state_${status}`));
+  const word = $derived(t(lang, `state_${status}`, model));
   const facts = $derived(
-    [device.ios && `iOS ${device.ios}`, device.battery !== undefined && `${device.battery} %`].filter(Boolean).join(' · ')
+    [device.ios && forDevice(`iOS ${device.ios}`, model), device.battery !== undefined && `${device.battery} %`].filter(Boolean).join(' · ')
   );
   const label: Record<TileAction, Key> = { shot: 'shot', lock: 'lock', unlock: 'unlock', retry: 'retry' };
 
@@ -39,8 +41,8 @@
   async function act(which: TileAction) {
     const [fn, done] = run[which];
     const ok = await action.run(() => fn().then(() => true));
-    if (!ok) toast.show(`${name}: ${t(lang, actionError(action.code))}`, true);
-    else if (done) toast.show(t(lang, done));
+    if (!ok) toast.show(`${name}: ${t(lang, actionError(action.code), model)}`, true);
+    else if (done) toast.show(t(lang, done, model));
   }
 
   function open() {
@@ -60,7 +62,7 @@
       <span class="row"><span class="led {status}" aria-hidden="true"></span><span class="name">{name}</span></span>
       <span class="word {status}">{word}</span>
       {#if facts}<span class="facts">{facts}</span>{/if}
-      {#if device.unlock_failed && status === 'locked'}<span class="facts">{t(lang, 'unlock_failed_note')}</span>{/if}
+      {#if device.unlock_failed && status === 'locked'}<span class="facts">{t(lang, 'unlock_failed_note', model)}</span>{/if}
     </span>
   </button>
   {#if tileActions(device, status).length}

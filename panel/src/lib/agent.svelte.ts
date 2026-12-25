@@ -29,6 +29,9 @@ export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
   locked?: boolean;
   auto_unlock?: boolean;
   unlock_failed?: boolean;
+  model?: string;
+  /** False for an iPad whose lock screen is not handled. */
+  unlock_supported?: boolean;
   /** Milliseconds since the epoch. */
   last_activity?: number;
 };
