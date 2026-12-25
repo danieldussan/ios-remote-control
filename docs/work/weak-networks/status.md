@@ -16,13 +16,18 @@
 - [ ] 13 page and panel: choosing the level
 - [ ] 14 agent: automatic level
 - [ ] 15 page and panel: automatic
-- [ ] Blind review of 10 to 15
+- [ ] 16 agent: one fresh key picture (may go before L3)
+- [ ] 17 agent: light captures and the decoder's socket
+- [ ] 18 panel: decode for the agent
+- [ ] Blind review of 10 to 18
 - [ ] QA with a recording (1200, 768, 390 px; light, dark; keyboard; 1 and 3 iPhones; es, en, pt)
 - [ ] **L4** live, owner present
+- [ ] **L5** live, owner present, with L4: light captures
 - [ ] 09 release 2.2.0, no push
+- Apart, not 2.2.0: option B, the agent decoding with each system's decoder, on its own branch
 
 ## Lenses for the blind review
-Input replayed or left pressed after a reconnection · a session that never notices a dead link · a wrong count shown as a fact · anything private in `/stats` or in the copied diagnosis · a capture taken while a secret is typed · the MCP losing its screenshots with the removal · the picture stuck, or input cut, by a change of level · automatic going back and forth.
+Input replayed or left pressed after a reconnection · a session that never notices a dead link · a wrong count shown as a fact · anything private in `/stats` or in the copied diagnosis · a capture taken while a secret is typed · the MCP losing its screenshots with the removal · the picture stuck, or input cut, by a change of level · automatic going back and forth · the AI given a picture from before its tap, of another iPhone, or of a secret · taps off because of a wrong crop · the decoder's socket opened by another page or machine · a capture cutting the video or the session.
 
 ## L1: where the traffic and the drops come from
 One iPhone over Tailscale by relay, on mobile data. Write numbers, not impressions.
@@ -55,6 +60,19 @@ On the hotspot. Close the app's viewer first: the probe cuts it. Open a long lis
 8. "Copiar diagnóstico": level and lag there; no name, address, key or PIN.
 9. USB: same picture and speed as in 2.1.0.
 
+## L5: light captures (with L4)
+Hotspot, installed build, nothing private on screen.
+1. Nobody watching, app on Fleet: three AI screenshots. Time, bytes ("Peso por captura") and result. Expected: a few seconds and about 100 KB, against 24 s and 6 MB.
+2. The same with Control open and the screen moving: the video does not freeze nor change codec.
+3. Tap, then screenshot at once, ten times, on a slow link: always the screen **after** the tap.
+4. Taps near the bottom and right edges land where the AI pointed. Does the iPhone give its screen size (no full capture after starting the agent)? Note the two numbers.
+5. Small text at each level, light against `--full-screenshots`: the owner decides whether the AI can read it.
+6. App minimized for 5 min, then a screenshot: light or full, and how long. On each system at hand; say which were not tried.
+7. App closed: today's capture, with no error.
+8. iPhone turned sideways; screen off; locked.
+9. Fleet for 3 min with nobody in Control: KB/s, and whether anything drops.
+10. A secret typed from the app during a screenshot: the picture does not show it.
+
 ## Log
 - 2026-12-25: plan written from the code. No iPhone touched, no code changed.
 - 2026-12-25: partial L1 (owner, hotspot, DERP mia, ping 150-990 ms, service port 0.6-3.2 s). Diagnosis at ~14:52, period 30 min, 27.7 MB, video paused and existing light mode on: latency 483 ms, 3 drops between 14:47 and 14:50, 3 of 4 screenshots failed, typical 1.9 s, **5.7 MB per screenshot**, 1 tap not sent. Also "Connected over USB" at 14:47 (cable or not: ask).
@@ -64,3 +82,4 @@ On the hotspot. Close the app's viewer first: the probe cuts it. Open a long lis
 - 2026-12-25: partial L2 (hotspot, direct path, 80 ms): captures of 6.2 MB in 24 s, none of 3 failed; drops recovered in 3-10 s; video 1.2 Mb/s at 19 fps lags while touches apply at once. The owner finds the still picture unusable.
 - 2026-12-25: scope changed by the owner: data saving out, video levels and automatic in. Plan rewritten from the code, tasks 10 to 15. No code changed, no iPhone touched.
 - 2026-12-25 (live, hotspot, direct): iOS knows only `png` and `jpeg` as capture formats and answers a 6.0 MB PNG to `jpeg`, with no error. Video: first key picture 54 KB in ~1 s (HEVC), 106 KB (H.264 at 150 kb/s). 15 s of video, screen not controlled: no ceiling 681 KB, 600 kb/s 210 KB, 150 kb/s 80 KB, so the ceiling is honored here. Light pictures = a key picture from the video; the agent needs an H.264 decoder for the MCP. Waiting for the owner.
+- 2026-12-25: tasks 16 to 18 (light captures, option A) planned from the code. The panel decodes, not the viewer's page. Reading the screen size from lockdown is an assumption to check in L5. No code changed, no iPhone touched.
