@@ -1,6 +1,6 @@
 // Pointer and physical keyboard, forwarded to the iPhone.
 import { send } from "./remote.js";
-import { $, toggleFullscreen } from "./ui.js";
+import { $, covered, toggleFullscreen } from "./ui.js";
 
 const canvas = $("#screen");
 
@@ -96,7 +96,7 @@ const USAGES = Object.fromEntries([
 const held = new Set();
 const sendKeys = () => send("key", { usages: [...held] });
 
-function releaseKeys() {
+export function releaseKeys() {
   if (!held.size) return;
   held.clear();
   sendKeys();
@@ -138,7 +138,7 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   const usage = USAGES[event.code];
-  if (!usage || ownsKey(event)) return;
+  if (!usage || ownsKey(event) || covered()) return;
   // Left to the browser so it fires "paste" with this computer's clipboard.
   if (event.code === "KeyV" && (event.ctrlKey || event.metaKey)) return;
   event.preventDefault();
@@ -169,7 +169,7 @@ for (const button of document.querySelectorAll("[data-button]")) {
 $("#help-open").addEventListener("click", openHelp);
 
 window.addEventListener("paste", (event) => {
-  if (event.target.closest?.("input, textarea") || $("#help").open) return;
+  if (event.target.closest?.("input, textarea") || $("#help").open || covered()) return;
   const text = event.clipboardData.getData("text/plain");
   if (!text) return;
   event.preventDefault();

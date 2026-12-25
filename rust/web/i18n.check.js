@@ -15,7 +15,7 @@ for (const file of readdirSync(here).filter((name) => /\.(html|js)$/.test(name))
   for (const [, key] of readFileSync(new URL(file, here), "utf8").matchAll(used))
     assert.ok(Object.hasOwn(TEXTS, key), `${file}: ${key}`);
 }
-for (const state of ["connecting", "live", "reconnecting", "unsupported", "expired"])
+for (const state of ["connecting", "live", "reconnecting", "unsupported", "expired", "paused"])
   assert.ok(TEXTS[`state_${state}`], state);
 
 assert.equal(detectLang("pt-BR"), "pt");

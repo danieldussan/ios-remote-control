@@ -59,6 +59,10 @@ body[data-state="live"] #status::before {
   background: var(--ok);
 }
 
+body:is([data-locked], [data-state="paused"]) #status::before {
+  background: var(--warn);
+}
+
 body:is([data-state="unsupported"], [data-state="expired"]) #status::before {
   background: var(--err);
 }
@@ -159,7 +163,7 @@ canvas {
   cursor: pointer;
 }
 
-/* Covers the picture; taps still reach the canvas, as they always did while reconnecting. */
+/* Covers the picture; while the picture is only lost, taps still reach the canvas. */
 #overlay {
   position: absolute;
   inset: 9px;
@@ -176,15 +180,27 @@ canvas {
   text-align: center;
   text-wrap: balance;
   pointer-events: none;
+  transition: opacity 180ms var(--out);
 }
 
-#reconnect {
+#overlay.blocks {
   pointer-events: auto;
 }
 
-body[data-state="live"] #overlay,
-body:not([data-state="expired"]) #reconnect {
-  display: none;
+@starting-style {
+  #overlay {
+    opacity: 0;
+  }
+}
+
+#overlay button {
+  pointer-events: auto;
+}
+
+/* The veil is dark in both themes. */
+#overlay button:not(.primary) {
+  border-color: #ffffff40;
+  background: #ffffff18;
 }
 
 .dock {
@@ -363,6 +379,39 @@ form,
 .device dd {
   font-weight: 600;
   text-align: right;
+}
+
+/* ---- battery and activity ---- */
+
+.low {
+  white-space: nowrap;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+#log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+#log:empty {
+  display: none;
+}
+
+#log li {
+  display: grid;
+  grid-template-columns: minmax(52px, max-content) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+#log time {
+  color: var(--fg-2);
+  font: 11px/1.8 var(--mono);
 }
 
 /* ---- on-screen keyboard ---- */

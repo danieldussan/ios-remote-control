@@ -1,8 +1,10 @@
 // Screenshot, clipboard, keyboard language and restart.
+import { setupActivity } from "./activity.js";
 import { lang, t } from "./i18n.js";
-import { switchKeyboard } from "./input.js";
-import { request, send } from "./remote.js";
-import { $, busy, done, failed, showAiBusy, showInfo, state } from "./ui.js";
+import { releaseKeys, switchKeyboard } from "./input.js";
+import { request, send, sleep } from "./remote.js";
+import { $, busy, done, failed, seeScreen, showAiBusy, showInfo, state } from "./ui.js";
+import { pause, resume } from "./video.js";
 
 // ---- screenshot ----
 
@@ -147,6 +149,26 @@ function setupAiNotice() {
   );
 }
 
+// ---- pause and lock ----
+
+function setupVeil() {
+  $("#pause").addEventListener("click", () => {
+    if (state() === "paused") return resume();
+    releaseKeys();
+    pause();
+  });
+  $("#resume").addEventListener("click", resume);
+  $("#see-screen").addEventListener("click", seeScreen);
+  // The panel calls the agent and shows the result: this page never handles a PIN.
+  const unlock = $("#unlock");
+  unlock.addEventListener("click", () =>
+    busy(unlock, () => {
+      window.parent.postMessage({ iosrc: "unlock" }, "*");
+      return sleep(3000);
+    }),
+  );
+}
+
 // ---- light mode ----
 
 const LIGHT = "iosrc-light";
@@ -170,6 +192,8 @@ function setupLight() {
 
 export function setupTools() {
   setupAiNotice();
+  setupVeil();
+  setupActivity(() => request("activity"));
   setupLight();
   screenshot("#shot-save", save, t("shot_failed"));
   screenshot("#shot", save, t("shot_failed"));

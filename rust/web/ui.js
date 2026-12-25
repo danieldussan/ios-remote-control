@@ -1,5 +1,6 @@
 // Status, messages and everything about how the page looks.
 import { t } from "./i18n.js";
+import { blocks, veil } from "./states.js";
 import { setupTabs } from "./tabs.js";
 
 export const $ = (selector) => document.querySelector(selector);
@@ -13,10 +14,45 @@ export function setState(next) {
   // Nothing brings an expired session back without reloading.
   if (state() === next || state() === "expired") return;
   document.body.dataset.state = next;
-  $("#status").textContent = t(`state_${next}`);
-  if (next !== "live") $("#overlay-text").textContent = t(`help_${next}`);
+  render();
   syncControls();
   document.dispatchEvent(new CustomEvent("viewerstate", { detail: next }));
+}
+
+// ---- what is known and what covers the picture ----
+
+let info = {};
+let seen = false;
+const inApp = window.parent !== window;
+
+/** Whether the picture is covered and takes neither taps nor keys. */
+export const covered = () => blocks(veil({ state: state(), info, seen }));
+
+function text(node, value) {
+  // Both are live regions: writing the same text again would announce it again.
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function render() {
+  const kind = veil({ state: state(), info, seen });
+  const locked = state() === "live" && info.locked === true;
+  text($("#status"), t(locked ? "locked_chip" : `state_${state()}`));
+  document.body.toggleAttribute("data-locked", locked);
+  if (state() !== "live") $("#fps").textContent = "";
+  $("#overlay").hidden = !kind;
+  $("#overlay").classList.toggle("blocks", blocks(kind));
+  if (kind) text($("#overlay-text"), t(`help_${kind}`));
+  $("#reconnect").hidden = kind !== "expired";
+  $("#resume").hidden = kind !== "paused";
+  $("#unlock").hidden = kind !== "locked" || !inApp;
+  $("#see-screen").hidden = kind !== "locked" && kind !== "unlock_failed";
+  $("#pause-label").textContent = t(state() === "paused" ? "resume" : "pause");
+}
+
+/** "See the screen": the veil stays away until the next lock. */
+export function seeScreen() {
+  seen = true;
+  render();
 }
 
 export function syncControls() {
@@ -24,6 +60,7 @@ export function syncControls() {
     control.disabled = OFFLINE.includes(state()) || control.getAttribute("aria-busy") === "true";
   }
   $("#restart").disabled = state() === "expired";
+  $("#pause").disabled = ["expired", "unsupported"].includes(state());
 }
 
 /** Disables `button` while `work` runs, so it cannot be fired twice. */
@@ -54,13 +91,30 @@ export const showAiBusy = (busy) => ($("#ai-card").hidden = !busy);
 
 const LINKS = ["usb", "network", "replay"];
 
-/** The header line and the "this iPhone" card. What the agent does not know is left out. */
-export function showInfo({ ios, link, battery, auto_unlock: auto }) {
+const LOW_BATTERY = 20;
+
+function charge({ battery, charging }) {
+  if (!Number.isFinite(battery)) return "";
+  const low = battery <= LOW_BATTERY;
+  const node = document.createElement("span");
+  // Said in words too, not by the color alone.
+  node.className = low ? "low" : "";
+  node.textContent = `${t(low ? "battery_low" : "battery")} ${battery} %`;
+  if (charging) node.textContent += `, ${t("charging")}`;
+  return node;
+}
+
+/** The header line, the "this iPhone" card and the lock. What is unknown is left out. */
+export function showInfo(next) {
+  info = next;
+  if (info.locked === false) seen = false;
+  const { ios, link, auto_unlock: auto } = info;
   const via = LINKS.includes(link) ? t(`link_${link}`) : "";
-  const charge = Number.isFinite(battery) ? `${t("battery")} ${battery} %` : "";
-  $("#meta").textContent = [ios && `iOS ${ios}`, via, charge].filter(Boolean).join(" · ");
+  const parts = [ios && `iOS ${ios}`, via, charge(info)].filter(Boolean);
+  $("#meta").replaceChildren(...parts.flatMap((part, i) => (i ? [" · ", part] : [part])));
   $("#connection").textContent = via || "—";
   $("#auto-unlock").textContent = typeof auto === "boolean" ? t(auto ? "on" : "off") : "—";
+  render();
 }
 
 export const showFps = (fps) => ($("#fps").textContent = state() === "live" ? `${fps} fps` : "");

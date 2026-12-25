@@ -9,7 +9,9 @@ function select(tabs, chosen) {
     const on = tab === chosen;
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
-    document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
+    const panel = document.getElementById(tab.getAttribute("aria-controls"));
+    panel.hidden = !on;
+    if (on) panel.dispatchEvent(new Event("shown"));
   }
 }
 
