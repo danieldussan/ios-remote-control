@@ -23,6 +23,9 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[path = "probe/levels.rs"]
+mod levels;
+
 const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   --usb      the iPhone of agent.json, by cable
   --network  the iPhone of agent.json, by its network settings
@@ -30,6 +33,8 @@ const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   tunnel                                   services and ms per step
   screenshot --out FILE [--repeat N]       PNG, ms and size
   stream --secs N --out FILE [--rctl alt]  CUTS THE APP VIEWER
+  levels --caps 0,600,300 --secs N [--swipe]
+                                           CUTS THE APP VIEWER; kb/s per ceiling, 0 is none
   tap --x N --y N --out FILE               CUTS THE APP VIEWER, sends a tap (0..65535)
   input-idle --x N --y N --out FILE        tap with no stream, then screenshot
   input-audio --x N --y N --out FILE       CUTS THE APP VIEWER, tap with only audio open
@@ -893,6 +898,7 @@ async fn main() -> anyhow::Result<()> {
         "tunnel",
         "screenshot",
         "stream",
+        "levels",
         "tap",
         "input-idle",
         "input-audio",
@@ -908,12 +914,14 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Validate every argument before touching the iPhone.
-    let out = if ["tunnel", "many", "on-demand", "vitals", "unlock"].contains(&command.as_str()) {
+    let out = if ["tunnel", "levels", "many", "on-demand", "vitals", "unlock"]
+        .contains(&command.as_str())
+    {
         String::new()
     } else {
         args.required::<String>("--out")?
     };
-    let secs = if ["stream", "many", "vitals", "captures"].contains(&command.as_str()) {
+    let secs = if ["stream", "levels", "many", "vitals", "captures"].contains(&command.as_str()) {
         args.required("--secs")?
     } else {
         0
@@ -923,6 +931,15 @@ async fn main() -> anyhow::Result<()> {
         (args.required("--x")?, args.required("--y")?)
     } else {
         (0, 0)
+    };
+    let caps = match command.as_str() {
+        "levels" => args
+            .required::<String>("--caps")?
+            .split(',')
+            .map(|cap| cap.trim().parse::<u64>())
+            .collect::<Result<Vec<_>, _>>()
+            .with_context(|| format!("--caps is a list of kb/s\n{USAGE}"))?,
+        _ => Vec::new(),
     };
     let mut targets = args.targets(&config()?)?;
 
@@ -993,6 +1010,7 @@ async fn main() -> anyhow::Result<()> {
             };
             stream(&mut device, secs, &out, rctl).await?;
         }
+        "levels" => levels::levels(&mut device, &caps, secs, args.has("--swipe")).await?,
         "tap" => tap(&mut device, x, y, &out).await?,
         "vitals" => vitals(&mut device, secs, number("--every", 1)?.max(1)).await?,
         "captures" => {
