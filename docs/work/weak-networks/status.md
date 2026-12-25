@@ -87,3 +87,4 @@ Hotspot, installed build, nothing private on screen.
   no ceiling 2668 / 1966 kb/s, round_trip typical 550 / 676 ms, worst 3.5 / 5.6 s; 600: 796 / 827 kb/s, 266 / 278 ms, worst 0.4 / 0.6 s;
   300: 812 / 843 kb/s; 150: 771 / 821 kb/s. **The ceiling has a floor near 800 kb/s while the screen moves: only two levels (no ceiling, 600).**
   round_trip rises with traffic, so lag is measurable and automatic can be built. More levels need another knob (frame pacing through the frame ack is untried).
+- 2026-12-25 spike, discarded: delaying the frame ack (100, 400 ms), sending 1 of 4 or none leaves the video at 700-955 kb/s and 41-50 fps. **Levels are Normal and Light (600 kb/s), plus Automatic**; tasks 13-15 are built with those two.
