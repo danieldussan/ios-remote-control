@@ -141,6 +141,32 @@ mod tests {
     use idevice::core_device::display_stream::negotiation::build_screen_media_blob;
 
     use super::*;
+    use crate::viewer::level::Level;
+
+    #[test]
+    fn each_level_is_lower_than_the_one_before_and_fits_the_offer() {
+        let ceilings = [Level::Light.ceiling().unwrap()];
+        assert_eq!(Level::Normal.ceiling(), None);
+        for (bitrate, hevc) in ceilings.iter().flat_map(|c| [(*c, true), (*c, false)]) {
+            let mut blob = build_screen_media_blob(1, 2);
+            if !hevc {
+                drop_hevc(&mut blob).unwrap();
+            }
+            let before = blob.len();
+            cap_blob(&mut blob, bitrate).unwrap();
+            assert_eq!(blob.len(), before);
+            for ceiling in CEILINGS {
+                let len = (64 - ceiling.leading_zeros() as usize).div_ceil(7);
+                let count = |value| {
+                    blob.windows(len)
+                        .filter(|w| *w == varint(value, len))
+                        .count()
+                };
+                assert_eq!(count(ceiling), 0, "{ceiling} left");
+                assert!(count(bitrate) >= 1);
+            }
+        }
+    }
 
     // Fails if an `idevice` upgrade changes the blob this patches.
     #[test]

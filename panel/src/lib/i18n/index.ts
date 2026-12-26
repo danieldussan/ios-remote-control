@@ -4,12 +4,13 @@ import { device } from './device';
 import { secrets } from './secrets';
 import { settings } from './settings';
 import { shell } from './shell';
+import { stats } from './stats';
 
 export type Lang = 'es' | 'en' | 'pt';
 
 /** One file per screen. */
-export const parts = [common, account, device, secrets, settings, shell];
-export const T = { ...common, ...account, ...device, ...secrets, ...settings, ...shell };
+export const parts = [common, account, device, secrets, settings, shell, stats];
+export const T = { ...common, ...account, ...device, ...secrets, ...settings, ...shell, ...stats };
 
 export type Key = keyof typeof T;
 

@@ -15,6 +15,7 @@ use idevice::{
     tcp::handle::{AdapterHandle, UdpSocketHandle},
 };
 use tokio::{
+    sync::mpsc,
     task::JoinHandle,
     time::{Instant, Interval, MissedTickBehavior, interval},
 };
@@ -34,6 +35,14 @@ const CNAME: &str = "ios-viewer";
 pub struct AccessUnit {
     pub key: bool,
     pub annexb: Vec<u8>,
+}
+
+/// What comes out of an open stream.
+pub enum Next {
+    Picture(AccessUnit),
+    /// An answer handed to [`Stream::next_or`]: whatever the iPhone sent before it has
+    /// already come out.
+    Answer(bool),
 }
 
 /// Which RCTL receiver report layout to send.
@@ -194,7 +203,8 @@ async fn drain_audio(socket: UdpSocketHandle, peer: Peer) {
 
 pub struct Stream {
     pub rctl: Rctl,
-    client: DisplayServiceClient<Box<dyn ReadWrite>>,
+    /// `None` only in tests, where nothing was started on an iPhone.
+    client: Option<DisplayServiceClient<Box<dyn ReadWrite>>>,
     video: UdpSocketHandle,
     audio: JoinHandle<()>,
     peer: Peer,
@@ -204,6 +214,10 @@ pub struct Stream {
     started: Instant,
     last_pli: Option<Instant>,
     want_keyframe: bool,
+    /// A picture not yet handed out: the caller may drop `next` while it is acknowledged.
+    unread: Option<AccessUnit>,
+    /// An answer waiting for the pictures ahead of it.
+    answer: Option<bool>,
     first_seq: Option<u32>,
     highest_seq: Option<u32>,
     received: u32,
@@ -294,13 +308,23 @@ impl Stream {
             }
         };
 
+        let audio = tokio::spawn(drain_audio(audio, audio_peer));
+        Ok(Stream::over(Some(client), video, audio, peer))
+    }
+
+    fn over(
+        client: Option<DisplayServiceClient<Box<dyn ReadWrite>>>,
+        video: UdpSocketHandle,
+        audio: JoinHandle<()>,
+        peer: Peer,
+    ) -> Stream {
         let mut feedback = interval(Duration::from_millis(50));
         feedback.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        Ok(Stream {
+        Stream {
             rctl: Rctl::default(),
             client,
             video,
-            audio: tokio::spawn(drain_audio(audio, audio_peer)),
+            audio,
             peer,
             pictures: Pictures::default(),
             liveness: interval(Duration::from_secs(1)),
@@ -308,6 +332,8 @@ impl Stream {
             started: Instant::now(),
             last_pli: None,
             want_keyframe: false,
+            unread: None,
+            answer: None,
             first_seq: None,
             highest_seq: None,
             received: 0,
@@ -315,27 +341,67 @@ impl Stream {
             packets_in_frame: 0,
             last_frame_packets: 0,
             last_frame_ts: 0,
-        })
+        }
+    }
+
+    /// A stream read from `video`, for tests over a fake tunnel.
+    #[cfg(test)]
+    pub(crate) fn fake(video: UdpSocketHandle) -> Stream {
+        let peer = Peer {
+            rtcp_port: 50001,
+            our_ssrc: 1,
+            device_ssrc: 2,
+        };
+        Stream::over(None, video, tokio::spawn(async {}), peer)
     }
 
     /// Next picture. RTCP feedback is only sent while this is being polled, so
     /// keep calling it for as long as the stream is open.
     pub async fn next(&mut self) -> anyhow::Result<AccessUnit> {
+        // Nothing can answer, so only pictures come out.
+        let (_, mut none) = mpsc::unbounded_channel();
         loop {
+            if let Next::Picture(unit) = self.next_or(&mut none).await? {
+                return Ok(unit);
+            }
+        }
+    }
+
+    /// [`Stream::next`], or an answer that reached this side over the tunnel. Only here are
+    /// the two in order: the tunnel queues the video that preceded an answer before it
+    /// hands the answer over, so it is given once that queue is empty and no picture is
+    /// half read.
+    pub async fn next_or(
+        &mut self,
+        answers: &mut mpsc::UnboundedReceiver<bool>,
+    ) -> anyhow::Result<Next> {
+        loop {
+            if let Some(unit) = self.unread.take() {
+                return Ok(Next::Picture(unit));
+            }
             tokio::select! {
-                datagram = self.video.recv() => {
-                    let datagram = datagram.context("video socket")?;
-                    if let Some(unit) = self.receive(&datagram.data) {
-                        let ack = build_frame_ack(self.peer.our_ssrc, self.last_frame_ts);
-                        self.send(ack).await?;
-                        return Ok(unit);
-                    }
-                }
+                // The video is looked at before the answer, every time round.
+                biased;
                 _ = self.liveness.tick() => {
                     let report = self.peer.report(self.highest_seq.unwrap_or(0));
                     self.send(report).await?;
                 }
                 _ = self.feedback.tick() => self.send_feedback().await?,
+                datagram = self.video.recv() => {
+                    let datagram = datagram.context("video socket")?;
+                    if let Some(unit) = self.receive(&datagram.data) {
+                        self.unread = Some(unit);
+                        let ack = build_frame_ack(self.peer.our_ssrc, self.last_frame_ts);
+                        self.send(ack).await?;
+                    }
+                }
+                Some(answer) = answers.recv(), if self.answer.is_none() => {
+                    self.answer = Some(answer);
+                }
+                () = std::future::ready(()), if self.answer.is_some() && self.packets_in_frame == 0 => {
+                    let answer = self.answer.take().context("no answer")?;
+                    return Ok(Next::Answer(answer));
+                }
             }
         }
     }
@@ -346,8 +412,10 @@ impl Stream {
 
     pub async fn stop(mut self) {
         self.audio.abort();
-        // Bounded: a dead link must not hang the exit.
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.client.stop_media_stream()).await;
+        if let Some(client) = &mut self.client {
+            // Bounded: a dead link must not hang the exit.
+            let _ = tokio::time::timeout(Duration::from_secs(5), client.stop_media_stream()).await;
+        }
     }
 
     fn receive(&mut self, data: &[u8]) -> Option<AccessUnit> {

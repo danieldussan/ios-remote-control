@@ -16,6 +16,8 @@ use super::{
 };
 use crate::{
     activity::{Actor, Kind},
+    device::arrival::QUEUED_WITHIN,
+    stats::Reason,
     viewer::{
         session::{Command, Request},
         side::Ask,
@@ -32,7 +34,7 @@ fn not_connected() -> Response {
 }
 
 /// The session of a registered iPhone; `None` while it has none.
-fn find(api: &Api, id: &str) -> Result<Option<Arc<DeviceState>>, Box<Response>> {
+pub(super) fn find(api: &Api, id: &str) -> Result<Option<Arc<DeviceState>>, Box<Response>> {
     if !api.registry.list().iter().any(|entry| entry.id == id) {
         let detail = "iPhone desconocido";
         let unknown = refused(StatusCode::NOT_FOUND, "unknown_device", detail);
@@ -72,13 +74,17 @@ pub async fn screenshot(State(api): Ctx, Path(id): Path<String>) -> Response {
     if asker.try_send(Ask::Screenshot(reply)).is_err() {
         return not_connected();
     }
-    match timeout(ANSWER_WITHIN, answer).await {
-        Ok(Ok(png)) => {
+    match timeout(QUEUED_WITHIN, answer).await {
+        Ok(Ok(Ok(png))) => {
             let headers = [
                 (header::CONTENT_TYPE, "image/png"),
                 (header::CACHE_CONTROL, "no-store"),
             ];
             (headers, png).into_response()
+        }
+        Ok(Ok(Err(Reason::Stalled))) | Err(_) => {
+            let detail = "el iPhone dejó de enviar la captura";
+            refused(StatusCode::GATEWAY_TIMEOUT, "capture_stalled", detail)
         }
         _ => not_connected(),
     }

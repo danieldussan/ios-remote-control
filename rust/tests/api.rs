@@ -13,6 +13,7 @@ use std::{
 
 use ios_viewer::{
     account::{Account, Settings, State, Status},
+    activity::Link,
     agent::{
         self,
         api::{self, Api},
@@ -27,13 +28,14 @@ use ios_viewer::{
     vault::{KeyStore, Unusable, Vault},
     viewer::{
         Front,
+        key_picture::KeyPicture,
         session::{Command, Request},
         side::Ask,
     },
 };
 use serde_json::{Value, json};
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     sync::mpsc,
     task::JoinHandle,
     time::{sleep, timeout},
@@ -101,7 +103,7 @@ async fn owned_app(owner: bool) -> App {
     std::fs::create_dir_all(&dir).unwrap();
     // Ports nothing else uses, so that `remote/disable` finds nothing of ours.
     let config_path = dir.join("agent.json");
-    let config = r#"{"viewer_port":1,"devices":[{"id":"a1b2c3d4","udid":"0000-A"}]}"#;
+    let config = r#"{"viewer_port":1,"devices":[{"id":"a1b2c3d4","udid":"0000-A","host":"private-host.invalid"}]}"#;
     std::fs::write(&config_path, config).unwrap();
     let account = Account::new(Settings {
         issuer: "http://127.0.0.1:9".into(),
@@ -209,7 +211,7 @@ impl App {
     }
 }
 
-const GATED: [(&str, &str); 16] = [
+const GATED: [(&str, &str); 17] = [
     ("POST", "/api/secret/type"),
     ("POST", "/api/devices/a1b2c3d4/activate"),
     ("POST", "/api/devices/a1b2c3d4/restart"),
@@ -226,6 +228,7 @@ const GATED: [(&str, &str); 16] = [
     ("POST", "/api/devices/a1b2c3d4/activity"),
     ("POST", "/api/devices/a1b2c3d4/unlock"),
     ("PUT", "/api/devices/a1b2c3d4/unlock"),
+    ("GET", "/api/devices/a1b2c3d4/stats?minutes=5"),
 ];
 
 #[tokio::test]
@@ -248,6 +251,7 @@ async fn control_routes_are_closed_without_an_active_account() {
     }
     // Without the access key the answer is about the key.
     assert_eq!(app.call(GATED[1].0, GATED[1].1, &[], false).await.0, 401);
+    assert_eq!(app.call(GATED[16].0, GATED[16].1, &[], false).await.0, 401);
 
     app.set(State::Active { grace_until: None });
     for (method, path) in [GATED[1], GATED[2], GATED[5], GATED[6]] {
@@ -960,7 +964,8 @@ async fn tiles_give_a_picture_and_lock_from_this_computer_or_remote_access() {
                 .write_to(&mut png, image::ImageFormat::Png)
                 .unwrap();
             match ask {
-                Ask::Thumb(reply) | Ask::Screenshot(reply) => drop(reply.send(png.into_inner())),
+                Ask::Thumb(reply) => drop(reply.send(png.into_inner())),
+                Ask::Screenshot(reply) => drop(reply.send(Ok(png.into_inner()))),
                 _ => {}
             }
         }
@@ -1620,4 +1625,253 @@ async fn an_iphone_of_unknown_model_is_not_connected_rather_than_unsupported() {
     let on = json!({"enabled": true}).to_string();
     let (status, text) = app.send("PUT", PROMPTS, &[], true, on).await;
     assert!(status == 503 && text.contains("not_connected"), "{text}");
+}
+
+#[tokio::test]
+async fn the_statistics_have_sixty_points_for_each_period() {
+    let app = app().await;
+    active(&app);
+    for (path, step) in [
+        ("/api/devices/a1b2c3d4/stats?minutes=5", 5),
+        ("/api/devices/a1b2c3d4/stats?minutes=30", 30),
+        ("/api/devices/a1b2c3d4/stats?minutes=60", 60),
+    ] {
+        let (status, body) = app.call("GET", path, &[], true).await;
+        assert_eq!((status, &body["step"]), (200, &json!(step)), "{path}");
+        assert_eq!(body["points"].as_array().unwrap().len(), 60);
+        assert_eq!(body["video"]["state"], "off");
+    }
+    for path in [
+        "/api/devices/a1b2c3d4/stats",
+        "/api/devices/a1b2c3d4/stats?minutes=6",
+        "/api/devices/a1b2c3d4/stats?minutes=abc",
+    ] {
+        let (status, body) = app.call("GET", path, &[], true).await;
+        assert_eq!((status, &body["code"]), (400, &json!("bad_minutes")));
+    }
+    let other = "/api/devices/00000000/stats?minutes=5";
+    let (status, body) = app.call("GET", other, &[], true).await;
+    assert_eq!((status, &body["code"]), (404, &json!("unknown_device")));
+}
+
+#[tokio::test]
+async fn the_statistics_carry_no_name_address_or_secret() {
+    let app = app().await;
+    active(&app);
+    assert_eq!(save(&app, "PIN", "739182").await.0, 200);
+    app.device.set_name(Some("Private Name".into()));
+    app.device.publish(Snapshot {
+        viewer_token: Some("private-token".into()),
+        detail: Some("private-host.invalid:49152 no responde".into()),
+        ..Snapshot::stage("streaming")
+    });
+    // Over the network, so the Tailscale path of the host is looked up too.
+    app.device.kept.stats().connected(Link::Network, 1);
+    let path = "/api/devices/a1b2c3d4/stats?minutes=5";
+    let (status, text) = app.send("GET", path, &[], true, String::new()).await;
+    assert_eq!(status, 200);
+    assert!(text.contains(r#""route":"network""#), "{text}");
+    for private in ["private", "Private", "0000-A", "739182"] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+}
+
+/// The open app on `/ws/decoder`, frame by frame: what a browser sends is masked,
+/// here with zeros, which leaves it as it is.
+struct Panel(tokio::net::TcpStream);
+
+impl Panel {
+    async fn open(app: &App, headers: &str) -> (u16, Panel) {
+        let url = app.base.strip_prefix("http://").unwrap();
+        let mut socket = tokio::net::TcpStream::connect(url).await.unwrap();
+        let host = match headers.contains("Host: ") {
+            true => String::new(),
+            false => format!("Host: {url}\r\n"),
+        };
+        let upgrade = format!(
+            "GET /ws/decoder HTTP/1.1\r\n{host}{headers}Connection: upgrade\r\n\
+             Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        );
+        socket.write_all(upgrade.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(socket.read_u8().await.unwrap());
+        }
+        let status = std::str::from_utf8(&head[9..12]).unwrap().parse().unwrap();
+        (status, Panel(socket))
+    }
+
+    /// Signed in and saying what it can decode.
+    async fn connect(app: &App, hevc: bool) -> Panel {
+        let (status, mut panel) = Panel::open(app, &format!("Cookie: iosrc_auth={KEY}\r\n")).await;
+        assert_eq!(status, 101);
+        let before = app.shared.decoders.count();
+        panel
+            .send(1, format!(r#"{{"hevc":{hevc}}}"#).as_bytes())
+            .await;
+        while app.shared.decoders.count() == before {
+            sleep(Duration::from_millis(5)).await;
+        }
+        panel
+    }
+
+    /// The head of a frame that says it is `length` long.
+    async fn head(&mut self, opcode: u8, length: usize) {
+        let mut head = vec![0x80 | opcode, 0x80 | 127];
+        head.extend((length as u64).to_be_bytes());
+        head.extend([0; 4]);
+        self.0.write_all(&head).await.unwrap();
+    }
+
+    async fn send(&mut self, opcode: u8, data: &[u8]) {
+        self.head(opcode, data.len()).await;
+        self.0.write_all(data).await.unwrap();
+    }
+
+    async fn answer(&mut self, id: u32, jpeg: &[u8]) {
+        self.send(2, &[&id.to_be_bytes()[..], jpeg].concat()).await;
+    }
+
+    /// `None` once the agent closed it.
+    async fn recv(&mut self) -> Option<(u8, Vec<u8>)> {
+        let mut head = [0; 2];
+        self.0.read_exact(&mut head).await.ok()?;
+        let length = match head[1] {
+            126 => self.0.read_u16().await.ok()?.into(),
+            127 => self.0.read_u64().await.ok()?,
+            short => short.into(),
+        };
+        let mut data = vec![0; usize::try_from(length).unwrap()];
+        self.0.read_exact(&mut data).await.ok()?;
+        Some((head[0] & 0x0f, data))
+    }
+
+    /// The id of the next picture to decode.
+    async fn asked(&mut self) -> u32 {
+        let (opcode, data) = self.recv().await.unwrap();
+        assert_eq!(opcode, 2);
+        u32::from_be_bytes(data[..4].try_into().unwrap())
+    }
+}
+
+fn jpeg(width: u32, height: u32) -> Vec<u8> {
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, height)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    jpeg.into_inner()
+}
+
+fn decode(app: &App) -> JoinHandle<anyhow::Result<Vec<u8>>> {
+    let decoders = app.shared.decoders.clone();
+    let picture = KeyPicture {
+        codec: "hev1.1.6.L150.90".into(),
+        annexb: vec![0, 0, 0, 1, 9].into(),
+    };
+    tokio::spawn(async move { decoders.jpeg(picture, Some((1170, 2532))).await })
+}
+
+#[tokio::test]
+async fn only_the_panel_of_this_computer_opens_the_decoder_socket() {
+    let app = app().await;
+    let key = format!("Cookie: iosrc_auth={KEY}\r\n");
+    // Without the key: closed with the code the panel knows.
+    let (_, mut panel) = Panel::open(&app, "").await;
+    assert_eq!(
+        panel.recv().await.unwrap().1[..2],
+        4401u16.to_be_bytes()[..]
+    );
+    for headers in [
+        "Origin: http://127.0.0.1:3000\r\n",
+        "X-Forwarded-For: 100.64.0.1\r\n",
+        "Host: pc.tail.ts.net:8444\r\n",
+    ] {
+        let (status, _) = Panel::open(&app, &format!("{key}{headers}")).await;
+        assert_eq!(status, 403, "{headers}");
+    }
+    assert_eq!(app.shared.decoders.any(), None);
+    let _panel = Panel::connect(&app, false).await;
+    assert_eq!(app.shared.decoders.any(), Some(false));
+}
+
+#[tokio::test]
+async fn a_picture_goes_to_the_panel_and_comes_back_as_a_jpeg() {
+    let app = app().await;
+    assert!(decode(&app).await.unwrap().is_err(), "no decoder yet");
+    let mut panel = Panel::connect(&app, true).await;
+    let asked = decode(&app);
+    let (opcode, data) = panel.recv().await.unwrap();
+    let id = u32::from_be_bytes(data[..4].try_into().unwrap());
+    assert_eq!(opcode, 2);
+    let expected = [
+        &1170u16.to_be_bytes()[..],
+        &2532u16.to_be_bytes(),
+        &[16],
+        b"hev1.1.6.L150.90",
+        &[0, 0, 0, 1, 9],
+    ]
+    .concat();
+    assert_eq!(data[4..], expected);
+    // Another id is ignored.
+    panel.answer(id.wrapping_add(1), &jpeg(1, 1)).await;
+    let picture = jpeg(1170, 2532);
+    panel.answer(id, &picture).await;
+    assert_eq!(asked.await.unwrap().unwrap(), picture);
+    // And the socket goes on.
+    let asked = decode(&app);
+    let id = panel.asked().await;
+    panel.answer(id, &picture).await;
+    assert!(asked.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn a_decoder_that_fails_is_closed() {
+    let app = app().await;
+    let answers: [Option<Vec<u8>>; 4] = [
+        // It cannot.
+        Some(Vec::new()),
+        Some(b"\x89PNG\r\n\x1a\n".to_vec()),
+        // Wider than any screen.
+        Some(jpeg(8193, 1)),
+        // Silence.
+        None,
+    ];
+    for answer in answers {
+        let mut panel = Panel::connect(&app, true).await;
+        let asked = decode(&app);
+        let id = panel.asked().await;
+        if let Some(answer) = &answer {
+            panel.answer(id, answer).await;
+        }
+        assert!(asked.await.unwrap().is_err(), "{answer:?}");
+        assert_eq!(panel.recv().await, None);
+        assert_eq!(app.shared.decoders.any(), None);
+    }
+    let mut panel = Panel::connect(&app, true).await;
+    let asked = decode(&app);
+    panel.asked().await;
+    panel.head(2, 16 * 1024 * 1024 + 1).await;
+    assert!(asked.await.unwrap().is_err(), "too large");
+}
+
+#[tokio::test]
+async fn the_newest_decoder_is_used_and_the_other_once_it_goes() {
+    let app = app().await;
+    let mut old = Panel::connect(&app, false).await;
+    let new = Panel::connect(&app, true).await;
+    assert_eq!(app.shared.decoders.any(), Some(true));
+    drop(new);
+    while app.shared.decoders.any() != Some(false) {
+        sleep(Duration::from_millis(5)).await;
+    }
+    let decoders = app.shared.decoders.clone();
+    let picture = KeyPicture {
+        codec: "avc1.640033".into(),
+        annexb: vec![0].into(),
+    };
+    let asked = tokio::spawn(async move { decoders.jpeg(picture, None).await });
+    let id = old.asked().await;
+    old.answer(id, &jpeg(2, 2)).await;
+    assert!(asked.await.unwrap().is_ok());
 }

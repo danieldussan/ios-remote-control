@@ -9,7 +9,11 @@ use anyhow::{Context, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::{device::arrival::QUEUED_WITHIN, stats::Reason};
+
 const STATUS_WITHIN: Duration = Duration::from_secs(5);
+/// Above any picture of a screen.
+const PICTURE_LIMIT: u64 = 64 << 20;
 /// The app may have to open the video stream before it can send the input.
 const INPUT_WITHIN: Duration = Duration::from_secs(25);
 
@@ -19,11 +23,19 @@ pub(crate) struct Seen {
     #[serde(default)]
     id: String,
     pub(crate) stage: String,
+    #[serde(default)]
+    link_down: bool,
     pub(crate) busy: Option<String>,
     pub(crate) locked: Option<bool>,
     pub(crate) model: Option<String>,
     viewer_port: Option<u16>,
     viewer_token: Option<String>,
+}
+
+impl Seen {
+    pub(crate) fn connected(&self) -> bool {
+        self.stage == "streaming" && !self.link_down
+    }
 }
 
 #[derive(Deserialize)]
@@ -106,6 +118,33 @@ impl Viewer {
         })
     }
 
+    /// The screen as the app takes it. `None` when this app cannot give it, an error
+    /// when the iPhone stopped sending: that one must not be tried again.
+    /// `full`: as the iPhone encodes it, never from its video.
+    pub async fn still(&self, full: bool) -> anyhow::Result<Option<Vec<u8>>> {
+        let viewer = self.clone();
+        let query = if full { "?full=1" } else { "" };
+        let answer = tokio::task::spawn_blocking(move || {
+            http(QUEUED_WITHIN)
+                .get(format!("{}/still{query}", viewer.base))
+                .header("Cookie", &viewer.cookie)
+                .call()?
+                .body_mut()
+                .with_config()
+                .limit(PICTURE_LIMIT)
+                .read_to_vec()
+        })
+        .await
+        .context("viewer request")?;
+        match answer {
+            Ok(image) => Ok(Some(image)),
+            Err(ureq::Error::StatusCode(504) | ureq::Error::Timeout(_)) => {
+                Err(Reason::Stalled.into())
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
     async fn post(&self, route: &'static str, body: Value) -> anyhow::Result<()> {
         let viewer = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -140,5 +179,20 @@ impl Viewer {
 
     pub async fn clipboard(&self, text: &str) -> anyhow::Result<()> {
         self.post("/clipboard", json!({ "text": text })).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_whose_link_dropped_is_not_connected() {
+        let seen = |link_down: &str| {
+            let text = format!(r#"{{"stage":"streaming"{link_down}}}"#);
+            serde_json::from_str::<Seen>(&text).unwrap().connected()
+        };
+        assert!(seen(""));
+        assert!(!seen(r#","link_down":true"#));
     }
 }

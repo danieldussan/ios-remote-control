@@ -150,12 +150,12 @@ async fn a_person_is_refused_while_an_ai_holds_the_iphone_but_can_always_release
     assert_eq!(page.send("POST", "/touch", TAP, true).await.0, 204);
     assert_eq!(
         page.info().await,
-        r#"{"auto_unlock":false,"busy":"ai","link":"usb","unlock_failed":false}"#
+        r#"{"auto":true,"auto_unlock":false,"busy":"ai","level":"normal","link":"usb","unlock_failed":false}"#
     );
     let_go(ai);
     assert_eq!(
         page.info().await,
-        r#"{"auto_unlock":false,"busy":null,"link":"usb","unlock_failed":false}"#
+        r#"{"auto":true,"auto_unlock":false,"busy":null,"level":"normal","link":"usb","unlock_failed":false}"#
     );
 }
 
@@ -166,7 +166,7 @@ async fn input_takes_the_iphone_until_5_seconds_after_the_last_one() {
     assert!(Turn::try_take(&page.dir, ID).unwrap().is_none());
     assert_eq!(
         page.info().await,
-        r#"{"auto_unlock":false,"busy":"person","link":"usb","unlock_failed":false}"#
+        r#"{"auto":true,"auto_unlock":false,"busy":"person","level":"normal","link":"usb","unlock_failed":false}"#
     );
     assert!(
         !turn::person_in_control(&page.dir, ID),

@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "ares-connect-agent"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",

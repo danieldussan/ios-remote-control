@@ -98,7 +98,8 @@ pub async fn guard(State(api): State<Arc<Api>>, request: Request, next: Next) ->
         )
             .into_response();
     }
-    let acts = !matches!(*request.method(), Method::GET | Method::HEAD) || path == "/ws";
+    let socket = matches!(path.as_str(), "/ws" | "/ws/decoder");
+    let acts = !matches!(*request.method(), Method::GET | Method::HEAD) || socket;
     if control && acts && foreign(request.headers()) {
         return error(StatusCode::FORBIDDEN, "origin");
     }
@@ -107,7 +108,7 @@ pub async fn guard(State(api): State<Arc<Api>>, request: Request, next: Next) ->
         && path != "/api/version"
         && !cookie(request.headers()).is_some_and(|value| same(value, &api.key))
     {
-        if path == "/ws" {
+        if socket {
             return refuse_socket(request).await;
         }
         return error(StatusCode::UNAUTHORIZED, "unauthorized");

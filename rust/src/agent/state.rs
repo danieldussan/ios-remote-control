@@ -14,11 +14,14 @@ use tokio::{
     time::{Duration, Instant, sleep, timeout},
 };
 
-use super::{gate, history};
+use super::{gate, history, remote};
 use crate::{
     account::{self, Status},
     device::{lockdown::DeviceInfo, model},
+    stats::{SAMPLE_SECS, report::Path},
+    turn::now_ms,
     viewer::{
+        decoder::Decoders,
         session::{self, Hub},
         side::Ask,
     },
@@ -27,6 +30,8 @@ use crate::{
 const LOG_LINES: usize = 200;
 const READ_WITHIN: Duration = Duration::from_secs(10);
 const BUSY_EVERY: Duration = Duration::from_secs(2);
+/// How long the Tailscale path of an iPhone is believed.
+const PATH_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Device {
@@ -131,6 +136,9 @@ pub struct Card {
     pub snapshot: Snapshot,
     /// Pictures are flowing.
     pub video: bool,
+    /// Streaming, but the link dropped and is being opened again under the same viewer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub link_down: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub busy: Option<&'static str>,
     #[serde(flatten)]
@@ -177,6 +185,8 @@ pub struct DeviceState {
     asker: Mutex<Option<mpsc::Sender<Ask>>>,
     /// The video of the viewer that is up.
     screen: Mutex<Option<Hub>>,
+    /// The last answer of Tailscale, and when.
+    path: Mutex<Option<(Instant, Option<Path>)>>,
     /// One unlock at a time.
     pub unlocking: tokio::sync::Mutex<()>,
     /// When `last_activity` last changed in the status.
@@ -214,6 +224,7 @@ impl DeviceState {
     pub fn publish(&self, snapshot: Snapshot) {
         self.change(|card| {
             card.snapshot = snapshot;
+            card.link_down = false;
             true
         });
     }
@@ -224,6 +235,10 @@ impl DeviceState {
 
     pub fn set_video(&self, video: bool) {
         self.change(|card| std::mem::replace(&mut card.video, video) != video);
+    }
+
+    pub fn set_link_down(&self, down: bool) {
+        self.change(|card| std::mem::replace(&mut card.link_down, down) != down);
     }
 
     pub fn set_busy(&self, busy: Option<&'static str>) {
@@ -267,6 +282,28 @@ impl DeviceState {
         locked(&self.screen)
             .as_ref()
             .map(|hub| hub.subscribe(false))
+    }
+
+    /// Pictures are flowing.
+    pub fn video(&self) -> bool {
+        locked(&self.card).video
+    }
+
+    /// Codec string of the open video.
+    pub fn codec(&self) -> Option<String> {
+        locked(&self.screen).as_ref()?.codec()
+    }
+
+    /// How the tailnet reaches `host`.
+    pub async fn path(&self, host: &str) -> Option<Path> {
+        if let Some((at, path)) = locked(&self.path).clone()
+            && at.elapsed() < PATH_FOR
+        {
+            return path;
+        }
+        let path = remote::path_to(host).await;
+        *locked(&self.path) = Some((Instant::now(), path.clone()));
+        path
     }
 
     pub fn model(&self) -> Option<String> {
@@ -365,6 +402,8 @@ pub struct Shared {
     /// Where the lock files are; `None`: nothing is locked.
     locks: Option<PathBuf>,
     logs: Mutex<VecDeque<String>>,
+    /// The open apps that can decode a picture.
+    pub decoders: Decoders,
     /// Where the activity files are; `None`: never written.
     pub(super) history: Option<PathBuf>,
     pub(super) keep: AtomicBool,
@@ -397,6 +436,7 @@ impl Shared {
             devices: Mutex::default(),
             locks: None,
             logs: Mutex::default(),
+            decoders: Decoders::default(),
             history: None,
             keep: AtomicBool::new(false),
             saved: Mutex::default(),
@@ -427,6 +467,17 @@ impl Shared {
         }
     }
 
+    /// Takes a sample of every iPhone's traffic. Never returns.
+    pub async fn watch_stats(&self) {
+        loop {
+            sleep(Duration::from_secs(SAMPLE_SECS)).await;
+            let now = now_ms();
+            for device in self.each() {
+                device.kept.stats().sample(now);
+            }
+        }
+    }
+
     pub(super) fn each(&self) -> Vec<Arc<DeviceState>> {
         locked(&self.devices).clone()
     }
@@ -444,6 +495,7 @@ impl Shared {
                 name,
                 snapshot: Snapshot::stage("starting"),
                 video: false,
+                link_down: false,
                 busy: None,
                 vitals: Vitals::default(),
                 auto_unlock: false,
@@ -454,6 +506,7 @@ impl Shared {
             typist: Mutex::default(),
             asker: Mutex::default(),
             screen: Mutex::default(),
+            path: Mutex::default(),
             unlocking: tokio::sync::Mutex::default(),
             published: Mutex::default(),
             activate: Notify::new(),
@@ -462,7 +515,8 @@ impl Shared {
             kept: match &self.locks {
                 Some(dir) => session::Kept::locked(dir.clone(), id),
                 None => session::Kept::default(),
-            },
+            }
+            .decoding(self.decoders.clone()),
         });
         // Nothing is recorded while the account is closed: it was just erased.
         let account = self.watch_account();
@@ -613,6 +667,31 @@ mod tests {
         snapshots.borrow_and_update();
         shared.set_account(inactive("https://example.test"));
         assert!(!snapshots.has_changed().unwrap(), "same status, no message");
+    }
+}
+
+#[cfg(test)]
+mod link {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn a_dropped_link_shows_until_it_is_back_or_the_stage_changes() {
+        let shared = Arc::new(Shared::new());
+        let device = shared.add("a1b2c3d4", None);
+        let down =
+            || serde_json::to_value(shared.snapshot()).unwrap()["devices"][0]["link_down"].clone();
+        device.publish(Snapshot::stage("streaming"));
+        assert!(down().is_null());
+        device.set_link_down(true);
+        assert_eq!(down(), true);
+        assert_eq!(shared.snapshot().devices[0].snapshot.stage, "streaming");
+        device.set_link_down(false);
+        assert!(down().is_null());
+        device.set_link_down(true);
+        device.publish(Snapshot::stage("reconnecting"));
+        assert!(down().is_null());
     }
 }
 

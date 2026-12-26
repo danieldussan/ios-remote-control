@@ -1,16 +1,25 @@
 //! The same flow with a recording in place of the iPhone.
 
-use std::{cell::Cell, io::Cursor};
+use std::{cell::Cell, io::Cursor, time::Duration};
 
 use image::{ImageFormat, Rgb, RgbImage};
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, watch},
+    time::sleep,
+};
 
 use super::{Supervisor, follow_video, streaming, until};
 use crate::{
     activity::{Actor, Kind, Link},
     agent::{devmode::Backend, state::Vitals},
     device::{AccessUnit, lockdown::DeviceInfo},
-    viewer::{session, side::Ask},
+    stats::Stats,
+    turn::now_ms,
+    viewer::{
+        light,
+        session::{self, Hub},
+        side::{self, Ask},
+    },
 };
 
 /// By position, so that several fake iPhones look apart.
@@ -29,17 +38,42 @@ fn picture(position: usize) -> Vec<u8> {
     png.into_inner()
 }
 
-/// What an iPhone would answer. Never returns while the viewer is up.
-async fn answer(asks: &mut mpsc::Receiver<Ask>, position: usize, vitals: impl Fn() -> Vitals) {
-    while let Some(ask) = asks.recv().await {
-        match ask {
-            Ask::Screenshot(reply) | Ask::Thumb(reply) => drop(reply.send(picture(position))),
-            Ask::Vitals(reply) => drop(reply.send(vitals())),
-            Ask::Locked(reply) => drop(reply.send(vitals().locked == Some(true))),
-            // Dropped: there is no iPhone to ask.
-            Ask::Copied(_) | Ask::Language(_) => {}
-        }
+/// What the fake link takes to answer.
+const LATENCY: Duration = Duration::from_millis(18);
+
+/// As often as the vitals of an iPhone are read. Never returns.
+async fn pings(stats: &Stats) {
+    loop {
+        stats.latency(LATENCY, now_ms());
+        sleep(Duration::from_secs(15)).await;
     }
+}
+
+/// What an iPhone would answer. Never returns while the viewer is up.
+async fn answer(
+    asks: &mut mpsc::Receiver<Ask>,
+    position: usize,
+    hub: &Hub,
+    vitals: impl Fn() -> Vitals,
+) {
+    let mut paused = None;
+    let pictures = async |ask| {
+        let fake = async |_png| Ok(picture(position));
+        if let Err(error) = light::answer(hub, ask, &mut paused, fake).await {
+            eprintln!("request failed: {error:#}");
+        }
+    };
+    let others = async |mut asks: mpsc::Receiver<Ask>| {
+        while let Some(ask) = asks.recv().await {
+            match ask {
+                Ask::Vitals(reply) => drop(reply.send(vitals())),
+                Ask::Locked(reply) => drop(reply.send(vitals().locked == Some(true))),
+                // Dropped: there is no iPhone to ask.
+                _ => {}
+            }
+        }
+    };
+    side::lanes(asks, pictures, others).await;
     std::future::pending().await
 }
 
@@ -78,6 +112,8 @@ impl<B: Backend> Supervisor<B> {
             self.state.set_asker(Some(viewer.asker.clone()));
             self.state.set_screen(Some(viewer.hub.clone()));
             self.state.set_vitals(vitals());
+            let stats = self.state.kept.stats();
+            stats.connected(Link::Replay, now_ms());
             self.state.publish(streaming(&viewer, None, &device));
             let source = session::replay(
                 units,
@@ -105,7 +141,8 @@ impl<B: Backend> Supervisor<B> {
             tokio::select! {
                 _ = until(source, interrupt, &stop) => {}
                 () = pictures => {}
-                () = answer(&mut viewer.asks, position, vitals) => {}
+                () = answer(&mut viewer.asks, position, &viewer.hub, vitals) => {}
+                () = pings(stats) => {}
             }
             viewer.close();
             self.state.set_typist(None);
@@ -113,6 +150,7 @@ impl<B: Backend> Supervisor<B> {
             self.state.set_screen(None);
             self.state.set_video(false);
             self.state.forget_vitals();
+            stats.dropped(now_ms());
             if !*shutdown.borrow() {
                 self.reconnecting().await;
             }

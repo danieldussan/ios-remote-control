@@ -10,7 +10,7 @@
 
 ## What it is
 
-A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an [MCP server](docs/mcp.md) (guide in Spanish) so your AI can control the phone while you watch, and remote access from another device on your private network.
+A desktop app that shows an iPhone's screen live and lets you tap, swipe, type and use the hardware buttons. You can register up to 10 iPhones and switch between them; video is streamed only for the one you are viewing. It ships an [MCP server](docs/mcp.md) (guide in Spanish) so your AI can control the phone while you watch, and remote access from another device on your private network. With the app open, the MCP's screenshots are light and work on slow networks; without it, or with `--full-screenshots`, they are the iPhone's originals, several MB each. **Calidad del video** (video quality) adjusts by itself on slow networks (**Automática**); choosing Normal or Ligera (light) for an iPhone turns that off.
 
 **It needs an active Ares subscription** ([aresbot.app](https://aresbot.app)).
 
@@ -70,6 +70,8 @@ Without a cable: in **Settings → This iPhone** choose *Network*, press **Pair 
 
 **Several iPhones:** press **Add iPhone** and follow the steps: cable, trust, Developer Mode, pairing (optional) and name. Each iPhone has its own connection. **Fleet** shows them all.
 
+**Statistics:** latency, drops and data sent by each iPhone, with a diagnosis you can copy.
+
 ## Automatic unlock
 
 With an iPhone's passcode saved, the app unlocks it when needed. It is off by default and turned on per iPhone in **Settings → This iPhone** (or in **Secrets**), only on the computer that runs the app. **Whoever controls your AI can get into the iPhone.** The PIN is kept in the system's password store and is deleted when you turn this off or remove the iPhone.
@@ -99,8 +101,9 @@ In **Settings → Remote access** turn on **Sign in from your phone**. On the ot
 | "Apple USB service missing" | Install `usbmuxd` (Linux) or iTunes / "Apple Devices" (Windows). |
 | `does not offer ... displayservice` | Press the restart-connection button in the viewer. |
 | Video drops every few seconds | The iPhone's screen turns off: set Auto-Lock to "Never". |
-| Video stutters | Turn on **Modo ligero** (light mode). |
+| Video stutters | Under **Calidad del video** (video quality), choose **Ligera** (light). |
 | Can't reach the iPhone (network mode) | Tailscale running on the iPhone, screen on. |
+| Slow or unstable network | Check **Statistics** and, under **Calidad del video** (video quality), choose **Ligera** (light). |
 | `access denied` when enabling remote access | Run once: `sudo tailscale set --operator=$USER`. |
 | A port is already in use | Change `viewer_port` in `~/.config/ares-connect/agent.json`. |
 

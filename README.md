@@ -10,7 +10,7 @@
 
 ## Qué es
 
-Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor [MCP](docs/mcp.md) para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada.
+Una app de escritorio que muestra la pantalla de un iPhone en directo y permite tocarla, deslizar, escribir y usar los botones físicos. Puedes registrar hasta 10 iPhone y cambiar de uno a otro; solo se transmite el video del que estás viendo. Incluye un servidor [MCP](docs/mcp.md) para que tu IA lo controle mientras la miras, y acceso remoto desde otro dispositivo de tu red privada. Con la app abierta, las capturas del MCP son ligeras y funcionan en redes lentas; sin ella, o con `--full-screenshots`, son las originales del iPhone, de varios MB. **Calidad del video** se ajusta sola en redes lentas (**Automática**); elegir Normal o Ligera para un iPhone lo desactiva.
 
 **Necesita una suscripción activa de Ares** ([aresbot.app](https://aresbot.app)).
 
@@ -70,6 +70,8 @@ Sin cable: en **Ajustes → Este iPhone** elige *Red*, pulsa **Emparejar por USB
 
 **Varios iPhone:** pulsa **Agregar iPhone** y sigue los pasos: cable, confianza, modo desarrollador, emparejar (opcional) y nombre. Cada iPhone tiene su propia conexión. **Flota** los muestra todos.
 
+**Estadísticas:** latencia, cortes y datos que envía cada iPhone, con un diagnóstico para copiar.
+
 ## Desbloqueo automático
 
 Con el PIN de un iPhone guardado, la app lo desbloquea cuando haga falta. Viene desactivado y se activa por iPhone en **Ajustes → Este iPhone** (o en **Secretos**), solo en el computador donde está la app. **Quien controle tu IA podrá entrar al iPhone.** El PIN se guarda en el almacén de contraseñas del sistema y se borra al desactivarlo o al quitar el iPhone.
@@ -99,8 +101,9 @@ En **Ajustes → Acceso remoto** activa **Entrar desde tu teléfono**. En el otr
 | "Falta el servicio USB de Apple" | Instala `usbmuxd` (Linux) o iTunes / "Apple Devices" (Windows). |
 | `does not offer ... displayservice` | Pulsa **Reiniciar la conexión** en el visor. |
 | El vídeo se corta cada pocos segundos | La pantalla del iPhone se apaga: Bloqueo automático en "Nunca". |
-| El vídeo va a saltos | Activa **Modo ligero**. |
+| El vídeo va a saltos | En **Calidad del video**, elige **Ligera**. |
 | No se alcanza el iPhone (modo red) | Tailscale activo en el iPhone y pantalla encendida. |
+| La red va lenta o inestable | Mira **Estadísticas** y, en **Calidad del video**, elige **Ligera**. |
 | `access denied` al activar el acceso remoto | Ejecuta una vez `sudo tailscale set --operator=$USER`. |
 | Un puerto ya está en uso | Cambia `viewer_port` en `~/.config/ares-connect/agent.json`. |
 

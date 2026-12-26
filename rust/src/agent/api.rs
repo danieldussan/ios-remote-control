@@ -19,8 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    account_api, activity_api, approvals::Approvals, auth, device_api, panel, prompt_api, remote,
-    secret_api, state::Shared, thumbs::Thumbs, tile_api, unlock_api,
+    account_api, activity_api, approvals::Approvals, auth, decoder_api, device_api, panel,
+    prompt_api, remote, secret_api, state::Shared, stats_api, thumbs::Thumbs, tile_api, unlock_api,
 };
 use crate::{account::Account, registry::Registry, vault::Vault, viewer::http::same};
 
@@ -207,6 +207,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/devices/{id}/pair", post(device_api::pair))
         .route("/api/devices/{id}/activate", post(device_api::activate))
         .route("/api/devices/{id}/restart", post(device_api::restart))
+        .route("/api/devices/{id}/stats", get(stats_api::stats))
         .route("/api/devices/{id}/thumb", get(tile_api::thumb))
         .route("/api/devices/{id}/screenshot", get(tile_api::screenshot))
         .route("/api/devices/{id}/lock", post(tile_api::lock))
@@ -227,6 +228,8 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/account/login", post(account_api::login))
         .route("/api/account/logout", post(account_api::logout))
         .route("/api/account/check", post(account_api::check))
+        // Pictures of the screen go through it.
+        .route("/ws/decoder", get(decoder_api::socket))
         .route(
             "/api/secrets/{name}",
             put(secret_api::save).delete(secret_api::remove),

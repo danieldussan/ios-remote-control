@@ -5,6 +5,7 @@ mod activity_api;
 pub mod api;
 pub mod approvals;
 pub mod auth;
+mod decoder_api;
 mod device_api;
 pub mod devmode;
 pub mod fleet;
@@ -18,6 +19,7 @@ pub(crate) use secret_api::VAULT_TIMEOUT;
 mod prompt;
 mod prompt_api;
 pub mod state;
+mod stats_api;
 pub mod supervisor;
 pub mod thumbs;
 mod tile_api;
@@ -158,6 +160,8 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     let shared = Arc::new(state::Shared::locked_in(turn::dir(&config_path)));
     let busy = shared.clone();
     tokio::spawn(async move { busy.watch_busy().await });
+    let measured = shared.clone();
+    tokio::spawn(async move { measured.watch_stats().await });
     let account = Account::new(Settings::from_env());
     // From the file alone: a valid lease opens at once, without the network.
     shared.set_account(account.status());

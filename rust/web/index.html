@@ -127,12 +127,23 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M17 3v4h-4" /></svg>
               <span data-i18n="restart">Reiniciar la conexión</span>
             </button>
-            <div class="line">
-              <p>
-                <b id="light-label" data-i18n="light">Modo ligero</b>
-                <small id="light-hint" data-i18n="light_hint">Menos nitidez, menos datos</small>
-              </p>
-              <button type="button" id="light" class="switch" role="switch" aria-checked="false" aria-labelledby="light-label" aria-describedby="light-hint"></button>
+            <div class="quality">
+              <b id="quality-title" data-i18n="quality_title">Calidad del video</b>
+              <div id="quality" role="radiogroup" aria-labelledby="quality-title">
+                <button type="button" role="radio" aria-checked="false" data-level="auto">
+                  <b data-i18n="level_auto">Automática</b>
+                  <small data-i18n="level_auto_hint">Baja si la imagen se atrasa</small>
+                  <small id="level-now">&nbsp;</small>
+                </button>
+                <button type="button" role="radio" aria-checked="false" data-level="normal" tabindex="-1">
+                  <b data-i18n="level_normal">Normal</b>
+                  <small data-i18n="level_normal_hint">La mejor imagen</small>
+                </button>
+                <button type="button" role="radio" aria-checked="false" data-level="light" tabindex="-1">
+                  <b data-i18n="level_light">Ligera</b>
+                  <small data-i18n="level_light_hint">Menos nitidez, menos datos</small>
+                </button>
+              </div>
             </div>
             <div class="line">
               <b data-i18n="zoom">Zoom</b>

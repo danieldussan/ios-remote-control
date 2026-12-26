@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ares Connect · Estadísticas</title>
+<link rel="stylesheet" href="_shared/tokens.css">
+<style>
+  @font-face { font-family: 'Schibsted Grotesk'; src: url(_shared/schibsted-grotesk-latin-wght-normal.woff2); font-weight: 400 900; }
+  @font-face { font-family: 'IBM Plex Mono'; src: url(_shared/ibm-plex-mono-latin-400-normal.woff2); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 14px/1.5 var(--font); }
+  h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
+  h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  p { margin: 0; color: var(--fg-2); text-wrap: pretty; }
+  :focus-visible { outline: 2px solid var(--sig); outline-offset: 2px; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 150ms, border-color 150ms, transform 140ms var(--out); }
+  button:active { transform: scale(.97); }
+  @media (hover: hover) { button:hover { border-color: var(--sig); } }
+  .primary { background: var(--sig); border-color: var(--sig); color: var(--sig-fg); }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+  aside { display: flex; flex-direction: column; gap: 14px; padding: 14px; background: var(--panel); border-right: 1px solid var(--line); }
+  .brand { font-size: 16px; font-weight: 800; }
+  nav { display: grid; gap: 2px; }
+  nav button { justify-content: flex-start; border-color: transparent; background: none; }
+  nav button[aria-current] { background: var(--sig-soft); color: var(--sig); }
+  .demo { margin-top: auto; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--fg-2); display: grid; gap: 6px; }
+
+  main { min-width: 0; padding: 24px; display: grid; gap: 16px; align-content: start; max-width: 1080px; width: 100%; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  header h1 { margin-right: auto; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+  .seg button { min-height: 30px; padding: 0 12px; border-color: transparent; background: none; }
+  .seg button[aria-pressed="true"] { background: var(--sig-soft); color: var(--sig); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+  .verdict { grid-template-columns: auto 1fr auto; align-items: center; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 18%, transparent); }
+  .verdict h2 { font-size: 17px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  dl { margin: 0; display: grid; }
+  dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+  dl > div:first-child { border-top: 0; }
+  dt { color: var(--fg-2); }
+  dd { margin: 0; text-align: right; }
+  .warn { color: var(--warn); }
+  .err { color: var(--err); }
+
+  .chart-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; padding: 0; list-style: none; color: var(--fg-2); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+  .legend b { color: var(--fg); margin-left: 4px; font-weight: 500; }
+  .plot { position: relative; }
+  svg { display: block; width: 100%; height: 190px; }
+  .axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--fg-2); }
+  .peak { position: absolute; top: 2px; left: 0; font-size: 12px; color: var(--fg-2); }
+
+  ol { list-style: none; margin: 0; padding: 0; display: grid; }
+  ol li { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+  ol li:first-child { border-top: 0; }
+  .toast { position: fixed; bottom: 20px; left: 50%; translate: -50% 0; padding: 10px 16px; border-radius: 10px; background: var(--fg); color: var(--bg); opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity 180ms var(--out), transform 180ms var(--out); }
+  .toast.on { opacity: 1; transform: none; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    nav { grid-auto-flow: column; overflow-x: auto; }
+    main { padding: 16px; }
+    .verdict { grid-template-columns: auto 1fr; }
+    .verdict button { grid-column: 1 / -1; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">Ares Connect</div>
+    <nav aria-label="Secciones">
+      <button>Flota</button><button>Control</button><button>Secretos</button>
+      <button aria-current="page">Estadísticas</button><button>Ajustes</button>
+    </nav>
+    <div class="demo">
+      <span>Solo en la maqueta: ver estado</span>
+      <div class="seg" data-group="state" role="group" aria-label="Estado de ejemplo">
+        <button data-v="bad" aria-pressed="true">Inestable</button>
+        <button data-v="good" aria-pressed="false">Estable</button>
+        <button data-v="off" aria-pressed="false">Sin conexión</button>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <h1>Estadísticas</h1>
+      <div class="seg" data-group="device" role="group" aria-label="iPhone">
+        <button aria-pressed="true">iPhone de Daniel</button>
+        <button aria-pressed="false">iPhone Hilda</button>
+        <button aria-pressed="false">iPad de Hilda</button>
+      </div>
+    </header>
+
+    <section class="card verdict" aria-live="polite">
+      <span class="dot" id="dot" aria-hidden="true"></span>
+      <div><h2 id="title"></h2><p id="why"></p></div>
+      <button class="primary" id="copy">Copiar diagnóstico</button>
+    </section>
+
+    <section class="card" id="trafficCard">
+      <div class="chart-head">
+        <h2>Datos desde el iPhone</h2>
+        <div class="seg" data-group="range" role="group" aria-label="Periodo">
+          <button data-v="5" aria-pressed="true">5 min</button>
+          <button data-v="30" aria-pressed="false">30 min</button>
+          <button data-v="60" aria-pressed="false">1 h</button>
+        </div>
+      </div>
+      <ul class="legend">
+        <li><i style="background:var(--sig)"></i>Video<b class="num" id="lv"></b></li>
+        <li><i style="background:var(--ai)"></i>Capturas<b class="num" id="lc"></b></li>
+        <li><i style="background:var(--fg-2)"></i>Control y resto<b class="num" id="lo"></b></li>
+      </ul>
+      <div class="plot">
+        <span class="peak num" id="peak"></span>
+        <svg id="chart" viewBox="0 0 600 190" preserveAspectRatio="none" role="img"></svg>
+      </div>
+      <div class="axis"><span id="from"></span><span>ahora</span></div>
+      <p id="total"></p>
+    </section>
+
+    <div class="two">
+      <section class="card"><h2>Conexión</h2><dl id="conn"></dl></section>
+      <section class="card"><h2>Video</h2><dl id="video"></dl></section>
+    </div>
+    <div class="two">
+      <section class="card"><h2>Capturas y órdenes</h2><dl id="orders"></dl></section>
+      <section class="card"><h2>Cortes y errores</h2><ol id="events"></ol></section>
+    </div>
+    <p>Las cifras se guardan solo mientras la app está abierta. Los números de esta maqueta son de ejemplo.</p>
+  </main>
+</div>
+<div class="toast" id="toast" role="status">Diagnóstico copiado</div>
+
+<script>
+const data = {
+  bad: {
+    color: 'var(--warn)', title: 'Red inestable', why: 'Latencia de 2,4 s y 3 cortes en los últimos 10 minutos. Las capturas pueden no llegar.',
+    now: [0, 0, 32], base: [2, 3, 27], gaps: [[.42, .48], [.71, .74]],
+    conn: [['Ruta', 'Red (Tailscale)'], ['Camino', '<span class="warn">Por intermediario · Miami</span>'], ['Latencia', '<span class="num warn">2.410 ms</span>'], ['Pérdida', '<span class="num warn">12 %</span>'], ['Conectado hace', '<span class="num">48 s</span>']],
+    video: [['Estado', 'En pausa'], ['Bitrate', '<span class="num">0 kb/s</span>'], ['Fotogramas', '<span class="num">0 fps</span>'], ['Resolución', '<span class="num">1170 × 2532</span>'], ['Códec', 'HEVC'], ['Modo ligero', 'Desactivado']],
+    orders: [['Captura, tiempo típico', '<span class="num warn">8,2 s</span>'], ['Capturas fallidas', '<span class="num err">3 de 5</span>'], ['Peso por captura', '<span class="num">180 KB</span>'], ['Toque o tecla', '<span class="num">2,6 s</span>']],
+    events: [['13:58', '<span class="err">Captura sin respuesta en 60 s</span>'], ['13:57', 'Reconectado en 9 s'], ['13:57', '<span class="warn">Conexión caída: el iPhone dejó de responder</span>'], ['13:52', 'Reconectado en 4 s']]
+  },
+  good: {
+    color: 'var(--ok)', title: 'Conexión estable', why: 'Latencia de 18 ms y sin cortes en la última hora.',
+    now: [410, 6, 4], base: [390, 8, 4], gaps: [],
+    conn: [['Ruta', 'USB'], ['Camino', 'Cable'], ['Latencia', '<span class="num">18 ms</span>'], ['Pérdida', '<span class="num">0 %</span>'], ['Conectado hace', '<span class="num">1 h 12 min</span>']],
+    video: [['Estado', 'En vivo'], ['Bitrate', '<span class="num">3,3 Mb/s</span>'], ['Fotogramas', '<span class="num">58 fps</span>'], ['Resolución', '<span class="num">1170 × 2532</span>'], ['Códec', 'HEVC'], ['Modo ligero', 'Desactivado']],
+    orders: [['Captura, tiempo típico', '<span class="num">0,3 s</span>'], ['Capturas fallidas', '<span class="num">0 de 24</span>'], ['Peso por captura', '<span class="num">180 KB</span>'], ['Toque o tecla', '<span class="num">40 ms</span>']],
+    events: [['12:40', 'Conectado por USB']]
+  },
+  off: {
+    color: 'var(--err)', title: 'Sin conexión', why: 'El iPhone no responde desde las 13:58. Revisa que esté encendido y con Tailscale activo.',
+    now: [0, 0, 0], base: [2, 3, 27], gaps: [[.6, 1]],
+    conn: [['Ruta', 'Red (Tailscale)'], ['Camino', '—'], ['Latencia', '—'], ['Pérdida', '—'], ['Último contacto', '<span class="num">13:58</span>']],
+    video: [['Estado', 'Sin señal'], ['Bitrate', '—'], ['Fotogramas', '—'], ['Resolución', '—'], ['Códec', '—'], ['Modo ligero', 'Desactivado']],
+    orders: [['Captura, tiempo típico', '—'], ['Capturas fallidas', '<span class="num err">4 de 4</span>'], ['Peso por captura', '—'], ['Toque o tecla', '—']],
+    events: [['13:58', '<span class="err">No responde: apagado, sin Tailscale o puerto distinto</span>'], ['13:57', '<span class="warn">Conexión caída</span>']]
+  }
+};
+let state = 'bad', range = 5;
+const $ = id => document.getElementById(id);
+const kb = n => n.toLocaleString('es') + ' KB/s';
+
+function chart(d) {
+  const n = 60, W = 600, H = 190;
+  const max = Math.max(40, (d.base[0] + d.base[1] + d.base[2]) * 1.4);
+  const wave = (i, k) => Math.max(0, 1 + .22 * Math.sin(i * (.37 + k * .21) + range + k * 2) + .1 * Math.sin(i * 1.7 + k));
+  const layers = [2, 1, 0].map(() => []);
+  for (let i = 0; i < n; i++) {
+    const x = i / (n - 1), lost = d.gaps.some(([a, b]) => x >= a && x <= b);
+    let sum = 0;
+    [2, 1, 0].forEach((k, at) => { sum += lost ? 0 : d.base[k] * wave(i, k); layers[at].push([x * W, H - sum / max * H]); });
+  }
+  const colors = ['var(--fg-2)', 'var(--ai)', 'var(--sig)'];
+  let out = [.25, .5, .75].map(f => `<line x1="0" x2="${W}" y1="${H * f}" y2="${H * f}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>`).join('');
+  out += d.gaps.map(([a, b]) => `<rect x="${a * W}" y="0" width="${(b - a) * W}" height="${H}" fill="var(--err)" opacity=".12"/>`).join('');
+  for (let at = 2; at >= 0; at--) out += `<path d="M0,${H} ${layers[at].map(p => 'L' + p.map(v => v.toFixed(1))).join(' ')} L${W},${H}Z" fill="color-mix(in srgb, ${colors[at]} 55%, var(--panel))"/>`;
+  $('chart').innerHTML = out;
+  $('chart').setAttribute('aria-label', `Datos de los últimos ${range} minutos. Ahora: video ${d.now[0]}, capturas ${d.now[1]}, resto ${d.now[2]} KB por segundo. ${d.gaps.length ? 'Hay cortes.' : 'Sin cortes.'}`);
+  $('peak').textContent = kb(Math.round(max));
+}
+
+function render() {
+  const d = data[state];
+  $('dot').style.setProperty('--c', d.color);
+  $('title').textContent = d.title;
+  $('why').textContent = d.why;
+  ['lv', 'lc', 'lo'].forEach((id, i) => $(id).textContent = kb(d.now[i]));
+  $('from').textContent = range === 60 ? 'hace 1 h' : `hace ${range} min`;
+  const total = (d.base[0] + d.base[1] + d.base[2]) * range * 60 / 1000;
+  $('total').innerHTML = `Total del periodo: <span class="num">${total.toLocaleString('es', { maximumFractionDigits: 1 })} MB</span>`;
+  for (const id of ['conn', 'video', 'orders']) $(id).innerHTML = d[id].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('events').innerHTML = d.events.map(([t, m]) => `<li><span class="num">${t}</span><span>${m}</span></li>`).join('');
+  chart(d);
+}
+
+document.querySelectorAll('.seg').forEach(group => group.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === button));
+  if (group.dataset.group === 'state') state = button.dataset.v;
+  if (group.dataset.group === 'range') range = Number(button.dataset.v);
+  render();
+}));
+
+$('copy').addEventListener('click', () => {
+  const d = data[state], plain = html => html.replace(/<[^>]+>/g, '');
+  const text = [d.title + '. ' + d.why, ...['conn', 'video', 'orders'].flatMap(id => d[id].map(([k, v]) => `${k}: ${plain(v)}`)), ...d.events.map(([t, m]) => `${t} ${plain(m)}`)].join('\n');
+  navigator.clipboard?.writeText(text);
+  $('toast').classList.add('on');
+  setTimeout(() => $('toast').classList.remove('on'), 1800);
+});
+render();
+</script>
+</body>
+</html>

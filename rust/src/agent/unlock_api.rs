@@ -34,6 +34,7 @@ use crate::{
     vault::{Unusable, Vault},
     viewer::{
         http::ACTOR,
+        private::Hold,
         session::{Command, Request},
     },
 };
@@ -136,6 +137,8 @@ pub(super) struct Iphone<'a> {
     caller: Caller,
     taken: watch::Receiver<()>,
     turn: Option<Turn>,
+    /// No picture of the keypad is taken or kept while this lives.
+    private: Option<Hold>,
     /// The video, open while this lives.
     screen: Option<mpsc::Receiver<Bytes>>,
     /// The option that allows typing: turned off midway, it stops only its own sequence.
@@ -156,6 +159,7 @@ impl<'a> Iphone<'a> {
             // Listening before looking: a `take` in between is not missed.
             taken: device.kept.person().taking(),
             turn: None,
+            private: None,
             screen: None,
             option,
         }
@@ -204,6 +208,8 @@ impl Steps for Iphone<'_> {
     }
 
     fn take_turn(&mut self) -> Result<(), Failure> {
+        // Only from here on: every order of the MCP asks to unlock an open iPhone too.
+        self.private = Some(self.device.kept.private().hold());
         if self.caller == Caller::Other {
             self.turn = self.person().turn().map_err(|_| Failure::AiBusy)?;
         }
@@ -256,8 +262,6 @@ async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<bool, Fa
     let marker = device.marker().ok_or(Failure::Marker)?;
     let _one = device.unlocking.lock().await;
     let _synced = Synced(device);
-    // No picture of the keypad is taken or kept.
-    let _private = api.thumbs.hold(&device.id());
     let mut iphone = Iphone::new(api, device, caller, |entry| entry.auto_unlock);
     unlock::run(&mut iphone, &marker).await
 }

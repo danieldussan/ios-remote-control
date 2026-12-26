@@ -15,12 +15,16 @@ use idevice::{
 use ios_viewer::{
     device::{Device, Input, Rctl, Stream, Target, ddi, pairing, tunnel},
     secret::Secret,
+    stats::Meter,
     vault::{SystemStore, Vault, valid_name},
 };
 use serde::Deserialize;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+#[path = "probe/levels.rs"]
+mod levels;
 
 const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   --usb      the iPhone of agent.json, by cable
@@ -29,6 +33,8 @@ const USAGE: &str = "usage: probe <command> --usb|--network|--udid X
   tunnel                                   services and ms per step
   screenshot --out FILE [--repeat N]       PNG, ms and size
   stream --secs N --out FILE [--rctl alt]  CUTS THE APP VIEWER
+  levels --caps 0,600,300 --secs N [--swipe]
+                                           CUTS THE APP VIEWER; kb/s per ceiling, 0 is none
   tap --x N --y N --out FILE               CUTS THE APP VIEWER, sends a tap (0..65535)
   input-idle --x N --y N --out FILE        tap with no stream, then screenshot
   input-audio --x N --y N --out FILE       CUTS THE APP VIEWER, tap with only audio open
@@ -383,14 +389,14 @@ async fn vitals(device: &mut Device, secs: u64, every: u64) -> anyhow::Result<()
         }
         read_lock(device, start).await;
         let asked = Instant::now();
-        let battery = device.battery().await;
+        let battery = device.battery_and_lock().await;
         let ios = device.ios().await;
         println!(
             "t={:.1}s battery and iOS ({} ms): {}, {}",
             start.elapsed().as_secs_f64(),
             asked.elapsed().as_millis(),
             match battery {
-                Ok((percent, charging)) => format!("percent={percent:?}, charging={charging:?}"),
+                Ok(power) => format!("percent={:?}, charging={:?}", power.battery, power.charging),
                 Err(error) => format!("battery FAILED: {error:#}"),
             },
             match ios {
@@ -539,11 +545,18 @@ async fn input_idle(target: &Target, x: u16, y: u16, out: &str) -> anyhow::Resul
 /// own tunnel and repeats the audio half of `Stream::start`.
 async fn input_audio(target: &Target, x: u16, y: u16, out: &str) -> anyhow::Result<()> {
     let mut tunnel = match target {
-        Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref())).await?,
+        Target::Usb { udid } => Box::pin(tunnel::usb(udid.as_deref(), &Meter::default())).await?,
         Target::Network { host, port, udid } => {
             let hostname = pairing::hostname()?;
             let pairing = pairing::load(udid, &hostname)?;
-            Box::pin(tunnel::network(host, *port, pairing, &hostname)).await?
+            Box::pin(tunnel::network(
+                host,
+                *port,
+                pairing,
+                &hostname,
+                &Meter::default(),
+            ))
+            .await?
         }
     };
     let mut display = DisplayServiceClient::connect_rsd(&mut tunnel.adapter, &mut tunnel.handshake)
@@ -825,7 +838,7 @@ fn many(targets: Vec<Target>, secs: u64, video: Option<usize>, every: u64) -> an
                 .spawn(move || {
                     let done = runtime.block_on(async {
                         let start = Instant::now();
-                        let mut device = Device::connect(&target).await?;
+                        let mut device = Device::connect(&target, &Meter::default()).await?;
                         ddi::ensure(&mut device, &target, &|line| println!("{name} {line}"))
                             .await?;
                         println!("{name} connected: {} ms", start.elapsed().as_millis());
@@ -859,7 +872,7 @@ fn many(targets: Vec<Target>, secs: u64, video: Option<usize>, every: u64) -> an
 
 async fn connect(target: &Target) -> anyhow::Result<Device> {
     let start = Instant::now();
-    let mut device = Device::connect(target).await?;
+    let mut device = Device::connect(target, &Meter::default()).await?;
     // Like the app: mounts the developer image if the iPhone lacks it (needs developer mode).
     ddi::ensure(&mut device, target, &|line| println!("{line}")).await?;
     println!(
@@ -885,6 +898,7 @@ async fn main() -> anyhow::Result<()> {
         "tunnel",
         "screenshot",
         "stream",
+        "levels",
         "tap",
         "input-idle",
         "input-audio",
@@ -900,12 +914,14 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Validate every argument before touching the iPhone.
-    let out = if ["tunnel", "many", "on-demand", "vitals", "unlock"].contains(&command.as_str()) {
+    let out = if ["tunnel", "levels", "many", "on-demand", "vitals", "unlock"]
+        .contains(&command.as_str())
+    {
         String::new()
     } else {
         args.required::<String>("--out")?
     };
-    let secs = if ["stream", "many", "vitals", "captures"].contains(&command.as_str()) {
+    let secs = if ["stream", "levels", "many", "vitals", "captures"].contains(&command.as_str()) {
         args.required("--secs")?
     } else {
         0
@@ -915,6 +931,15 @@ async fn main() -> anyhow::Result<()> {
         (args.required("--x")?, args.required("--y")?)
     } else {
         (0, 0)
+    };
+    let caps = match command.as_str() {
+        "levels" => args
+            .required::<String>("--caps")?
+            .split(',')
+            .map(|cap| cap.trim().parse::<u64>())
+            .collect::<Result<Vec<_>, _>>()
+            .with_context(|| format!("--caps is a list of kb/s\n{USAGE}"))?,
+        _ => Vec::new(),
     };
     let mut targets = args.targets(&config()?)?;
 
@@ -985,6 +1010,7 @@ async fn main() -> anyhow::Result<()> {
             };
             stream(&mut device, secs, &out, rctl).await?;
         }
+        "levels" => levels::levels(&mut device, &caps, secs, args.has("--swipe")).await?,
         "tap" => tap(&mut device, x, y, &out).await?,
         "vitals" => vitals(&mut device, secs, number("--every", 1)?.max(1)).await?,
         "captures" => {

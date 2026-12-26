@@ -31,6 +31,8 @@ export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
   /** Absent in an older agent. */
   complete_prompts?: boolean;
   unlock_failed?: boolean;
+  /** Streaming, but the link is being opened again. */
+  link_down?: boolean;
   model?: string;
   /** False for an iPad whose lock screen is not handled. */
   unlock_supported?: boolean;
@@ -50,6 +52,33 @@ export type RemoteInfo = {
 export type DeviceConfig = { id: string; name: string | null; udid: string | null; mode: 'usb' | 'network' | 'auto'; host: string | null; port: number; paired: boolean };
 export type DeviceList = { devices: DeviceConfig[]; found: { udid: string; name: string | null }[]; limit: number };
 export type Peer = { name: string; ip: string; online: boolean };
+/** Bytes received from the iPhone in one step; `down`: cut at some moment of it. */
+export type StatsPoint = { video: number; captures: number; rest: number; down: boolean };
+export type StatsEvent = { at: number } & (
+  | { kind: 'connected'; link: 'usb' | 'network' | 'replay' }
+  | { kind: 'reconnected'; seconds: number }
+  | { kind: 'capture_failed'; reason: 'stalled' | 'link' | 'refused' }
+  | { kind: 'dropped' | 'unreachable' | 'input_lost' }
+);
+/** `null` is unknown, never 0. */
+export type Stats = {
+  now: number;
+  minutes: number;
+  step: number;
+  /** Oldest first; `null`: not measured yet. */
+  points: (StatsPoint | null)[];
+  link: {
+    route: 'usb' | 'network' | 'replay' | null;
+    path: { kind: 'direct' | 'relay'; relay: string | null } | null;
+    latency_ms: number | null;
+    connected_at: number | null;
+    last_contact: number | null;
+  };
+  video: { state: 'live' | 'idle' | 'off'; fps: number; codec: 'hevc' | 'h264' | null; screen: [number, number] | null; level: 'normal' | 'light'; auto: boolean; lag_ms: number | null };
+  captures: { typical_ms: number | null; typical_bytes: number | null; failed: number; total: number };
+  inputs: { lost: number };
+  events: StatsEvent[];
+};
 
 class Agent {
   snap = $state<Snapshot>({ stage: 'connecting_agent' });
@@ -128,7 +157,7 @@ async function j<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-const get = <T>(url: string) => fetch(url).then((r) => j<T>(r));
+const get = <T>(url: string, signal?: AbortSignal) => fetch(url, { signal }).then((r) => j<T>(r));
 const send = <T>(url: string, body?: unknown, method = 'POST') =>
   fetch(url, { method, ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }).then((r) => j<T>(r));
 
@@ -136,6 +165,7 @@ const device = (id: string, path = '') => `/api/devices/${encodeURIComponent(id)
 
 export const api = {
   devices: () => get<DeviceList>('/api/devices'),
+  stats: (id: string, minutes: number, signal?: AbortSignal) => get<Stats>(device(id, `/stats?minutes=${minutes}`), signal),
   addDevice: (udid: string) => send<DeviceConfig>('/api/devices', { udid }),
   renameDevice: (id: string, name: string) => send<DeviceConfig>(device(id), { name }, 'PATCH'),
   removeDevice: (id: string) => send<{ ok: true; pin_left?: boolean }>(device(id), undefined, 'DELETE'),

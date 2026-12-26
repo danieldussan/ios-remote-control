@@ -10,6 +10,7 @@
     flota: ['grid', 'nav_flota'],
     control: ['phone', 'nav_control'],
     secretos: ['key', 'secrets'],
+    estadisticas: ['chart', 'nav_estadisticas'],
     automatizar: ['clock', 'nav_automatizar'],
     asistente: ['spark', 'nav_asistente'],
     ajustes: ['gear', 'nav_ajustes']

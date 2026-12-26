@@ -273,7 +273,7 @@ async fn typed(
     let value = value.ok_or(UNKNOWN)?;
     let pasted = value.keys().is_none();
     let command = Command::Secret(value);
-    let _private = api.thumbs.hold(&id);
+    let _private = device.kept.private().hold();
     typist
         .try_send(Request { command, done })
         .map_err(|_| NOT_CONNECTED)?;

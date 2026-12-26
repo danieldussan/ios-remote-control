@@ -1,0 +1,21 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef2f8, #070c16);
+  --panel: light-dark(#fff, #0d1525);
+  --panel-2: light-dark(#f4f7fc, #121c30);
+  --line: light-dark(#dbe2ee, #1f2c47);
+  --fg: light-dark(#0b1220, #eaf2ff);
+  --fg-2: light-dark(#46536b, #9aabc8);
+  --sig: light-dark(#0a6f8a, #24e6ff);
+  --sig-fg: light-dark(#fff, #041c39);
+  --sig-soft: light-dark(#0a6f8a17, #24e6ff14);
+  --ai: light-dark(#5b4fd1, #b6c0ff);
+  --ok: light-dark(#137a48, #4fe39a);
+  --warn: light-dark(#9a5b00, #ffc35a);
+  --err: light-dark(#c0282d, #ff7b80);
+  --out: cubic-bezier(.23, 1, .32, 1);
+  --font: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+[data-theme="light"]{color-scheme:light}
+[data-theme="dark"]{color-scheme:dark}

@@ -19,8 +19,8 @@ export function deviceName(device: DeviceState, devices: DeviceState[], fallback
 
 export type ConnectionState = 'connected' | 'connecting' | 'attention' | 'disconnected';
 
-export function connectionState({ stage, state }: { stage: string; state?: string }): ConnectionState {
-  if (stage === 'streaming') return 'connected';
+export function connectionState({ stage, state, link_down }: { stage: string; state?: string; link_down?: boolean }): ConnectionState {
+  if (stage === 'streaming') return link_down ? 'connecting' : 'connected';
   if (stage === 'unreachable' || (stage === 'devmode' && state === 'no_device')) return 'disconnected';
   if (stage === 'error' || stage === 'unsupported') return 'attention';
   if (stage === 'devmode' && ['not_trusted', 'ready', 'error', 'no_usbmuxd'].includes(state ?? '')) return 'attention';

@@ -389,7 +389,13 @@ impl Server {
         let result = async {
             let phone = self.pick(on).await?;
             let id = phone.id().to_owned();
-            let capture = drive(phone, None, |p| async move { p.screenshot().await }).await?;
+            let full = self.full_screenshots;
+            let capture = drive(
+                phone,
+                None,
+                move |p| async move { p.screenshot(full).await },
+            )
+            .await?;
             let shot = if self.full_screenshots {
                 screen::native(capture)?
             } else {

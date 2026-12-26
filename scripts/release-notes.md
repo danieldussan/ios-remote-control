@@ -1,17 +1,19 @@
-Ares Connect 2.1
+Ares Connect 2.2
 
-- La IA puede confirmar con tu PIN cuando una app pide Face ID o el código, por ejemplo al vincular un dispositivo en WhatsApp. Opcional y desactivado: se activa por iPhone.
-- No comprueba que el diálogo sea de iOS. Lee el aviso del interruptor antes de activarlo.
-- Máximo 3 confirmaciones por cada desbloqueo automático. Solo iPhone con Face ID.
+- Pantalla de estadísticas: latencia, velocidad, datos usados, caídas y errores, con un botón para copiar el diagnóstico.
+- Aguanta mejor las conexiones lentas: espera más antes de dar la conexión por perdida y la recupera sin cerrar la pantalla.
+- Calidad de video: Normal, Ligera (gasta menos y se atrasa menos) o Automática. Se recuerda por iPhone.
+- Capturas ligeras para la IA con la app abierta: en nuestras pruebas pasaron de unos 6 MB a unos 40 KB.
 - Si usas el MCP instalado aparte, actualízalo también.
 
 Los pasos para instalar y actualizar están en el README de este repositorio.
 
 ---
 
-- The AI can confirm with your passcode when an app asks for Face ID or the code, for example when linking a device in WhatsApp. Optional and off: turn it on per iPhone.
-- The dialog is not checked to be from iOS. Read the warning on the switch before turning it on.
-- At most 3 confirmations per automatic unlock. iPhones with Face ID only.
+- Statistics screen: latency, speed, data used, drops and errors, with a button to copy the diagnosis.
+- Copes better with slow links: it waits longer before giving a connection up, and gets it back without closing the screen.
+- Video quality: Normal, Light (uses less and lags less) or Automatic. Remembered per iPhone.
+- Light screenshots for the AI while the app is open: in our tests they went from about 6 MB to about 40 KB.
 - If you use the MCP installed on its own, update it too.
 
 See this repository's README to install or update.
