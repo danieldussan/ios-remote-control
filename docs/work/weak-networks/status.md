@@ -74,6 +74,8 @@ Hotspot, installed build, nothing private on screen.
 10. A secret typed from the app during a screenshot: the picture does not show it.
 
 ## Log
+- 2026-12-25 L4/L5, partial (Daniel's iPhone, hotspot, Tailscale direct, Linux app): the owner finds the levels good. Screenshots 39 KB, typical 2 s, 0 of 5 failed; 4 in a row each after the action; one with the app hidden was right and on time (its size not measured); screen off gives a black one. 2 automatic unlocks OK (14.6 and 16.6 s); one earlier failure with "can't tell whether it is locked" and then "keypad did not show", cause not found. The chosen level was lost on closing the app (viewer storage is in memory): now kept by the agent. No full capture seen after reopening. The owner accepted the captures as done.
+  Not tried live: paused with the network cut, back on good wifi, long press across a level change, USB, landscape, Windows, macOS.
 - 2026-12-25: plan written from the code. No iPhone touched, no code changed.
 - 2026-12-25: partial L1 (owner, hotspot, DERP mia, ping 150-990 ms, service port 0.6-3.2 s). Diagnosis at ~14:52, period 30 min, 27.7 MB, video paused and existing light mode on: latency 483 ms, 3 drops between 14:47 and 14:50, 3 of 4 screenshots failed, typical 1.9 s, **5.7 MB per screenshot**, 1 tap not sent. Also "Connected over USB" at 14:47 (cable or not: ask).
   - Task 05: 5.7 MB means PNG. Find out whether the JPEG request fails (fallback) or iOS returns PNG anyway, and make captures small.
