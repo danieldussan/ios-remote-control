@@ -16,16 +16,8 @@ export const blocks = (kind) => ["paused", "locked", "unlock_failed"].includes(k
 
 // ---- the video level ----
 
-export const LEVELS = ["auto", "normal", "light"];
-
 /** The choice an `info` shows: the level, unless the agent is choosing it. */
 export const markOf = ({ auto, level }) => (auto ? "auto" : level);
-
-/** What a page sends when it opens: its stored level, else the old light mode, else nothing. */
-export function storedLevel(stored, oldLight) {
-  if (LEVELS.includes(stored)) return stored;
-  return oldLight === "1" ? "light" : null;
-}
 
 /**
  * Keeps the mark from going back: what `info` says counts only if no choice was being

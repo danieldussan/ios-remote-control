@@ -3,7 +3,7 @@ import { setupActivity } from "./activity.js";
 import { lang, t } from "./i18n.js";
 import { releaseKeys, switchKeyboard } from "./input.js";
 import { request, send, sleep } from "./remote.js";
-import { markOf, marker, storedLevel } from "./states.js";
+import { markOf, marker } from "./states.js";
 import { nextTab } from "./tabs.js";
 import { $, busy, done, failed, seeScreen, showAiBusy, showInfo, state } from "./ui.js";
 import { pause, resume } from "./video.js";
@@ -201,17 +201,15 @@ function showLevel(choice, level = inUse) {
 }
 
 function setupQuality() {
-  const key = `iosrc-level:${location.pathname}`;
   const choose = (radio, level) => {
     const settle = mark.choose();
     // Not `busy`: disabling the radio would drop the keyboard focus.
-    radio?.setAttribute("aria-busy", "true");
+    radio.setAttribute("aria-busy", "true");
     changing = changing.then(async () => {
       const sent = await request("quality", { level }).catch(() => null);
       settle();
-      radio?.removeAttribute("aria-busy");
+      radio.removeAttribute("aria-busy");
       if (!sent) return failed(t("mode_failed"));
-      localStorage.setItem(key, level);
       showLevel(level, level === "auto" ? inUse : level);
     });
   };
@@ -228,9 +226,6 @@ function setupQuality() {
     all[next].focus();
     all[next].click();
   });
-  // The agent forgets the choice when it restarts; the page is what remembers it.
-  const stored = storedLevel(localStorage.getItem(key), localStorage.getItem("iosrc-light"));
-  if (stored) choose(null, stored);
 }
 
 export function setupTools() {

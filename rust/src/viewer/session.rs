@@ -24,6 +24,7 @@ use tokio::{
 use crate::{
     activity::Activity,
     agent::state::Vitals,
+    config,
     device::{AccessUnit, Device, Input, Next, Probe, Stream, broken},
     secret::Secret,
     stats::Stats,
@@ -119,14 +120,41 @@ pub struct Kept {
     private: Private,
     /// The agent's, the same for every iPhone.
     decoders: Decoders,
+    /// Where the chosen level is written. The page cannot keep it: inside the app it
+    /// is a frame of another origin, and its storage is gone when the app closes.
+    level_file: Option<Arc<PathBuf>>,
 }
 
 impl Kept {
-    /// With the locks of `dir`; the default has none.
+    /// With the locks and the chosen level of `dir`; the default has none.
     pub fn locked(dir: PathBuf, id: &str) -> Kept {
+        let level_file = dir.join(format!("level-{id}"));
+        let mut chooser = Chooser::default();
+        // `null` is automatic; a missing or broken file is too.
+        if let Some(level) = std::fs::read(&level_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Option<Level>>(&bytes).ok())
+        {
+            chooser.choose(level);
+        }
         Kept {
+            chooser: Arc::new(Mutex::new(chooser)),
             person: Arc::new(Person::new(dir, id)),
+            level_file: Some(Arc::new(level_file)),
             ..Kept::default()
+        }
+    }
+
+    fn choose(&self, level: Option<Level>) {
+        // Written under the lock: the file follows the order of the choices.
+        let mut chooser = self.chooser();
+        chooser.choose(level);
+        if let Some(file) = &self.level_file
+            && let Err(error) = serde_json::to_vec(&level)
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| config::write_private(file, &bytes))
+        {
+            eprintln!("level: {error:#}");
         }
     }
 
@@ -341,12 +369,12 @@ impl Hub {
     /// The open stream is replaced by one of this level as soon as nothing is held.
     /// Turns automatic off.
     pub fn set_level(&self, level: Level) {
-        self.kept.chooser().choose(Some(level));
+        self.kept.choose(Some(level));
     }
 
     /// Leaves the level to the lag of the video.
     pub fn set_auto(&self) {
-        self.kept.chooser().choose(None);
+        self.kept.choose(None);
     }
 
     /// The round trip of a connection that carries no video.
@@ -1625,6 +1653,18 @@ mod tests {
         let kept = Kept::default();
         Hub::with(kept.clone()).set_level(Level::Light);
         assert_eq!(Hub::with(kept).level(), Level::Light);
+    }
+
+    #[test]
+    fn a_chosen_level_is_still_there_after_the_app_restarts() {
+        let dir = std::env::temp_dir().join(format!("iosrc-level-{}", uuid::Uuid::new_v4()));
+        let open = || Hub::with(Kept::locked(dir.clone(), "a1b2c3d4"));
+        open().set_level(Level::Light);
+        let again = open();
+        assert_eq!((again.level(), again.kept().auto()), (Level::Light, false));
+        again.set_auto();
+        assert!(open().kept().auto());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

@@ -1,6 +1,6 @@
 // Run with `bun web/states.check.js`; not served.
 import assert from "node:assert/strict";
-import { blocks, markOf, veil, marker, storedLevel } from "./states.js";
+import { blocks, markOf, veil, marker } from "./states.js";
 
 const locked = { locked: true, auto_unlock: true };
 const on = (state, info = {}, seen = false) => veil({ state, info, seen });
@@ -26,16 +26,8 @@ for (const kind of [null, "connecting", "reconnecting"]) assert.ok(!blocks(kind)
 console.log("states ok");
 
 // ---- the video level ----
-assert.equal(storedLevel(null, null), null);
-assert.equal(storedLevel(null, "1"), "light");
-assert.equal(storedLevel(null, "0"), null);
-assert.equal(storedLevel("normal", "1"), "normal");
-assert.equal(storedLevel("auto", "1"), "auto");
-// The agent is already in automatic: nothing is sent.
-assert.equal(storedLevel(null, null), null);
 assert.equal(markOf({ auto: true, level: "light" }), "auto");
 assert.equal(markOf({ auto: false, level: "light" }), "light");
-assert.equal(storedLevel("ultra", null), null);
 {
   const mark = marker();
   assert.equal(mark.ask()("light"), "light");
