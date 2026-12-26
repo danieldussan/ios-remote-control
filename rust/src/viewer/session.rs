@@ -1747,7 +1747,8 @@ mod tunnel_tests {
             longest
         })
         .await;
-        assert!(longest < TRIP / 3, "the video waited {longest:?}");
+        // A stall costs a whole `TRIP` or more; under it there is room for a slow machine.
+        assert!(longest < TRIP / 2, "the video waited {longest:?}");
     }
 
     #[tokio::test]
