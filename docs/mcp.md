@@ -145,7 +145,8 @@ Algunas acciones, como vincular un dispositivo en WhatsApp, piden Face ID o el c
 
 - Antes, el PIN guardado debe haber abierto ese iPhone al menos una vez con el desbloqueo automático. Después de guardar un PIN, bloquea el iPhone y deja que la app lo desbloquee.
 - Se escribe una sola vez por petición. La app no puede saber si la confirmación lo aceptó: la IA lo comprueba con una captura.
-- Como máximo 3 confirmaciones por cada desbloqueo automático en el que se escribió el PIN. El intento se anota antes de escribir y cuenta aunque no llegue la respuesta; si no se puede anotar, no se escribe nada. A la cuarta, bloquea el iPhone y deja que la app lo desbloquee. Que lo abra Face ID, o abrirlo a mano, no devuelve los intentos.
+- Van solas hasta 3 confirmaciones cada 5 minutos, y hasta 5 entre un desbloqueo automático y el siguiente. A partir de ahí la app pregunta cada vez y espera 30 segundos; sin respuesta, no se escribe nada. «Pedir aprobación» desactivado (para los secretos) no afecta a esta pregunta. El tope existe porque, si cambiaste el PIN en iOS, cada intento es un código errado.
+- El intento se anota antes de escribir y cuenta aunque no llegue la respuesta; si no se puede anotar, no se escribe nada. Que lo abra Face ID, o abrirlo a mano, no reinicia la cuenta de 5.
 - Si el PIN salió y no llegó respuesta (`prompt_unsure`), puede haberse escrito o no: no se repite, se comprueba con una captura.
 - Un PIN que ya salió y está en cola detrás de otra orden lenta se escribe aunque una persona tome el control después.
 - Cada petición queda en el registro de actividad, también las rechazadas.

@@ -1,6 +1,9 @@
 //! The routes that confirm an app's passcode prompt with the saved PIN.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     Json,
@@ -13,16 +16,19 @@ use serde_json::{Value, json};
 
 use super::{
     api::{Api, ok},
+    approvals::Refusal as App,
     device_api::refused,
-    prompt::{self, Refusal},
+    prompt::{self, Prompts, Refusal},
     state::DeviceState,
-    unlock::Failure,
+    unlock::{Failure, Sent, Steps},
     unlock_api::{Caller, Iphone, Synced, answer},
 };
 use crate::{
     activity::Kind,
     config::Entry,
     device::model::{self, Way},
+    secret::Secret,
+    viewer::session::Command,
 };
 
 type Ctx = State<Arc<Api>>;
@@ -41,10 +47,25 @@ fn explain(refusal: Refusal) -> (StatusCode, &'static str, &'static str) {
             "pin_unproven",
             "el PIN guardado todavía no ha abierto este iPhone: bloquéalo y deja que Ares Connect lo desbloquee una vez",
         ),
-        Refusal::Spent => (
+        Refusal::App(App::Denied) => (
+            S::FORBIDDEN,
+            "prompt_denied",
+            "el usuario no permitió la confirmación",
+        ),
+        Refusal::App(App::NoAnswer) => (
+            S::FORBIDDEN,
+            "prompt_no_answer",
+            "hacía falta que el usuario aprobara en la app Ares Connect y no respondió en 30 segundos: no repitas sin avisarle",
+        ),
+        Refusal::App(App::Busy) => (
             S::CONFLICT,
-            "prompt_limit",
-            "ya se usaron las confirmaciones de este desbloqueo: bloquea el iPhone y deja que Ares Connect lo desbloquee otra vez",
+            "busy",
+            "ya hay otra aprobación esperando en la app",
+        ),
+        Refusal::App(App::NoApp) => (
+            S::CONFLICT,
+            "no_app",
+            "abre la app Ares Connect para aprobar",
         ),
         Refusal::Unsure => (
             S::BAD_GATEWAY,
@@ -87,8 +108,67 @@ async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<(), Refu
     // No picture of the PIN is taken or kept.
     let _private = device.kept.private().hold();
     let option = |entry: &Entry| entry.complete_prompts;
-    let mut iphone = Iphone::new(api, device, caller, option);
-    prompt::run(&mut iphone, &marker).await
+    let iphone = Iphone::new(api, device, caller, option);
+    let mut asking = Asking {
+        iphone,
+        api,
+        device,
+    };
+    prompt::run(&mut asking, &marker).await
+}
+
+/// The iPhone of the sequence, plus the owner in the app.
+struct Asking<'a> {
+    iphone: Iphone<'a>,
+    api: &'a Api,
+    device: &'a DeviceState,
+}
+
+impl Steps for Asking<'_> {
+    async fn locked(&mut self) -> Option<bool> {
+        self.iphone.locked().await
+    }
+
+    async fn send(&mut self, command: Command) -> Sent {
+        self.iphone.send(command).await
+    }
+
+    fn watch(&mut self) {
+        self.iphone.watch();
+    }
+
+    fn enabled(&self) -> bool {
+        self.iphone.enabled()
+    }
+
+    fn way(&self) -> Result<Way, Failure> {
+        self.iphone.way()
+    }
+
+    fn take_turn(&mut self) -> Result<(), Failure> {
+        self.iphone.take_turn()
+    }
+
+    fn check(&mut self) -> Result<(), Failure> {
+        self.iphone.check()
+    }
+
+    async fn pin(&mut self) -> Result<Secret, Failure> {
+        self.iphone.pin().await
+    }
+}
+
+impl Prompts for Asking<'_> {
+    fn now(&self) -> u64 {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        since.map_or(0, |since| since.as_secs())
+    }
+
+    async fn approve(&mut self) -> Result<(), App> {
+        let id = self.device.id();
+        let name = entry(self.api, &id).and_then(|entry| entry.name);
+        self.api.approvals.confirm(&id, name).await
+    }
 }
 
 fn entry(api: &Api, id: &str) -> Option<Entry> {

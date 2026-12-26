@@ -61,6 +61,9 @@ pub struct Pending {
     pub device: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    /// A passcode confirmation inside an app, not a secret.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prompt: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -746,6 +749,7 @@ mod golden {
                 name: "PIN_CODE".into(),
                 device: Some("a1b2c3d4".into()),
                 device_name: Some("iPhone de Ana".into()),
+                prompt: false,
             }),
         });
         first.publish(Snapshot {
