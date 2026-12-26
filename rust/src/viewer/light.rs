@@ -474,13 +474,25 @@ mod tests {
         .await;
     }
 
-    #[tokio::test]
-    async fn a_picture_is_measured_off_the_sessions_task() {
-        let jpeg = encoded(1290, 2796, ImageFormat::Jpeg);
-        tokio::select! {
-            biased;
-            _ = measured(jpeg) => panic!("it held the task"),
-            () = std::future::ready(()) => {}
-        }
+    #[test]
+    fn a_picture_is_measured_off_the_sessions_task() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // The only thread for blocking work is taken: what goes there cannot finish,
+            // however fast the machine.
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            tokio::task::spawn_blocking(move || held.recv());
+            let mut measuring = std::pin::pin!(measured(encoded(390, 844, ImageFormat::Jpeg)));
+            tokio::select! {
+                biased;
+                _ = &mut measuring => panic!("it held the task"),
+                () = std::future::ready(()) => {}
+            }
+            drop(release);
+            assert_eq!(measuring.await.map(|(_, size)| size), Some((390, 844)));
+        });
     }
 }
