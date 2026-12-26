@@ -1498,9 +1498,13 @@ async fn a_fourth_confirmation_and_a_lost_answer_are_told_apart_from_ok() {
     assert!(text.contains("no repitas"), "{text}");
     assert_eq!(ask().await.0, 200);
     assert_eq!(ask().await.0, 200);
-    let (status, text) = ask().await;
-    assert!(status == 409 && text.contains("prompt_limit"), "{text}");
-    assert!(text.contains("bloquea el iPhone"), "{text}");
+    // The fourth waits for the owner, who says no.
+    let owner = async {
+        let id = until_pending(&app, true).await.unwrap();
+        app.approvals.decide(&id, false);
+    };
+    let ((status, text), ()) = tokio::join!(ask(), owner);
+    assert!(status == 403 && text.contains("prompt_denied"), "{text}");
     assert_eq!(phone.typed.lock().unwrap().len(), 4);
     let log = logged(&app);
     assert!(log.contains(r#""outcome":"prompt_unsure""#), "{log}");

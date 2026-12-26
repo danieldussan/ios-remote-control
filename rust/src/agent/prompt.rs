@@ -1,11 +1,14 @@
 //! Types the saved PIN in the passcode prompt of an app. Nothing here can tell that prompt
 //! from anything else on screen (the owner's decision), nor whether it took the PIN: so only
-//! a PIN that has opened this iPhone is typed, once per request and a few times per unlock:
-//! a passcode changed since then must not lock the owner out.
+//! a PIN that has opened this iPhone is typed, once per request. A passcode changed since then
+//! must not lock the owner out, so only a few go alone and the rest wait for the owner.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
-use super::unlock::{self, Failure, Sent, Steps};
+use super::{
+    approvals,
+    unlock::{self, Failure, Sent, Steps},
+};
 use crate::{config, device::model::Way, viewer::session::Command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,8 +17,8 @@ pub enum Refusal {
     Locked,
     /// The saved PIN has not opened it yet.
     Unproven,
-    /// All the confirmations of the last unlock are used.
-    Spent,
+    /// It needed the owner and they did not allow it.
+    App(approvals::Refusal),
     /// The PIN left and no answer came.
     Unsure,
     Stopped(Failure),
@@ -35,26 +38,67 @@ async fn unlocked(steps: &mut impl Steps) -> Result<(), Refusal> {
     }
 }
 
-/// Confirmations left since the PIN last opened the iPhone.
-fn left(proof: &Path) -> Result<u8, Refusal> {
-    match std::fs::read_to_string(proof) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Refusal::Unproven),
-        read => read
-            .ok()
-            .and_then(|left| left.parse().ok())
-            .filter(|left| *left > 0)
-            .ok_or(Refusal::Spent),
+/// Without asking: this many in any window of `WINDOW`,
+const PER_WINDOW: usize = 3;
+const WINDOW: Duration = Duration::from_secs(300);
+/// and this many between two automatic unlocks, however spread out.
+const UNASKED: u32 = 5;
+
+/// What prompts need besides the unlock's steps.
+pub trait Prompts: Steps {
+    /// Seconds since the epoch: the record outlives the agent.
+    fn now(&self) -> u64;
+    /// The owner, in the desktop app, for this one confirmation.
+    async fn approve(&mut self) -> Result<(), approvals::Refusal>;
+}
+
+/// What was typed since the PIN last opened the iPhone: "v2 <unasked> <time>...".
+struct Record {
+    unasked: u32,
+    at: Vec<u64>,
+}
+
+impl Record {
+    fn read(proof: &Path) -> Result<Record, Refusal> {
+        let text = match std::fs::read_to_string(proof) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Refusal::Unproven);
+            }
+            read => read.unwrap_or_default(),
+        };
+        let mut words = text.split_whitespace();
+        // Unreadable, or left by a version that counted otherwise: the owner is asked.
+        let unasked = (words.next() == Some("v2"))
+            .then(|| words.next()?.parse().ok())
+            .flatten()
+            .unwrap_or(UNASKED);
+        let at = words.filter_map(|word| word.parse().ok()).collect();
+        Ok(Record { unasked, at })
+    }
+
+    /// A time ahead of the clock counts as recent.
+    fn needs_owner(&self, now: u64) -> bool {
+        let recent = |at: &&u64| now.saturating_sub(**at) < WINDOW.as_secs();
+        self.unasked >= UNASKED || self.at.iter().filter(recent).count() >= PER_WINDOW
     }
 }
 
+/// The record right after an automatic unlock typed the PIN.
+pub const FRESH: &str = "v2 0";
+
 /// Written down before typing: whatever happens to the PIN, it counts.
-fn spend(proof: &Path) -> Result<(), Refusal> {
-    let rest = (left(proof)? - 1).to_string();
-    config::write_private(proof, rest.as_bytes()).map_err(|_| Failure::Marker.into())
+fn spend(proof: &Path, now: u64, asked: bool) -> Result<(), Refusal> {
+    let mut record = Record::read(proof)?;
+    record.unasked += u32::from(!asked);
+    record.at.push(now);
+    let old = record.at.len().saturating_sub(PER_WINDOW);
+    let times: String = record.at[old..].iter().map(|at| format!(" {at}")).collect();
+    let text = format!("v2 {}{times}", record.unasked);
+    config::write_private(proof, text.as_bytes()).map_err(|_| Failure::Marker.into())
 }
 
 /// Nothing but the PIN is sent: home, a swipe or a tap would close the prompt.
-pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<(), Refusal> {
+pub async fn run(steps: &mut impl Prompts, marker: &Path) -> Result<(), Refusal> {
     if !steps.enabled() {
         return Err(Failure::Off.into());
     }
@@ -66,9 +110,13 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<(), Refusal> {
     }
     unlocked(steps).await?;
     let proof = unlock::proven(marker);
-    left(&proof)?;
+    let asks = Record::read(&proof)?.needs_owner(steps.now());
     steps.take_turn()?;
     steps.check()?;
+    if asks {
+        steps.approve().await.map_err(Refusal::App)?;
+        steps.check()?;
+    }
     let pin = steps.pin().await?;
     steps.watch();
     // The key store may have taken a minute: it may have locked, where this is a passcode try.
@@ -77,7 +125,7 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<(), Refusal> {
     let sent = match steps
         .check()
         .map_err(Refusal::from)
-        .and_then(|()| spend(&proof))
+        .and_then(|()| spend(&proof, steps.now(), asks))
     {
         Ok(()) => match steps.send(Command::Secret(pin)).await {
             Sent::Done => Ok(()),
@@ -100,7 +148,7 @@ mod tests {
     /// Unlocked, with a PIN that opened it before.
     fn ready(dir: &Dir) -> Fake {
         std::fs::create_dir_all(dir.marker().parent().unwrap()).unwrap();
-        std::fs::write(unlock::proven(&dir.marker()), "3").unwrap();
+        std::fs::write(unlock::proven(&dir.marker()), FRESH).unwrap();
         Fake {
             locked: false,
             ..Fake::default()
@@ -201,34 +249,62 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn three_per_unlock_and_only_an_unlock_with_the_pin_gives_more() {
+    async fn three_in_five_minutes_go_alone_and_the_fourth_asks_the_owner() {
         let dir = Dir::new();
         let mut phone = ready(&dir);
         for _ in 0..3 {
             assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
         }
-        assert_eq!(run(&mut phone, &dir.marker()).await, Err(Refusal::Spent));
-        // Also after a restart, and seen unlocked in between.
+        assert_eq!(phone.asked, 0);
+        assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        assert_eq!((phone.asked, phone.typed), (1, 4));
+        for refusal in [approvals::Refusal::Denied, approvals::Refusal::NoAnswer] {
+            phone.owner = Err(refusal);
+            let done = run(&mut phone, &dir.marker()).await;
+            assert_eq!(done, Err(Refusal::App(refusal)));
+        }
+        assert_eq!(phone.typed, 4);
+        assert!(!dir.marker().exists());
+        // Five minutes later it goes alone again.
+        phone.clock += 300;
+        assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        assert_eq!((phone.asked, phone.typed), (3, 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn five_alone_per_unlock_and_only_an_unlock_with_the_pin_gives_more() {
+        let dir = Dir::new();
+        let mut phone = ready(&dir);
+        for _ in 0..5 {
+            phone.clock += 300;
+            assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        }
+        assert_eq!(phone.asked, 0);
+        phone.clock += 3000;
+        phone.owner = Err(approvals::Refusal::NoAnswer);
+        let refused = Err(Refusal::App(approvals::Refusal::NoAnswer));
+        assert_eq!(run(&mut phone, &dir.marker()).await, refused);
+        // Also after a restart, and after Face ID opens it: no unlock with the PIN.
         unlock::seen_unlocked(&dir.marker());
-        let mut again = Fake {
-            locked: false,
-            ..Fake::default()
-        };
-        assert_eq!(run(&mut again, &dir.marker()).await, Err(Refusal::Spent));
-        assert_eq!((phone.typed, again.typed), (3, 0));
-        // Face ID opening it is no unlock with the PIN.
         let mut face = Fake {
             readings: [Some(true), Some(false)].into(),
             ..Fake::default()
         };
         assert_eq!(unlock::run(&mut face, &dir.marker()).await, Ok(true));
-        assert_eq!(run(&mut again, &dir.marker()).await, Err(Refusal::Spent));
+        assert_eq!(run(&mut phone, &dir.marker()).await, refused);
         let mut fresh = Fake::default();
         assert_eq!(unlock::run(&mut fresh, &dir.marker()).await, Ok(true));
-        for _ in 0..3 {
-            assert_eq!(run(&mut fresh, &dir.marker()).await, Ok(()));
-        }
-        assert_eq!(run(&mut fresh, &dir.marker()).await, Err(Refusal::Spent));
+        assert_eq!(run(&mut fresh, &dir.marker()).await, Ok(()));
+        assert_eq!(fresh.asked, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_record_of_the_old_count_asks_the_owner() {
+        let dir = Dir::new();
+        let mut phone = ready(&dir);
+        std::fs::write(unlock::proven(&dir.marker()), "0").unwrap();
+        assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        assert_eq!(phone.asked, 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -236,11 +312,10 @@ mod tests {
         let dir = Dir::new();
         let mut phone = ready(&dir);
         phone.answer = Sent::Lost;
-        for _ in 0..3 {
+        for _ in 0..4 {
             assert_eq!(run(&mut phone, &dir.marker()).await, Err(Refusal::Unsure));
         }
-        assert_eq!(run(&mut phone, &dir.marker()).await, Err(Refusal::Spent));
-        assert_eq!(phone.typed, 3);
+        assert_eq!((phone.typed, phone.asked), (4, 1));
         assert!(!dir.marker().exists());
     }
 

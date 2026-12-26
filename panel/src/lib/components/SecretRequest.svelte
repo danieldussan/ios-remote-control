@@ -23,7 +23,7 @@
   // Replacer functions: a `$` in a name is only text.
   const title = $derived(
     pending &&
-      t(lang, target ? 'request_t_on' : 'request_t', model)
+      t(lang, pending.prompt ? (target ? 'prompt_t_on' : 'prompt_t') : target ? 'request_t_on' : 'request_t', model)
         .replace('{name}', () => pending.name)
         .replace('{device}', () => target ?? '')
   );
@@ -73,7 +73,7 @@
 >
   {#if pending}
     <h2 id="request-title">{title}</h2>
-    <p id="request-text">{t(lang, 'request_d', model)}</p>
+    <p id="request-text">{t(lang, pending.prompt ? 'prompt_d' : 'request_d', model)}</p>
     {#if nonce}
       <div class="row">
         <button bind:this={deny} onclick={() => decide('deny')}>{t(lang, 'deny')}</button>

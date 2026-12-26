@@ -15,10 +15,12 @@ use super::state::{Pending, Secrets, Shared};
 use crate::viewer::random_token;
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(55);
+/// The owner's decision for a passcode prompt.
+const CONFIRM_WITHIN: Duration = Duration::from_secs(30);
 /// How long a refused name is not asked about again.
 const DENIED_FOR: Duration = Duration::from_secs(60);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     Denied,
     NoAnswer,
@@ -123,28 +125,62 @@ impl Approvals {
             if denied.is_some_and(|at| at.elapsed() < DENIED_FOR) {
                 return Err(Refusal::Denied);
             }
-            if inner.pending.is_some() {
-                return Err(Refusal::Busy);
-            }
-            let id = random_token();
-            let (sender, answer) = oneshot::channel();
-            inner.pending = Some(Waiting {
-                asked: Pending {
-                    id: id.clone(),
-                    name: name.to_string(),
-                    device: Some(device.to_string()),
-                    device_name,
-                },
-                answer: sender,
-            });
-            self.publish(&inner);
-            (id, answer)
+            self.queue(&mut inner, name, device, device_name, false)?
         };
+        self.answered(id, answer, ANSWER_WITHIN).await
+    }
+
+    /// One passcode confirmation: never remembered, and the bypass does not answer it.
+    pub async fn confirm(&self, device: &str, device_name: Option<String>) -> Result<(), Refusal> {
+        let (id, answer) = {
+            let mut inner = self.lock();
+            if !inner.owner {
+                return Err(Refusal::NoApp);
+            }
+            self.queue(&mut inner, "PIN", device, device_name, true)?
+        };
+        self.answered(id, answer, CONFIRM_WITHIN).await
+    }
+
+    /// One question at a time.
+    fn queue(
+        &self,
+        inner: &mut Inner,
+        name: &str,
+        device: &str,
+        device_name: Option<String>,
+        prompt: bool,
+    ) -> Result<(String, oneshot::Receiver<bool>), Refusal> {
+        if inner.pending.is_some() {
+            return Err(Refusal::Busy);
+        }
+        let id = random_token();
+        let (sender, answer) = oneshot::channel();
+        inner.pending = Some(Waiting {
+            asked: Pending {
+                id: id.clone(),
+                name: name.to_string(),
+                device: Some(device.to_string()),
+                device_name,
+                prompt,
+            },
+            answer: sender,
+        });
+        self.publish(inner);
+        Ok((id, answer))
+    }
+
+    async fn answered(
+        &self,
+        id: String,
+        answer: oneshot::Receiver<bool>,
+        within: Duration,
+    ) -> Result<(), Refusal> {
         let _withdraw = Withdraw {
             approvals: self,
             id,
         };
-        match timeout(ANSWER_WITHIN, answer).await {
+        match timeout(within, answer).await {
             Ok(Ok(true)) => Ok(()),
             Ok(_) => Err(Refusal::Denied),
             Err(_) => Err(Refusal::NoAnswer),
@@ -159,8 +195,10 @@ impl Approvals {
         let Some(waiting) = inner.pending.take_if(|w| w.asked.id == id) else {
             return;
         };
+        let prompt = waiting.asked.prompt;
         let key = (waiting.asked.name, waiting.asked.device.unwrap_or_default());
-        if allow {
+        if prompt {
+        } else if allow {
             inner.denied.remove(&key);
             inner.approved.insert(key);
         } else {
@@ -177,7 +215,10 @@ impl Approvals {
         }
         inner.bypass = on;
         inner.chosen = true;
-        let through = if on { inner.pending.take() } else { None };
+        let through = match on {
+            true => inner.pending.take_if(|w| !w.asked.prompt),
+            false => None,
+        };
         self.publish(&inner);
         if let Some(waiting) = through {
             let _ = waiting.answer.send(true);
@@ -206,7 +247,8 @@ impl Approvals {
         let mut inner = self.lock();
         inner.approved.retain(|(secret, _)| secret != name);
         // Dropping the sender refuses.
-        if inner.pending.take_if(|w| w.asked.name == name).is_some() {
+        let waits = |w: &mut Waiting| !w.asked.prompt && w.asked.name == name;
+        if inner.pending.take_if(waits).is_some() {
             self.publish(&inner);
         }
     }
@@ -282,6 +324,25 @@ mod tests {
         sleep(Duration::from_secs(60)).await;
         assert_eq!(approvals.ask("B", "d1", None).await, Err(Refusal::NoAnswer));
         assert_eq!(pending(&shared), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_passcode_confirmation_is_asked_every_time_also_with_the_bypass() {
+        let (approvals, shared) = approvals(true);
+        approvals.set_bypass(true);
+        for _ in 0..2 {
+            let asking = approvals.clone();
+            let asked = tokio::spawn(async move { asking.confirm("d1", None).await });
+            sleep(Duration::from_millis(1)).await;
+            approvals.set_bypass(true);
+            let id = pending(&shared).expect("nothing waits");
+            approvals.decide(&id, true);
+            assert_eq!(asked.await.unwrap(), Ok(()));
+        }
+        let start = tokio::time::Instant::now();
+        let unanswered = approvals.confirm("d1", None).await;
+        assert_eq!(unanswered, Err(Refusal::NoAnswer));
+        assert_eq!(start.elapsed().as_secs(), 30);
     }
 
     #[tokio::test(start_paused = true)]

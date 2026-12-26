@@ -8,6 +8,7 @@ use std::{
 
 use tokio::time::{Instant, sleep};
 
+use super::prompt;
 use crate::{config, device::model::Way, secret::Secret, viewer::session::Command};
 
 /// Measured by the live spike.
@@ -22,8 +23,6 @@ const WAIT_TAP: Duration = Duration::from_secs(2);
 /// How long the iPhone gets to read unlocked after the PIN.
 const WAIT_UNLOCK: Duration = Duration::from_secs(5);
 const READ_EVERY: Duration = Duration::from_millis(500);
-/// Confirmations inside apps that one unlock with the PIN allows (the owner's decision).
-const PROMPTS_PER_UNLOCK: u8 = 3;
 
 /// A swipe up from the bottom edge, as the spike did it.
 const SWIPE_STEPS: u16 = 20;
@@ -91,7 +90,7 @@ pub fn seen_unlocked(marker: &Path) {
     }
 }
 
-/// Exists while the saved PIN is known to open this iPhone; holds the confirmations left.
+/// Exists while the saved PIN is known to open this iPhone; holds what prompts typed since.
 pub fn proven(marker: &Path) -> PathBuf {
     marker.with_extension("ok")
 }
@@ -209,8 +208,7 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
         sleep(READ_EVERY).await;
         if steps.locked().await == Some(false) {
             // Without it only the prompts refuse to type.
-            let left = PROMPTS_PER_UNLOCK.to_string();
-            let _ = config::write_private(&proven(marker), left.as_bytes());
+            let _ = config::write_private(&proven(marker), prompt::FRESH.as_bytes());
             forget(marker);
             return Ok(true);
         }
@@ -223,7 +221,7 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
 pub(super) mod tests {
     use std::collections::VecDeque;
 
-    use super::*;
+    use super::{super::approvals, *};
 
     pub const PIN: &str = "4821";
 
@@ -248,6 +246,10 @@ pub(super) mod tests {
         pub answer: Sent,
         /// From the last check on, nothing can be written next to this marker.
         pub full_disk: Option<PathBuf>,
+        /// What `now` says, and what the owner answers when asked.
+        pub clock: u64,
+        pub owner: Result<(), approvals::Refusal>,
+        pub asked: usize,
     }
 
     impl Default for Fake {
@@ -266,7 +268,21 @@ pub(super) mod tests {
                 on_pin: None,
                 answer: Sent::Done,
                 full_disk: None,
+                clock: 1_000_000,
+                owner: Ok(()),
+                asked: 0,
             }
+        }
+    }
+
+    impl prompt::Prompts for Fake {
+        fn now(&self) -> u64 {
+            self.clock
+        }
+
+        async fn approve(&mut self) -> Result<(), approvals::Refusal> {
+            self.asked += 1;
+            self.owner
         }
     }
 

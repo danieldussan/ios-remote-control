@@ -39,7 +39,7 @@ export type DeviceState = Omit<Snapshot, 'account' | 'secrets' | 'devices'> & {
   /** Milliseconds since the epoch. */
   last_activity?: number;
 };
-export type Secrets = { owner: boolean; bypass: boolean; unsaved?: number; pending?: { id: string; name: string; device?: string; device_name?: string | null } };
+export type Secrets = { owner: boolean; bypass: boolean; unsaved?: number; pending?: { id: string; name: string; device?: string; device_name?: string | null; prompt?: boolean } };
 export type Account = { state: string; grace_until?: number; contact_url?: string; local?: boolean };
 export type RemoteInfo = {
   tailscale: { dns_name: string; ip: string | null } | null;

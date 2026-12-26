@@ -121,7 +121,9 @@ impl Phone {
     /// Asks the app to type the PIN in the prompt on screen. Every refusal is an error.
     pub async fn complete_passcode(&self) -> anyhow::Result<()> {
         let route = format!("/api/devices/{}/prompt", self.id);
-        self.ask_app(&route, Some(json!({})), UNLOCK_WITHIN).await?;
+        // It may wait 30 s for the owner first.
+        let within = UNLOCK_WITHIN + Duration::from_secs(30);
+        self.ask_app(&route, Some(json!({})), within).await?;
         Ok(())
     }
 
