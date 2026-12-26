@@ -46,6 +46,8 @@ struct Inner {
     unsaved: u32,
     approved: HashSet<Key>,
     denied: HashMap<Key, Instant>,
+    /// Devices whose last passcode confirmation was not allowed.
+    refused: HashMap<String, Instant>,
     pending: Option<Waiting>,
 }
 
@@ -137,9 +139,19 @@ impl Approvals {
             if !inner.owner {
                 return Err(Refusal::NoApp);
             }
+            let refused = inner.refused.get(device);
+            if refused.is_some_and(|at| at.elapsed() < DENIED_FOR) {
+                return Err(Refusal::Denied);
+            }
             self.queue(&mut inner, "PIN", device, device_name, true)?
         };
-        self.answered(id, answer, CONFIRM_WITHIN).await
+        let done = self.answered(id, answer, CONFIRM_WITHIN).await;
+        // Asking again at once is a chance to allow by mistake.
+        if done.is_err() {
+            let mut inner = self.lock();
+            inner.refused.insert(device.to_string(), Instant::now());
+        }
+        done
     }
 
     /// One question at a time.
@@ -258,6 +270,7 @@ impl Approvals {
         let mut inner = self.lock();
         inner.approved.retain(|(_, device)| device != id);
         inner.denied.retain(|(_, device), _| device != id);
+        inner.refused.remove(id);
         let waits = |w: &mut Waiting| w.asked.device.as_deref() == Some(id);
         if inner.pending.take_if(waits).is_some() {
             self.publish(&inner);
@@ -269,6 +282,7 @@ impl Approvals {
         let mut inner = self.lock();
         inner.approved.clear();
         inner.denied.clear();
+        inner.refused.clear();
         inner.pending = None;
         self.publish(&inner);
     }
@@ -343,6 +357,12 @@ mod tests {
         let unanswered = approvals.confirm("d1", None).await;
         assert_eq!(unanswered, Err(Refusal::NoAnswer));
         assert_eq!(start.elapsed().as_secs(), 30);
+        // Not allowed: nothing is asked again for a minute.
+        let again = approvals.confirm("d1", None).await;
+        assert_eq!(again, Err(Refusal::Denied));
+        sleep(Duration::from_secs(60)).await;
+        let again = approvals.confirm("d1", None).await;
+        assert_eq!(again, Err(Refusal::NoAnswer));
     }
 
     #[tokio::test(start_paused = true)]

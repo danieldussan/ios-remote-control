@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -15,6 +15,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
+use tokio::sync::RwLock;
 
 use crate::{
     account::Account,
@@ -195,6 +196,8 @@ enum IfLocked {
 pub struct Server {
     phones: Arc<Phones>,
     turns: Arc<AiTurns>,
+    /// Per iPhone: a passcode confirmation takes its screen alone.
+    screens: Arc<Mutex<HashMap<String, Arc<RwLock<()>>>>>,
     account: Account,
     /// Size of the last screenshot of each iPhone: coordinates refer to it.
     sizes: Arc<Mutex<HashMap<String, Size>>>,
@@ -235,6 +238,7 @@ impl Server {
             account,
             sizes: Arc::default(),
             unlocked: Arc::default(),
+            screens: Arc::default(),
             full_screenshots,
         }
     }
@@ -316,8 +320,31 @@ impl Server {
         Ok(())
     }
 
+    fn screen(&self, id: &str) -> Arc<RwLock<()>> {
+        let mut screens = self.screens.lock().unwrap_or_else(PoisonError::into_inner);
+        screens.entry(id.to_owned()).or_default().clone()
+    }
+
     /// For tools that act: nobody else uses that iPhone meanwhile.
     async fn act<T, F>(
+        &self,
+        phone: Arc<Phone>,
+        if_locked: IfLocked,
+        action: impl FnOnce(Arc<Phone>) -> F + Send + 'static,
+    ) -> anyhow::Result<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = anyhow::Result<T>>,
+    {
+        let Ok(_shared) = self.screen(phone.id()).try_read_owned() else {
+            anyhow::bail!(
+                "hay una confirmación con PIN en curso en ese iPhone: espera a que termine"
+            );
+        };
+        self.turned(phone, if_locked, action).await
+    }
+
+    async fn turned<T, F>(
         &self,
         phone: Arc<Phone>,
         if_locked: IfLocked,
@@ -512,13 +539,22 @@ hold_end lo mantiene en el destino antes de soltar (p. ej. borde de pantalla par
     }
 
     #[tool(
-        description = "Escribe el código guardado de este iPhone en la confirmación de iOS que está en pantalla (\"Ingresa el código del iPhone\"), sin mostrártelo. Úsala solo cuando la captura ya pida el código, no mientras intenta Face ID; el teclado numérico no sale en la captura. No se comprueba que haya una confirmación: nunca la uses con un campo de texto o el teclado a la vista, porque el código quedaría escrito ahí. Antes confirma con el usuario la acción que se autoriza. Cada petición escribe el código una vez y cada desbloqueo automático permite 3 como máximo: si falla o no se sabe si se escribió, no repitas, compruébalo con una captura y avisa al usuario."
+        description = "Escribe el código guardado de este iPhone en la confirmación de iOS que está en pantalla (\"Ingresa el código del iPhone\"), sin mostrártelo. Úsala solo cuando la captura ya pida el código, no mientras intenta Face ID; el teclado numérico no sale en la captura. No se comprueba que haya una confirmación: nunca la uses con un campo de texto o el teclado a la vista, porque el código quedaría escrito ahí. Antes confirma con el usuario la acción que se autoriza. Cada petición escribe el código una vez y van solas hasta 3 cada 5 minutos y 5 entre desbloqueos automáticos; a partir de ahí el usuario debe aprobar en la app Ares Connect en 30 segundos (avísale antes). Si falla o no se sabe si se escribió, no repitas, compruébalo con una captura y avisa al usuario."
     )]
-    async fn complete_passcode(&self, Parameters(on): Parameters<On>) -> Reply {
+    async fn complete_passcode(
+        &self,
+        Parameters(on): Parameters<On>,
+        context: RequestContext<RoleServer>,
+    ) -> Reply {
         let result = async {
             let phone = self.pick(on).await?;
-            self.act(phone, IfLocked::Stop, |p| async move {
-                p.complete_passcode().await
+            // The owner may be deciding on what is on screen: nothing else touches it meanwhile.
+            let _alone = self.screen(phone.id()).write_owned().await;
+            self.turned(phone, IfLocked::Stop, |p| async move {
+                tokio::select! {
+                    done = p.complete_passcode() => done,
+                    () = context.ct.cancelled() => Err(anyhow::anyhow!("cancelado")),
+                }
             })
             .await
         }

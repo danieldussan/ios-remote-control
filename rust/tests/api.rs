@@ -1511,6 +1511,31 @@ async fn a_fourth_confirmation_and_a_lost_answer_are_told_apart_from_ok() {
 }
 
 #[tokio::test]
+async fn a_client_that_hangs_up_withdraws_the_question() {
+    let (app, phone) = confirming().await;
+    let ai = [("x-ares-actor", "ai")];
+    for _ in 0..3 {
+        assert_eq!(
+            app.send("POST", PROMPT, &ai, true, "{}".into()).await.0,
+            200
+        );
+    }
+    let address = app.base.trim_start_matches("http://");
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    let request = format!(
+        "POST {PROMPT} HTTP/1.1\r\nHost: {address}\r\nCookie: iosrc_auth={KEY}\r\n\
+         x-ares-actor: ai\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    std::io::Write::write_all(&mut client, request.as_bytes()).unwrap();
+    let id = until_pending(&app, true).await.unwrap();
+    drop(client);
+    assert!(until_pending(&app, false).await.is_none());
+    app.approvals.decide(&id, true);
+    // One for the unlock and the three that went alone.
+    assert_eq!(phone.typed.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
 async fn a_client_that_hangs_up_leaves_no_marker_and_no_silence() {
     let (app, phone) = confirming().await;
     phone.slow.store(500, Relaxed);

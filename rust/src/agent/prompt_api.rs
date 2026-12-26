@@ -13,6 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
 use super::{
     api::{Api, ok},
@@ -101,7 +102,12 @@ fn respond(refusal: Refusal, device_model: Option<&str>) -> Response {
     refused(status, code, model::wording(detail, device_model))
 }
 
-async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<(), Refusal> {
+async fn run(
+    api: &Api,
+    device: &DeviceState,
+    caller: Caller,
+    gone: oneshot::Receiver<()>,
+) -> Result<(), Refusal> {
     let marker = device.marker().ok_or(Failure::Marker)?;
     let _one = device.unlocking.lock().await;
     let _synced = Synced(device);
@@ -113,6 +119,7 @@ async fn run(api: &Api, device: &DeviceState, caller: Caller) -> Result<(), Refu
         iphone,
         api,
         device,
+        gone,
     };
     prompt::run(&mut asking, &marker).await
 }
@@ -122,6 +129,8 @@ struct Asking<'a> {
     iphone: Iphone<'a>,
     api: &'a Api,
     device: &'a DeviceState,
+    /// Ends when whoever asked is no longer waiting.
+    gone: oneshot::Receiver<()>,
 }
 
 impl Steps for Asking<'_> {
@@ -167,7 +176,11 @@ impl Prompts for Asking<'_> {
     async fn approve(&mut self) -> Result<(), App> {
         let id = self.device.id();
         let name = entry(self.api, &id).and_then(|entry| entry.name);
-        self.api.approvals.confirm(&id, name).await
+        tokio::select! {
+            biased;
+            _ = &mut self.gone => Err(App::NoAnswer),
+            done = self.api.approvals.confirm(&id, name) => done,
+        }
     }
 }
 
@@ -185,8 +198,10 @@ pub async fn complete(State(api): Ctx, Path(id): Path<String>, headers: HeaderMa
     };
     let caller = Caller::from(&headers);
     // Its own task: a caller that hangs up must not leave the PIN typed and not written down.
+    // Only the wait for the owner ends with it: this sender goes when the handler does.
+    let (_caller, gone) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
-        let result = run(&api, &device, caller).await;
+        let result = run(&api, &device, caller, gone).await;
         let outcome = result.err().map_or("ok", |refusal| explain(refusal).1);
         device.log(&format!("confirmación con PIN: {outcome}"));
         device.record(Kind::Prompt {

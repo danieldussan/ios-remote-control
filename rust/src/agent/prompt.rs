@@ -83,18 +83,26 @@ impl Record {
     }
 }
 
-/// The record right after an automatic unlock typed the PIN.
-pub const FRESH: &str = "v2 0";
+/// An automatic unlock typed the PIN: the count between unlocks starts over. The window does
+/// not, or locking the iPhone would be a way around it.
+pub fn after_unlock(proof: &Path) {
+    let at = Record::read(proof).map_or_else(|_| Vec::new(), |record| record.at);
+    let _ = write(proof, &Record { unasked: 0, at });
+}
+
+fn write(proof: &Path, record: &Record) -> anyhow::Result<()> {
+    let old = record.at.len().saturating_sub(PER_WINDOW);
+    let times: String = record.at[old..].iter().map(|at| format!(" {at}")).collect();
+    let text = format!("v2 {}{times}", record.unasked);
+    config::write_private(proof, text.as_bytes())
+}
 
 /// Written down before typing: whatever happens to the PIN, it counts.
 fn spend(proof: &Path, now: u64, asked: bool) -> Result<(), Refusal> {
     let mut record = Record::read(proof)?;
     record.unasked += u32::from(!asked);
     record.at.push(now);
-    let old = record.at.len().saturating_sub(PER_WINDOW);
-    let times: String = record.at[old..].iter().map(|at| format!(" {at}")).collect();
-    let text = format!("v2 {}{times}", record.unasked);
-    config::write_private(proof, text.as_bytes()).map_err(|_| Failure::Marker.into())
+    write(proof, &record).map_err(|_| Failure::Marker.into())
 }
 
 /// Nothing but the PIN is sent: home, a swipe or a tap would close the prompt.
@@ -148,7 +156,7 @@ mod tests {
     /// Unlocked, with a PIN that opened it before.
     fn ready(dir: &Dir) -> Fake {
         std::fs::create_dir_all(dir.marker().parent().unwrap()).unwrap();
-        std::fs::write(unlock::proven(&dir.marker()), FRESH).unwrap();
+        after_unlock(&unlock::proven(&dir.marker()));
         Fake {
             locked: false,
             ..Fake::default()
@@ -292,10 +300,26 @@ mod tests {
         };
         assert_eq!(unlock::run(&mut face, &dir.marker()).await, Ok(true));
         assert_eq!(run(&mut phone, &dir.marker()).await, refused);
-        let mut fresh = Fake::default();
+        let mut fresh = Fake {
+            clock: phone.clock + 300,
+            ..Fake::default()
+        };
         assert_eq!(unlock::run(&mut fresh, &dir.marker()).await, Ok(true));
         assert_eq!(run(&mut fresh, &dir.marker()).await, Ok(()));
         assert_eq!(fresh.asked, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unlock_does_not_empty_the_five_minute_window() {
+        let dir = Dir::new();
+        let mut phone = ready(&dir);
+        for _ in 0..3 {
+            assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        }
+        let mut relock = Fake::default();
+        assert_eq!(unlock::run(&mut relock, &dir.marker()).await, Ok(true));
+        assert_eq!(run(&mut phone, &dir.marker()).await, Ok(()));
+        assert_eq!(phone.asked, 1);
     }
 
     #[tokio::test(start_paused = true)]
