@@ -208,7 +208,7 @@ pub async fn run(steps: &mut impl Steps, marker: &Path) -> Result<bool, Failure>
         sleep(READ_EVERY).await;
         if steps.locked().await == Some(false) {
             // Without it only the prompts refuse to type.
-            let _ = config::write_private(&proven(marker), prompt::FRESH.as_bytes());
+            prompt::after_unlock(&proven(marker));
             forget(marker);
             return Ok(true);
         }
